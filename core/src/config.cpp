@@ -243,27 +243,18 @@ Config Config::Load(const std::string& path) {
 bool Config::Save(const std::string& path) const {
     fs::path configPath = PathFromUtf8(path);
     fs::path dataDir = configPath.parent_path();
-    bool dirOk = EnsureDirectory(dataDir);
-    std::cerr << "[config] save path=" << path
-              << " dir=" << PathToUtf8(dataDir)
-              << " dirOk=" << dirOk
-              << " attrs=" << GetFileAttributesW(dataDir.c_str())
-              << " err=" << GetLastError() << "\n";
-    if (!dirOk) return false;
+    if (!EnsureDirectory(dataDir)) return false;
 
     if (GetFileAttributesW(configPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         fs::path backupDir = dataDir / L"backups";
-        EnsureDirectory(backupDir);
+        if (!EnsureDirectory(backupDir)) return false;
         fs::path backup = backupDir / PathFromUtf8("config-" + TimestampForFile() + ".json");
-        CopyFileW(configPath.c_str(), backup.c_str(), FALSE);
+        if (!CopyFileW(configPath.c_str(), backup.c_str(), FALSE)) {
+            return false;
+        }
     }
 
-    bool saved = WriteFileAtomic(configPath, ToJson().dump(2) + "\n");
-    std::cerr << "[config] atomic=" << saved
-              << " err=" << GetLastError()
-              << " exists=" << (GetFileAttributesW(configPath.c_str()) != INVALID_FILE_ATTRIBUTES)
-              << "\n";
-    return saved;
+    return WriteFileAtomic(configPath, ToJson().dump(2) + "\n");
 }
 
 Account* Config::FindAccount(const std::string& id) {

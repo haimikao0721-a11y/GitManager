@@ -91,11 +91,27 @@ std::vector<unsigned char> EncodeCredentialBlob(const std::string& secret) {
     return blob;
 }
 
-bool IsGitHubCredential(const std::wstring& target, const std::wstring& userName) {
-    std::string t = ToLower(WideToUtf8(target));
-    std::string u = ToLower(WideToUtf8(userName));
-    return t.find("github") != std::string::npos || StartsWith(t, "git:") ||
-           u.find("github") != std::string::npos;
+bool IsGitHubHost(const std::string& rawHost) {
+    std::string host = ToLower(Trim(rawHost));
+    while (!host.empty() && host.back() == '.') host.pop_back();
+    if (host.empty()) return false;
+    return host == "github.com" || EndsWith(host, ".github.com");
+}
+
+std::string ExtractUrlHost(const std::string& input) {
+    std::string value = Trim(input);
+    if (StartsWith(ToLower(value), "git:")) value = value.substr(4);
+    size_t schemeEnd = value.find("://");
+    if (schemeEnd != std::string::npos) {
+        value = value.substr(schemeEnd + 3);
+    }
+    size_t slash = value.find_first_of("/?#");
+    std::string authority = slash == std::string::npos ? value : value.substr(0, slash);
+    size_t at = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1);
+    size_t colon = authority.find(':');
+    if (colon != std::string::npos) authority = authority.substr(0, colon);
+    return ToLower(Trim(authority));
 }
 
 std::wstring RegistryString(HKEY key, const wchar_t* name) {
@@ -322,6 +338,25 @@ json SimplifyRepo(const json& repo) {
 }
 
 }  // namespace
+
+bool IsGitHubCredential(const std::wstring& target, const std::wstring& userName) {
+    (void)userName;
+    std::string t = ToLower(Trim(WideToUtf8(target)));
+    if (t.empty()) return false;
+    if (StartsWith(t, "gitaccountswitcherv2:github")) return true;
+    if (StartsWith(t, "gh:")) {
+        std::string host = t.substr(3);
+        size_t slash = host.find('/');
+        if (slash != std::string::npos) host = host.substr(0, slash);
+        size_t colon = host.find(':');
+        if (colon != std::string::npos) host = host.substr(0, colon);
+        return IsGitHubHost(host);
+    }
+    if (StartsWith(t, "git:") || t.find("://") != std::string::npos) {
+        return IsGitHubHost(ExtractUrlHost(t));
+    }
+    return IsGitHubHost(t);
+}
 
 json CredentialsList() {
     PCREDENTIALW* credentials = nullptr;
@@ -567,8 +602,40 @@ json SshGenerate(const std::string& keyPath, const std::string& comment, bool ov
     if (keyFile.has_parent_path()) EnsureDirectory(keyFile.parent_path());
 
     std::string publicPath = path + ".pub";
-    if (fs::exists(publicPath)) fs::remove(PathFromUtf8(publicPath));
-    if (overwrite && fs::exists(keyFile)) fs::remove(keyFile);
+    fs::path pubFile = PathFromUtf8(publicPath);
+
+    fs::path keyBackup;
+    fs::path pubBackup;
+    auto restoreBackups = [&]() {
+        std::error_code restoreEc;
+        if (!keyBackup.empty() && fs::exists(keyBackup, restoreEc)) {
+            fs::copy_file(keyBackup, keyFile, fs::copy_options::overwrite_existing, restoreEc);
+        }
+        if (!pubBackup.empty() && fs::exists(pubBackup, restoreEc)) {
+            fs::copy_file(pubBackup, pubFile, fs::copy_options::overwrite_existing, restoreEc);
+        }
+    };
+
+    if (overwrite) {
+        fs::path backupDir = PathFromUtf8(Config::DataDir()) / L"backups" / L"ssh-keys";
+        if (!EnsureDirectory(backupDir)) {
+            throw std::runtime_error("无法创建 SSH Key 备份目录。");
+        }
+        std::string stamp = TimestampForFile() + "-" + RandomHexToken(4);
+        std::error_code ec;
+        if (fs::exists(keyFile, ec)) {
+            keyBackup = backupDir / (keyFile.filename().wstring() + L".bak-" + Utf8ToWide(stamp));
+            fs::copy_file(keyFile, keyBackup, fs::copy_options::overwrite_existing, ec);
+            if (ec) throw std::runtime_error("备份现有 SSH 私钥失败，已中止覆盖。");
+        }
+        if (fs::exists(pubFile, ec)) {
+            pubBackup = backupDir / (pubFile.filename().wstring() + L".bak-" + Utf8ToWide(stamp));
+            fs::copy_file(pubFile, pubBackup, fs::copy_options::overwrite_existing, ec);
+            if (ec) throw std::runtime_error("备份现有 SSH 公钥失败，已中止覆盖。");
+        }
+        if (fs::exists(pubFile, ec)) fs::remove(pubFile, ec);
+        if (fs::exists(keyFile, ec)) fs::remove(keyFile, ec);
+    }
 
     std::vector<std::wstring> args{
         L"-t", L"ed25519",
@@ -578,10 +645,11 @@ json SshGenerate(const std::string& keyPath, const std::string& comment, bool ov
     };
     auto result = RunProcess(L"ssh-keygen.exe", args, L"", 30000);
     if (!result.launched || result.exitCode != 0) {
+        restoreBackups();
         throw std::runtime_error("生成 SSH Key 失败：" + Trim(result.output) +
                                  (result.timedOut ? "（超时）" : ""));
     }
-    std::string publicKey = Trim(ReadFileUtf8(PathFromUtf8(publicPath)));
+    std::string publicKey = Trim(ReadFileUtf8(pubFile));
     return json{
         {"privatePath", path},
         {"publicPath", publicPath},
@@ -589,9 +657,44 @@ json SshGenerate(const std::string& keyPath, const std::string& comment, bool ov
     };
 }
 
+namespace {
+
+bool HasControlOrNewline(const std::string& value) {
+    for (unsigned char ch : value) {
+        if (ch < 0x20 || ch == 0x7F) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
 json SshUpsertConfig(const std::string& host, const std::string& hostName,
                      const std::string& user, const std::string& identityFile) {
-    if (Trim(host).empty()) throw std::runtime_error("SSH Host 别名不能为空。");
+    std::string cleanHost = Trim(host);
+    std::string cleanHostName = Trim(hostName);
+    std::string cleanUser = Trim(user);
+    std::string cleanIdentity = Trim(identityFile);
+
+    static const std::regex hostPattern(R"(^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$)");
+    static const std::regex hostNamePattern(R"(^[A-Za-z0-9._:-]{1,253}$)");
+    static const std::regex userPattern(R"(^[A-Za-z0-9._-]{1,64}$)");
+
+    if (HasControlOrNewline(cleanHost) || !std::regex_match(cleanHost, hostPattern)) {
+        throw std::runtime_error("SSH Host 别名格式无效（仅允许字母、数字及 ._-）。");
+    }
+    if (!cleanHostName.empty() &&
+        (HasControlOrNewline(cleanHostName) || !std::regex_match(cleanHostName, hostNamePattern))) {
+        throw std::runtime_error("SSH HostName 格式无效。");
+    }
+    if (!cleanUser.empty() &&
+        (HasControlOrNewline(cleanUser) || !std::regex_match(cleanUser, userPattern))) {
+        throw std::runtime_error("SSH User 格式无效。");
+    }
+    if (!cleanIdentity.empty() &&
+        (HasControlOrNewline(cleanIdentity) || cleanIdentity.find('"') != std::string::npos)) {
+        throw std::runtime_error("IdentityFile 路径包含非法字符。");
+    }
+
     fs::path sshDir = PathFromUtf8(HomeDir()) / L".ssh";
     EnsureDirectory(sshDir);
     fs::path configPath = sshDir / L"config";
@@ -606,10 +709,10 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
     }
 
     std::vector<std::string> block;
-    block.push_back("Host " + host);
-    if (!hostName.empty()) block.push_back("    HostName " + hostName);
-    if (!user.empty()) block.push_back("    User " + user);
-    if (!identityFile.empty()) block.push_back("    IdentityFile " + QuoteForConfig(identityFile));
+    block.push_back("Host " + cleanHost);
+    if (!cleanHostName.empty()) block.push_back("    HostName " + cleanHostName);
+    if (!cleanUser.empty()) block.push_back("    User " + cleanUser);
+    if (!cleanIdentity.empty()) block.push_back("    IdentityFile " + QuoteForConfig(cleanIdentity));
     block.push_back("    IdentitiesOnly yes");
 
     int start = -1;
@@ -621,7 +724,7 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
             auto patterns = SplitWhitespace(trimmed.substr(5));
             bool matches = false;
             for (const auto& pattern : patterns) {
-                if (IEquals(pattern, host)) {
+                if (IEquals(pattern, cleanHost)) {
                     matches = true;
                     break;
                 }
@@ -654,6 +757,7 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
         fs::path backup = sshDir / PathFromUtf8("config.backup-" + TimestampForFile());
         std::error_code ec;
         fs::copy_file(configPath, backup, fs::copy_options::overwrite_existing, ec);
+        if (ec) throw std::runtime_error("备份 SSH 配置失败，已中止写入。");
     }
 
     std::string content;
@@ -662,7 +766,7 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
 
     return json{
         {"path", PathToUtf8(configPath)},
-        {"host", host},
+        {"host", cleanHost},
         {"text", content},
     };
 }

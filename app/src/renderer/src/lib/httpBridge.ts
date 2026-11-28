@@ -2,8 +2,32 @@ import type { ElectronApi } from '@/types/global'
 
 let requestId = 1
 
+function getAuthToken(): string {
+  if (typeof document === 'undefined') return ''
+  return document.querySelector('meta[name="gitcore-token"]')?.getAttribute('content') ?? ''
+}
+
+function authHeaders(extra?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (extra instanceof Headers) {
+    extra.forEach((value, key) => {
+      headers[key] = value
+    })
+  } else if (Array.isArray(extra)) {
+    for (const [key, value] of extra) headers[key] = value
+  } else if (extra) {
+    Object.assign(headers, extra)
+  }
+  const token = getAuthToken()
+  if (token) headers['X-GitCore-Token'] = token
+  return headers
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init)
+  const response = await fetch(path, {
+    ...init,
+    headers: authHeaders(init?.headers)
+  })
   if (!response.ok) {
     let message = `HTTP ${response.status}`
     try {
@@ -26,12 +50,14 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
 }
 
 function createHttpApi(): ElectronApi {
-  const heartbeat = window.setInterval(() => {
-    fetch('/app/heartbeat', { method: 'POST', body: '{}' }).catch(() => {})
-  }, 5000)
-  window.setTimeout(() => {
-    fetch('/app/heartbeat', { method: 'POST', body: '{}' }).catch(() => {})
-  }, 500)
+  const sendHeartbeat = () => {
+    const token = getAuthToken()
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (token) headers['X-GitCore-Token'] = token
+    fetch('/app/heartbeat', { method: 'POST', headers, body: '{}' }).catch(() => {})
+  }
+  const heartbeat = window.setInterval(sendHeartbeat, 5000)
+  window.setTimeout(sendHeartbeat, 500)
   window.addEventListener('beforeunload', () => window.clearInterval(heartbeat))
 
   return {

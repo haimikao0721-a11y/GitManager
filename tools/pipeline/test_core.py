@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -41,6 +43,7 @@ class Core:
     def __init__(self, core: Path, web: Path, work: Path, instance: str):
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
+        self.token = ""
         self.config = work / "config" / "config.json"
         self.data = work / "data"
         self.config.parent.mkdir(parents=True, exist_ok=True)
@@ -76,7 +79,16 @@ class Core:
             try:
                 with urllib.request.urlopen(self.base + "/api/version", timeout=1) as response:
                     if json.loads(response.read().decode())["version"] == "0.0.3":
-                        return
+                        with urllib.request.urlopen(self.base + "/", timeout=1) as index_res:
+                            html = index_res.read().decode("utf-8", errors="ignore")
+                            match = re.search(
+                                r'<meta\s+name="gitcore-token"\s+content="([0-9a-f]+)"',
+                                html,
+                                re.IGNORECASE,
+                            )
+                            if match:
+                                self.token = match.group(1)
+                                return
             except Exception:
                 time.sleep(0.1)
         raise RuntimeError("core did not become ready")
@@ -86,7 +98,10 @@ class Core:
         request = urllib.request.Request(
             self.base + "/rpc",
             data=payload,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "X-GitCore-Token": self.token,
+            },
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=30) as response:
@@ -98,7 +113,15 @@ class Core:
     def stop(self) -> None:
         try:
             urllib.request.urlopen(
-                urllib.request.Request(self.base + "/app/quit", data=b"{}", method="POST"),
+                urllib.request.Request(
+                    self.base + "/app/quit",
+                    data=b"{}",
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-GitCore-Token": self.token,
+                    },
+                    method="POST",
+                ),
                 timeout=3,
             ).read()
         except Exception:
@@ -156,6 +179,8 @@ def main() -> int:
     parser.add_argument("--web", type=Path, default=ROOT / "app" / "out" / "renderer")
     parser.add_argument("--keep", action="store_true")
     args = parser.parse_args()
+    args.core = args.core.resolve()
+    args.web = args.web.resolve()
 
     if not args.core.exists():
         raise SystemExit(f"core not found: {args.core}")
@@ -367,6 +392,155 @@ def main() -> int:
         with urllib.request.urlopen(core.base + "/", timeout=5) as response:
             html = response.read().decode()
         check("Git管理器" in html, "static index served")
+        check(len(core.token) >= 32, "session token injected into index.html")
+
+        def raw_post(path: str, body: bytes, headers: dict[str, str]) -> tuple[int, dict]:
+            req = urllib.request.Request(core.base + path, data=body, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode())
+            except urllib.error.HTTPError as err:
+                return err.code, json.loads(err.read().decode())
+
+        status, _ = raw_post(
+            "/rpc",
+            b'{"id":1,"method":"config.get","params":{}}',
+            {"Content-Type": "application/json"},
+        )
+        check(status == 401, "rpc rejects missing token")
+
+        status, _ = raw_post(
+            "/rpc",
+            b'{"id":1,"method":"config.get","params":{}}',
+            {"Content-Type": "application/json", "X-GitCore-Token": "0" * len(core.token)},
+        )
+        check(status == 401, "rpc rejects invalid token")
+
+        status, _ = raw_post(
+            "/app/quit",
+            b"{}",
+            {"Content-Type": "application/json"},
+        )
+        check(status == 401, "app/quit rejects missing token")
+
+        status, _ = raw_post(
+            "/rpc",
+            b'{"id":1,"method":"config.get","params":{}}',
+            {
+                "Content-Type": "application/json",
+                "X-GitCore-Token": core.token,
+                "Origin": "https://evil.example",
+            },
+        )
+        check(status == 403, "rpc rejects cross-site Origin")
+
+        conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=5)
+        conn.request(
+            "POST",
+            "/rpc",
+            body=b'{"id":1,"method":"config.get","params":{}}',
+            headers={
+                "Host": f"evil.example:{core.port}",
+                "Content-Type": "application/json",
+                "X-GitCore-Token": core.token,
+            },
+        )
+        host_resp = conn.getresponse()
+        host_resp.read()
+        conn.close()
+        check(host_resp.status == 403, "rpc rejects spoofed Host header")
+
+        status, _ = raw_post(
+            "/rpc",
+            b'{"id":1,"method":"config.get","params":{}}',
+            {"Content-Type": "text/plain", "X-GitCore-Token": core.token},
+        )
+        check(status == 415, "rpc rejects text/plain simple request")
+
+        auth_json = {"Content-Type": "application/json", "X-GitCore-Token": core.token}
+        status, payload = raw_post(
+            "/app/openPath",
+            json.dumps({"target": "https://example.com"}).encode(),
+            auth_json,
+        )
+        check(status == 400 and payload.get("ok") is False, "openPath blocks URL target")
+
+        cmd_exe = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32" / "cmd.exe"
+        if cmd_exe.exists():
+            status, payload = raw_post(
+                "/app/openPath",
+                json.dumps({"target": str(cmd_exe)}).encode(),
+                auth_json,
+            )
+            check(status == 400 and payload.get("ok") is False, "openPath blocks executable target")
+
+        status, payload = raw_post(
+            "/app/openExternal",
+            json.dumps({"url": "file:///C:/Windows/win.ini"}).encode(),
+            auth_json,
+        )
+        check(status == 400 and payload.get("ok") is False, "openExternal blocks non-http scheme")
+
+        status, payload = raw_post(
+            "/app/openEditor",
+            json.dumps({"target": str(repo), "editor": "calc & whoami"}).encode(),
+            auth_json,
+        )
+        check(status == 400 or payload.get("ok") is False, "openEditor blocks untrusted command")
+
+        ssh_injected = False
+        try:
+            core.rpc(
+                "ssh.config.upsert",
+                {
+                    "host": "bad\nProxyCommand calc",
+                    "hostName": "github.com",
+                    "user": "git",
+                    "identityFile": "",
+                },
+            )
+        except RuntimeError:
+            ssh_injected = True
+        check(ssh_injected, "ssh.config.upsert rejects newline/ProxyCommand injection")
+
+        race_errors: list[str] = []
+
+        def scan_worker() -> None:
+            try:
+                for _ in range(5):
+                    core.rpc("repos.scan", {"roots": [str(work / "repos")], "maxDepth": 4})
+            except Exception as exc:  # noqa: BLE001
+                race_errors.append(str(exc))
+
+        def config_worker() -> None:
+            try:
+                for idx in range(5):
+                    acc_id = f"race-{idx}"
+                    core.rpc(
+                        "accounts.save",
+                        {
+                            "account": {
+                                "id": acc_id,
+                                "name": acc_id,
+                                "githubUser": acc_id,
+                                "gitName": acc_id,
+                                "email": f"{acc_id}@example.com",
+                                "httpsUser": acc_id,
+                                "sshHost": "github.com",
+                                "authType": "https",
+                            }
+                        },
+                    )
+                    core.rpc("accounts.delete", {"id": acc_id})
+            except Exception as exc:  # noqa: BLE001
+                race_errors.append(str(exc))
+
+        workers = [threading.Thread(target=scan_worker), threading.Thread(target=config_worker)]
+        for thread in workers:
+            thread.start()
+        for thread in workers:
+            thread.join(timeout=30)
+        check(not race_errors, f"concurrent repos.scan and accounts mutations safe ({race_errors})")
 
         core.stop()
         check(core.process.poll() is not None, "core quit")

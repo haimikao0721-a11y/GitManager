@@ -8,6 +8,7 @@ namespace gs {
 json CredentialsList();
 json CredentialGet(const std::string& target);
 void CredentialDelete(const std::string& target);
+bool IsGitHubCredential(const std::wstring& target, const std::wstring& userName);
 void CredentialsClearGitHub();
 void CredentialStore(const std::string& target, const std::string& userName,
                      const std::string& secret, bool localMachine = true);

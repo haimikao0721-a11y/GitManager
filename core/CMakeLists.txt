@@ -15,7 +15,7 @@ add_executable(gitcore
 
 target_include_directories(gitcore PRIVATE src)
 target_compile_definitions(gitcore PRIVATE UNICODE _UNICODE)
-target_link_libraries(gitcore PRIVATE advapi32 winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32)
+target_link_libraries(gitcore PRIVATE advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32)
 
 if(MINGW)
     target_link_options(gitcore PRIVATE -static -static-libgcc -static-libstdc++)

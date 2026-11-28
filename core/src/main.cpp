@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cwctype>
 #include <iostream>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 
@@ -22,6 +23,7 @@ namespace gs {
 namespace {
 
 Config g_config;
+std::mutex g_configMutex;
 std::string g_configPath;
 std::string g_dataDir;
 
@@ -60,7 +62,12 @@ void Log(const std::string& message) {
     }
 }
 
-void SaveConfigOrThrow() {
+Config SnapshotConfig() {
+    std::lock_guard<std::mutex> lock(g_configMutex);
+    return g_config;
+}
+
+void SaveConfigLockedOrThrow() {
     g_config.Normalize();
     if (!g_config.Save(g_configPath)) {
         throw std::runtime_error("保存配置失败：" + g_configPath);
@@ -107,7 +114,8 @@ json RunChecked(const std::string& path, const std::vector<std::string>& args,
 
 json RepoInfo(const std::string& path, bool includeStatus = true) {
     EnsureRepo(path);
-    return RepoInfoJson(path, g_config, includeStatus);
+    Config snapshot = SnapshotConfig();
+    return RepoInfoJson(path, snapshot, includeStatus);
 }
 
 json Dispatch(const std::string& method, const json& params) {
@@ -127,14 +135,16 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "system.git") return CheckGitVersion();
 
     if (method == "config.get") {
-        return json{{"config", g_config.ToJson()}, {"path", g_configPath}, {"dataDir", g_dataDir}};
+        Config snapshot = SnapshotConfig();
+        return json{{"config", snapshot.ToJson()}, {"path", g_configPath}, {"dataDir", g_dataDir}};
     }
     if (method == "config.save") {
         if (!params.contains("config") || !params["config"].is_object()) {
             throw std::runtime_error("缺少 config 参数。");
         }
+        std::lock_guard<std::mutex> lock(g_configMutex);
         g_config = Config::FromJson(params["config"]);
-        SaveConfigOrThrow();
+        SaveConfigLockedOrThrow();
         return json{{"config", g_config.ToJson()}};
     }
 
@@ -149,6 +159,8 @@ json Dispatch(const std::string& method, const json& params) {
             account.name = account.githubUser.empty() ? "未命名账号" : account.githubUser;
         }
         if (account.sshHost.empty()) account.sshHost = "github.com";
+
+        std::lock_guard<std::mutex> lock(g_configMutex);
         if (makeDefault) {
             for (auto& item : g_config.accounts) item.isDefault = false;
             account.isDefault = true;
@@ -160,40 +172,46 @@ json Dispatch(const std::string& method, const json& params) {
             if (g_config.accounts.empty()) account.isDefault = true;
             g_config.accounts.push_back(account);
         }
-        SaveConfigOrThrow();
+        SaveConfigLockedOrThrow();
         return json{{"account", account.ToJson()}, {"config", g_config.ToJson()}};
     }
     if (method == "accounts.delete") {
         std::string id = S(params, "id");
         if (id.empty()) throw std::runtime_error("缺少账号 id。");
+        std::lock_guard<std::mutex> lock(g_configMutex);
         auto& accounts = g_config.accounts;
         accounts.erase(std::remove_if(accounts.begin(), accounts.end(),
                                       [&](const Account& account) { return account.id == id; }),
                        accounts.end());
         g_config.Normalize();
-        SaveConfigOrThrow();
+        SaveConfigLockedOrThrow();
         return json{{"config", g_config.ToJson()}};
     }
     if (method == "accounts.setDefault") {
         std::string id = S(params, "id");
+        std::lock_guard<std::mutex> lock(g_configMutex);
         bool found = false;
         for (auto& account : g_config.accounts) {
             account.isDefault = account.id == id;
             found = found || account.isDefault;
         }
         if (!found) throw std::runtime_error("账号不存在：" + id);
-        SaveConfigOrThrow();
+        SaveConfigLockedOrThrow();
         return json{{"config", g_config.ToJson()}};
     }
 
     // repository discovery / read ------------------------------------
     if (method == "repos.scan") {
         auto roots = SA(params, "roots");
-        if (!roots.empty()) {
-            g_config.scanRoots = roots;
-            SaveConfigOrThrow();
-        }
-        return ScanRepos(g_config, roots);
+        Config snapshot = [&]() {
+            std::lock_guard<std::mutex> lock(g_configMutex);
+            if (!roots.empty()) {
+                g_config.scanRoots = roots;
+                SaveConfigLockedOrThrow();
+            }
+            return g_config;
+        }();
+        return ScanRepos(snapshot, roots);
     }
     if (method == "repo.info") {
         return RepoInfo(S(params, "path"), B(params, "includeStatus", true));
@@ -262,7 +280,8 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "repo.history") {
         std::string path = S(params, "path");
         EnsureRepo(path);
-        int limit = I(params, "limit", g_config.settings.historyLimit);
+        Config snapshot = SnapshotConfig();
+        int limit = I(params, "limit", snapshot.settings.historyLimit);
         if (limit <= 0) limit = 2000;
         if (limit < 100) limit = 100;
         if (limit > 20000) limit = 20000;
@@ -279,13 +298,14 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string accountId = S(params, "accountId");
-        const Account* account = g_config.FindAccount(accountId);
+        Config snapshot = SnapshotConfig();
+        const Account* account = snapshot.FindAccount(accountId);
         if (!account) {
-            account = g_config.DefaultAccount();
+            account = snapshot.DefaultAccount();
             if (!account) throw std::runtime_error("没有可用账号，请先创建账号。");
         }
         json result = SwitchRepoAccount(path, *account, S(params, "protocol", ""));
-        result["repo"] = RepoInfoJson(path, g_config, false);
+        result["repo"] = RepoInfoJson(path, snapshot, false);
         return result;
     }
     if (method == "repo.fetch") {
@@ -293,7 +313,8 @@ json Dispatch(const std::string& method, const json& params) {
         EnsureRepo(path);
         auto result = RunGit(path, {"fetch", "--all", "--prune"}, true, 300000);
         if (!result.ok) throw std::runtime_error(result.Text());
-        return json{{"output", result.Text()}, {"repo", RepoInfoJson(path, g_config, false)}};
+        Config snapshot = SnapshotConfig();
+        return json{{"output", result.Text()}, {"repo", RepoInfoJson(path, snapshot, false)}};
     }
     if (method == "repo.pull") {
         std::string path = S(params, "path");
@@ -460,17 +481,22 @@ json Dispatch(const std::string& method, const json& params) {
                 if (!result.ok) throw std::runtime_error(result.Text());
             }
         }
-        return RepoInfoJson(path, g_config, true);
+        Config snapshot = SnapshotConfig();
+        return RepoInfoJson(path, snapshot, true);
     }
 
     if (method == "system.clearBinding") {
         json results = json::array();
         fs::path backupDir = PathFromUtf8(g_dataDir) / L"backups";
-        EnsureDirectory(backupDir);
+        if (!EnsureDirectory(backupDir)) {
+            throw std::runtime_error("无法创建备份目录，已中止清理。");
+        }
         auto backupFile = [&](const fs::path& source, const std::string& name) {
             if (GetFileAttributesW(source.c_str()) == INVALID_FILE_ATTRIBUTES) return;
             fs::path target = backupDir / PathFromUtf8(name + "-" + TimestampForFile() + source.extension().string());
-            CopyFileW(source.c_str(), target.c_str(), FALSE);
+            if (!CopyFileW(source.c_str(), target.c_str(), FALSE)) {
+                throw std::runtime_error("备份现有文件失败，已中止清理：" + PathToUtf8(source));
+            }
         };
 
         CredentialsClearGitHub();
@@ -606,6 +632,29 @@ int SelfTest() {
     } else {
         std::cout << "PASS remote parse\n";
     }
+    struct CredCase {
+        std::wstring target;
+        bool expected;
+    };
+    const CredCase credCases[] = {
+        {L"git:https://github.com", true},
+        {L"git:https://api.github.com", true},
+        {L"gh:github.com", true},
+        {L"GitAccountSwitcherV2:github:demo", true},
+        {L"git:https://gitlab.com", false},
+        {L"git:https://gitee.com", false},
+        {L"git:https://bitbucket.org", false},
+        {L"git:https://notgithub.com", false},
+    };
+    bool credOk = true;
+    for (const auto& c : credCases) {
+        if (IsGitHubCredential(c.target, L"user") != c.expected) {
+            std::cout << "FAIL IsGitHubCredential for " << WideToUtf8(c.target) << "\n";
+            credOk = false;
+            ++failures;
+        }
+    }
+    if (credOk) std::cout << "PASS IsGitHubCredential host scope\n";
     std::cout << (failures == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -648,10 +697,28 @@ std::string MimeType(const fs::path& path) {
     return "application/octet-stream";
 }
 
-void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib::Response& res) {
+std::string InjectTokenMeta(std::string html, const std::string& authToken) {
+    std::string meta = "<meta name=\"gitcore-token\" content=\"" + authToken + "\">";
+    std::string lower = ToLower(html);
+    size_t pos = lower.find("</head>");
+    if (pos != std::string::npos) {
+        html.insert(pos, meta);
+        return html;
+    }
+    pos = lower.find("<body");
+    if (pos != std::string::npos) {
+        html.insert(pos, meta);
+        return html;
+    }
+    return meta + html;
+}
+
+void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib::Response& res,
+                     const std::string& authToken) {
     std::string path = req.path;
     if (path.empty() || path == "/") path = "/index.html";
-    if (path.find("..") != std::string::npos) {
+    if (path.find("..") != std::string::npos || path.find('\\') != std::string::npos ||
+        path.find('\0') != std::string::npos) {
         res.status = 403;
         res.set_content("Forbidden", "text/plain; charset=utf-8");
         return;
@@ -669,6 +736,17 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
         }
     }
 
+    fs::path canonicalRoot = fs::weakly_canonical(root, ec);
+    fs::path canonicalFile = fs::weakly_canonical(file, ec);
+    std::string rootStr = ToLower(PathToUtf8(canonicalRoot));
+    std::string fileStr = ToLower(PathToUtf8(canonicalFile));
+    if (!rootStr.empty() && rootStr.back() != '\\' && rootStr.back() != '/') rootStr.push_back('\\');
+    if (fileStr.rfind(rootStr, 0) != 0) {
+        res.status = 403;
+        res.set_content("Forbidden", "text/plain; charset=utf-8");
+        return;
+    }
+
     std::ifstream stream(file, std::ios::binary);
     if (!stream) {
         res.status = 404;
@@ -677,8 +755,15 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
     }
     std::ostringstream buffer;
     buffer << stream.rdbuf();
-    res.set_content(buffer.str(), MimeType(file));
+    std::string body = buffer.str();
+    std::string ext = ToLower(PathToUtf8(file.extension()));
+    if (ext == ".html" || ext == ".htm") {
+        body = InjectTokenMeta(std::move(body), authToken);
+    }
+    res.set_content(body, MimeType(file));
     res.set_header("Cache-Control", "no-store");
+    res.set_header("X-Content-Type-Options", "nosniff");
+    res.set_header("X-Frame-Options", "DENY");
 }
 
 std::string PickPath(bool folder) {
@@ -720,6 +805,212 @@ bool ShellOpen(const std::string& target) {
     HINSTANCE result = ShellExecuteW(nullptr, L"open", Utf8ToWide(target).c_str(),
                                      nullptr, nullptr, SW_SHOWNORMAL);
     return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+bool HasControlOrNull(const std::string& value) {
+    for (unsigned char ch : value) {
+        if (ch < 0x20 || ch == 0x7f) return true;
+    }
+    return false;
+}
+
+bool HasShellMeta(const std::string& value) {
+    for (char ch : value) {
+        if (std::string("&|<>^%!\"\r\n").find(ch) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool IsUncPath(const std::string& path) {
+    return (path.size() >= 2 &&
+            ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')));
+}
+
+bool IsBlockedExecutableExtension(const std::string& extLower) {
+    static const char* const kBlocked[] = {
+        ".exe", ".bat", ".cmd", ".com", ".msi", ".msp", ".ps1", ".psm1", ".psd1",
+        ".vbs", ".vbe", ".js",  ".jse", ".wsf", ".wsh", ".scr", ".pif",  ".cpl",
+        ".hta", ".lnk", ".url", ".reg", ".inf", ".scf",
+    };
+    for (const char* item : kBlocked) {
+        if (extLower == item) return true;
+    }
+    return false;
+}
+
+bool ShellOpenLocalPathSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    if (target.find("://") != std::string::npos) return false;
+    fs::path path = PathFromUtf8(target);
+    std::error_code ec;
+    if (!path.is_absolute() || !fs::exists(path, ec)) return false;
+    if (!fs::is_directory(path, ec)) {
+        if (!fs::is_regular_file(path, ec)) return false;
+        if (IsBlockedExecutableExtension(ToLower(PathToUtf8(path.extension())))) return false;
+    }
+    HINSTANCE result = ShellExecuteW(nullptr, L"open", path.wstring().c_str(),
+                                     nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+bool ShellOpenExternalHttpUrl(const std::string& urlRaw) {
+    std::string url = Trim(urlRaw);
+    if (url.empty() || HasControlOrNull(url)) return false;
+    for (unsigned char ch : url) {
+        if (std::isspace(ch) || ch == '"' || ch == '\'' || ch == '<' || ch == '>') return false;
+    }
+    std::string lower = ToLower(url);
+    size_t hostStart = 0;
+    if (lower.rfind("https://", 0) == 0) {
+        hostStart = 8;
+    } else if (lower.rfind("http://", 0) == 0) {
+        hostStart = 7;
+    } else {
+        return false;
+    }
+    if (hostStart >= url.size() || url[hostStart] == '/') return false;
+    return ShellOpen(url);
+}
+
+bool LaunchDetached(const std::wstring& exe, const std::vector<std::wstring>& args,
+                    const std::wstring& cwd, bool hidden);
+
+bool ShowInFolderSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path path = PathFromUtf8(target);
+    std::error_code ec;
+    if (!path.is_absolute() || !fs::exists(path, ec)) return false;
+    return LaunchDetached(L"explorer.exe", {L"/select,", path.wstring()}, L"", false);
+}
+
+bool OpenTerminalSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty()) target = g_dataDir;
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path dir = PathFromUtf8(target);
+    std::error_code ec;
+    if (!dir.is_absolute() || !fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return false;
+    if (LaunchDetached(L"wt.exe", {L"-d", dir.wstring()}, dir.wstring(), false)) return true;
+    return LaunchDetached(L"cmd.exe", {L"/K"}, dir.wstring(), false);
+}
+
+bool IsAllowedEditorName(const std::string& baseLower) {
+    static const char* const kEditors[] = {
+        "code",      "code-insiders", "cursor",   "windsurf",    "trae",
+        "antigravity", "codium",     "zed",      "subl",        "sublime_text",
+        "notepad",   "notepad++",    "idea64",   "pycharm64",   "webstorm64",
+        "clion64",   "goland64",     "rider64",  "devenv",
+    };
+    for (const char* item : kEditors) {
+        if (baseLower == item) return true;
+    }
+    return false;
+}
+
+std::wstring FindOnPath(const std::wstring& fileName) {
+    wchar_t buffer[MAX_PATH * 4]{};
+    DWORD len = SearchPathW(nullptr, fileName.c_str(), nullptr, MAX_PATH * 4, buffer, nullptr);
+    if (len == 0 || len >= MAX_PATH * 4) return L"";
+    return std::wstring(buffer, len);
+}
+
+bool OpenEditorSafe(const std::string& targetRaw, const std::string& editorRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path targetPath = PathFromUtf8(target);
+    std::error_code ec;
+    if (!targetPath.is_absolute() || !fs::exists(targetPath, ec)) return false;
+
+    std::string editor = Trim(editorRaw);
+    if (editor.empty()) editor = "code";
+    if (HasControlOrNull(editor) || HasShellMeta(editor) || IsUncPath(editor)) return false;
+
+    if (editor.find('\\') != std::string::npos || editor.find('/') != std::string::npos ||
+        editor.find(':') != std::string::npos) {
+        fs::path editorPath = PathFromUtf8(editor);
+        if (!editorPath.is_absolute() || !fs::exists(editorPath, ec) ||
+            !fs::is_regular_file(editorPath, ec)) {
+            return false;
+        }
+        if (ToLower(PathToUtf8(editorPath.extension())) != ".exe") return false;
+        return LaunchDetached(editorPath.wstring(), {targetPath.wstring()}, L"", false);
+    }
+
+    if (editor.find(' ') != std::string::npos) return false;
+    std::string base = ToLower(editor);
+    if (base.size() > 4 && (base.rfind(".exe") == base.size() - 4 || base.rfind(".cmd") == base.size() - 4)) {
+        base = base.substr(0, base.size() - 4);
+    }
+    if (!IsAllowedEditorName(base)) return false;
+
+    std::wstring baseWide = Utf8ToWide(base);
+    std::wstring exePath = FindOnPath(baseWide + L".exe");
+    if (!exePath.empty()) {
+        return LaunchDetached(exePath, {targetPath.wstring()}, L"", false);
+    }
+    std::wstring cmdPath = FindOnPath(baseWide + L".cmd");
+    if (!cmdPath.empty() && !HasShellMeta(target)) {
+        return LaunchDetached(L"cmd.exe", {L"/d", L"/s", L"/c", cmdPath, targetPath.wstring()},
+                              L"", true);
+    }
+    return false;
+}
+
+bool ConstantTimeEquals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+    }
+    return diff == 0;
+}
+
+bool IsAllowedHost(const std::string& hostHeader, int port) {
+    std::string host = ToLower(Trim(hostHeader));
+    if (host.empty()) return false;
+    std::string p = std::to_string(port);
+    return host == ("127.0.0.1:" + p) || host == ("localhost:" + p) || host == ("[::1]:" + p);
+}
+
+bool IsAllowedOrigin(const std::string& originHeader, int port) {
+    std::string origin = ToLower(Trim(originHeader));
+    if (origin.empty()) return true;
+    std::string p = std::to_string(port);
+    return origin == ("http://127.0.0.1:" + p) || origin == ("http://localhost:" + p) ||
+           origin == ("http://[::1]:" + p);
+}
+
+bool IsJsonContentType(const std::string& contentType) {
+    size_t semi = contentType.find(';');
+    std::string media = ToLower(Trim(semi == std::string::npos ? contentType : contentType.substr(0, semi)));
+    return media == "application/json";
+}
+
+bool AuthorizeRequest(const httplib::Request& req, httplib::Response& res, int port,
+                      const std::string& authToken, bool requireToken, bool requireJson) {
+    if (!IsAllowedHost(req.get_header_value("Host"), port)) {
+        JsonReply(res, json{{"ok", false}, {"error", "Forbidden host."}}, 403);
+        return false;
+    }
+    if (!IsAllowedOrigin(req.get_header_value("Origin"), port)) {
+        JsonReply(res, json{{"ok", false}, {"error", "Forbidden origin."}}, 403);
+        return false;
+    }
+    if (ToLower(Trim(req.get_header_value("Sec-Fetch-Site"))) == "cross-site") {
+        JsonReply(res, json{{"ok", false}, {"error", "Forbidden cross-site request."}}, 403);
+        return false;
+    }
+    if (requireJson && !IsJsonContentType(req.get_header_value("Content-Type"))) {
+        JsonReply(res, json{{"ok", false}, {"error", "Content-Type must be application/json."}}, 415);
+        return false;
+    }
+    if (requireToken && !ConstantTimeEquals(req.get_header_value("X-GitCore-Token"), authToken)) {
+        JsonReply(res, json{{"ok", false}, {"error", "Unauthorized."}}, 401);
+        return false;
+    }
+    return true;
 }
 
 bool LaunchDetached(const std::wstring& exe, const std::vector<std::wstring>& args,
@@ -926,8 +1217,11 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
 
     auto lastHeartbeat = std::make_shared<std::atomic<long long>>(0);
     auto stopRequested = std::make_shared<std::atomic<bool>>(false);
+    const std::string authToken = RandomHexToken(16);
+    int port = 0;
 
     server.Post("/rpc", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         json id = nullptr;
         try {
             json request = ParseBody(req);
@@ -944,72 +1238,71 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         }
     });
 
-    server.Post("/dialog/folder", [&](const httplib::Request&, httplib::Response& res) {
+    server.Post("/dialog/folder", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         JsonReply(res, json{{"path", PickPath(true)}});
     });
-    server.Post("/dialog/file", [&](const httplib::Request&, httplib::Response& res) {
+    server.Post("/dialog/file", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         JsonReply(res, json{{"path", PickPath(false)}});
     });
     server.Post("/app/openPath", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         try {
             json body = ParseBody(req);
-            JsonReply(res, json{{"ok", ShellOpen(body.value("target", ""))}});
+            bool ok = ShellOpenLocalPathSafe(body.value("target", ""));
+            JsonReply(res, json{{"ok", ok}}, ok ? 200 : 400);
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
         }
     });
     server.Post("/app/openExternal", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         try {
             json body = ParseBody(req);
-            JsonReply(res, json{{"ok", ShellOpen(body.value("url", ""))}});
+            bool ok = ShellOpenExternalHttpUrl(body.value("url", ""));
+            JsonReply(res, json{{"ok", ok}}, ok ? 200 : 400);
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
         }
     });
     server.Post("/app/showInFolder", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         try {
             json body = ParseBody(req);
-            std::string target = body.value("target", "");
-            bool ok = !target.empty() && LaunchDetached(L"explorer.exe",
-                                                        {L"/select,", Utf8ToWide(target)},
-                                                        L"", false);
-            JsonReply(res, json{{"ok", ok}});
+            bool ok = ShowInFolderSafe(body.value("target", ""));
+            JsonReply(res, json{{"ok", ok}}, ok ? 200 : 400);
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
         }
     });
     server.Post("/app/openTerminal", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         try {
             json body = ParseBody(req);
-            std::string target = body.value("target", g_dataDir);
-            std::wstring cwd = Utf8ToWide(target);
-            bool ok = LaunchDetached(L"wt.exe", {L"-d", cwd}, L"", false);
-            if (!ok) {
-                ok = LaunchDetached(L"cmd.exe", {L"/K", L"cd /d \"" + cwd + L"\""}, L"", false);
-            }
-            JsonReply(res, json{{"ok", ok}});
+            JsonReply(res, json{{"ok", OpenTerminalSafe(body.value("target", g_dataDir))}});
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
         }
     });
     server.Post("/app/openEditor", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         try {
             json body = ParseBody(req);
             std::string target = body.value("target", "");
             std::string editor = body.value("editor", "code");
-            bool ok = LaunchDetached(L"cmd.exe",
-                                     {L"/c", Utf8ToWide(editor), Utf8ToWide(target)},
-                                     L"", true);
-            JsonReply(res, json{{"ok", ok}});
+            JsonReply(res, json{{"ok", OpenEditorSafe(target, editor)}});
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
         }
     });
-    server.Post("/app/heartbeat", [&](const httplib::Request&, httplib::Response& res) {
+    server.Post("/app/heartbeat", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         lastHeartbeat->store(NowMs());
         JsonReply(res, json{{"ok", true}});
     });
-    server.Post("/app/quit", [&](const httplib::Request&, httplib::Response& res) {
+    server.Post("/app/quit", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
         stopRequested->store(true);
         JsonReply(res, json{{"ok", true}});
         std::thread([]() {
@@ -1020,14 +1313,15 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         }).detach();
     });
 
-    server.Get("/api/version", [&](const httplib::Request&, httplib::Response& res) {
+    server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
         JsonReply(res, json{{"version", "0.0.3"}});
     });
     server.Get("/.*", [&](const httplib::Request& req, httplib::Response& res) {
-        ServeStaticFile(root, req, res);
+        if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
+        ServeStaticFile(root, req, res, authToken);
     });
 
-    int port = 0;
     for (int candidate = preferredPort; candidate < preferredPort + 30; ++candidate) {
         if (server.bind_to_port("127.0.0.1", candidate)) {
             port = candidate;
@@ -1099,10 +1393,25 @@ int main(int argc, char** argv) {
     int webPort = 17893;
     std::string webRoot;
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
-        if (arg == "--config" && i + 1 < argc) {
-            g_configPath = argv[++i];
+    std::vector<std::string> args;
+    int wargc = 0;
+    if (LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
+        args.reserve(static_cast<size_t>(wargc));
+        for (int i = 0; i < wargc; ++i) {
+            args.push_back(WideToUtf8(wargv[i]));
+        }
+        LocalFree(wargv);
+    } else {
+        args.reserve(static_cast<size_t>(argc));
+        for (int i = 0; i < argc; ++i) {
+            args.emplace_back(argv[i]);
+        }
+    }
+
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "--config" && i + 1 < args.size()) {
+            g_configPath = args[++i];
         } else if (arg == "--serve") {
             serve = true;
         } else if (arg == "--open") {
@@ -1111,11 +1420,11 @@ int main(int argc, char** argv) {
             openBrowser = false;
         } else if (arg == "--selftest") {
             selfTest = true;
-        } else if (arg == "--web-root" && i + 1 < argc) {
-            webRoot = argv[++i];
-        } else if (arg == "--port" && i + 1 < argc) {
+        } else if (arg == "--web-root" && i + 1 < args.size()) {
+            webRoot = args[++i];
+        } else if (arg == "--port" && i + 1 < args.size()) {
             try {
-                webPort = std::stoi(argv[++i]);
+                webPort = std::stoi(args[++i]);
             } catch (...) {
             }
         } else if (arg == "--version") {
