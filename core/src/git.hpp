@@ -44,6 +44,8 @@ json RepoShowJson(const std::string& path, const std::string& hash, const std::s
 json RepoCommitDetailsJson(const std::string& path, const std::string& hash);
 json RepoTreeJson(const std::string& path, const std::string& ref);
 json RepoFileJson(const std::string& path, const std::string& ref, const std::string& file);
+json RepoConflictInspectJson(const std::string& path, const std::string& file);
+json SaveConflictResolutionJson(const std::string& path, const std::string& file, const std::string& content);
 json ApplyPatchJson(const std::string& path, const std::string& patch, bool cached, bool reverse);
 json RepoBranchesJson(const std::string& path);
 json RepoStashesJson(const std::string& path);

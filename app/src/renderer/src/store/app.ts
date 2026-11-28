@@ -198,7 +198,12 @@ interface AppState {
   switchBranch: (name: string) => Promise<boolean>
   deleteBranch: (name: string, force: boolean) => Promise<boolean>
   checkoutTarget: (target: string) => Promise<boolean>
-  resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<void>
+  mergeBranch: (target: string, noFf?: boolean) => Promise<'ok' | 'conflicted' | 'failed'>
+  abortOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
+  continueOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
+  cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
+  resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
+  saveConflictResolution: (file: string, content: string) => Promise<boolean>
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
   loadCredentials: () => Promise<void>
@@ -313,6 +318,38 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       fail(error, successTitle + '失败')
       return false
+    } finally {
+      setLoading('mutation', false)
+    }
+  }
+
+  const runConflictAwareOp = async (
+    method: string,
+    params: Record<string, unknown>,
+    successTitle: string,
+    conflictTitle: string
+  ): Promise<'ok' | 'conflicted' | 'failed'> => {
+    const path = requireRepo()
+    if (!path) return 'failed'
+    if (get().loading.mutation) {
+      get().toast('info', '上一个 Git 操作还在进行，请稍候')
+      return 'failed'
+    }
+    setLoading('mutation', true)
+    try {
+      const res = await call<{ ok?: boolean; conflicted?: boolean }>(method, { path, ...params })
+      if (get().selectedRepoPath !== path) return 'failed'
+      await get().refreshRepo({ history: true })
+      await refreshSelectedInfo()
+      if (res.conflicted) {
+        get().toast('info', conflictTitle, '已开启左右对比冲突处理视窗')
+        return 'conflicted'
+      }
+      get().toast('success', successTitle)
+      return 'ok'
+    } catch (error) {
+      fail(error, successTitle + '失败')
+      return 'failed'
     } finally {
       setLoading('mutation', false)
     }
@@ -842,8 +879,42 @@ export const useAppStore = create<AppState>()((set, get) => {
       })
     },
 
+    mergeBranch: async (target, noFf = false) => {
+      return runConflictAwareOp(
+        'repo.merge',
+        { target, noFf },
+        `已合并分支 ${target}`,
+        `合并 ${target} 时发生冲突`
+      )
+    },
+
+    abortOperation: async (op) => {
+      const method = op === 'cherry-pick' ? 'repo.cherryPick.abort' : 'repo.merge.abort'
+      const label = op === 'cherry-pick' ? '已中止 Cherry-pick' : '已中止合并'
+      return runRepoMutation(method, {}, label, { history: true })
+    },
+
+    continueOperation: async (op) => {
+      const method = op === 'cherry-pick' ? 'repo.cherryPick.continue' : 'repo.merge.continue'
+      const label = op === 'cherry-pick' ? 'Cherry-pick 已完成提交' : '合并已完成提交'
+      return runRepoMutation(method, {}, label, { history: true })
+    },
+
+    cherryPick: async (hash) => {
+      return runConflictAwareOp(
+        'repo.cherryPick',
+        { hash },
+        `已 Cherry-pick 提交 ${hash}`,
+        `Cherry-pick ${hash} 时发生冲突`
+      )
+    },
+
     resolveConflict: async (file, side) => {
-      await runRepoMutation('repo.conflict.resolve', { file, side }, '冲突已标记为已解决')
+      return runRepoMutation('repo.conflict.resolve', { file, side }, '冲突已标记为已解决')
+    },
+
+    saveConflictResolution: async (file, content) => {
+      return runRepoMutation('repo.conflict.save', { file, content }, `已保存并暂存 ${file}`)
     },
 
     initRepo: async (path, remoteUrl) => {

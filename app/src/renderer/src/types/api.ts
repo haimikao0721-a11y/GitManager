@@ -91,6 +91,8 @@ export interface StatusFile {
   hidden?: boolean
 }
 
+export type RepoOperation = '' | 'merge' | 'cherry-pick' | 'revert' | 'rebase'
+
 export interface RepoStatus {
   branch: string
   upstream: string
@@ -98,7 +100,23 @@ export interface RepoStatus {
   behind: number
   files: StatusFile[]
   hasConflicts: boolean
+  operation?: RepoOperation
+  operationMessage?: string
   error?: string
+}
+
+export interface RepoConflictInspectResult {
+  path: string
+  hasBase: boolean
+  base: string
+  hasOurs: boolean
+  ours: string
+  hasTheirs: boolean
+  theirs: string
+  hasWorktree: boolean
+  worktree: string
+  binary: boolean
+  truncated: boolean
 }
 
 export interface DiffResult {

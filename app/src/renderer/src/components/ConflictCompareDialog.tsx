@@ -1,0 +1,840 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  FileWarning,
+  GitMerge,
+  RotateCcw,
+  Save,
+  X
+} from 'lucide-react'
+import type { RepoConflictInspectResult, RepoOperation, StatusFile } from '@/types/api'
+import { Badge, Button, Spinner } from '@/components/ui'
+import { cn } from '@/lib/utils'
+
+type ConflictChoice = 'unresolved' | 'ours' | 'theirs' | 'both' | 'theirs-first'
+
+interface ContextSegment {
+  kind: 'context'
+  id: number
+  lines: string[]
+}
+
+interface ConflictSegment {
+  kind: 'conflict'
+  id: number
+  conflictIndex: number
+  oursLabel: string
+  theirsLabel: string
+  ours: string[]
+  base: string[]
+  theirs: string[]
+  rawLines: string[]
+}
+
+type Segment = ContextSegment | ConflictSegment
+
+function splitPreserveLines(text: string): { lines: string[]; eol: string; trailingNewline: boolean } {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const trailingNewline = text.endsWith('\n')
+  const normalized = text.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
+  if (trailingNewline && lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop()
+  }
+  return { lines, eol, trailingNewline }
+}
+
+function parseConflictText(text: string): {
+  segments: Segment[]
+  eol: string
+  trailingNewline: boolean
+} {
+  const { lines, eol, trailingNewline } = splitPreserveLines(text)
+  const segments: Segment[] = []
+  let contextBuffer: string[] = []
+  let id = 0
+  let conflictIndex = 0
+  let i = 0
+
+  const flushContext = () => {
+    if (contextBuffer.length > 0) {
+      segments.push({ kind: 'context', id: id++, lines: contextBuffer })
+      contextBuffer = []
+    }
+  }
+
+  while (i < lines.length) {
+    const line = lines[i]
+    if (line.startsWith('<<<<<<<')) {
+      const start = i
+      const oursLabel = line.slice(7).trim() || '当前分支 (Ours)'
+      const ours: string[] = []
+      const base: string[] = []
+      const theirs: string[] = []
+      let state: 'ours' | 'base' | 'theirs' = 'ours'
+      let end = -1
+      let j = i + 1
+
+      while (j < lines.length) {
+        const cur = lines[j]
+        if (state === 'ours' && cur.startsWith('|||||||')) {
+          state = 'base'
+        } else if ((state === 'ours' || state === 'base') && cur.startsWith('=======')) {
+          state = 'theirs'
+        } else if (state === 'theirs' && cur.startsWith('>>>>>>>')) {
+          end = j
+          break
+        } else if (state === 'ours') {
+          ours.push(cur)
+        } else if (state === 'base') {
+          base.push(cur)
+        } else {
+          theirs.push(cur)
+        }
+        j++
+      }
+
+      if (end !== -1) {
+        flushContext()
+        const theirsLabel = lines[end].slice(7).trim() || '传入分支 (Theirs)'
+        segments.push({
+          kind: 'conflict',
+          id: id++,
+          conflictIndex: ++conflictIndex,
+          oursLabel,
+          theirsLabel,
+          ours,
+          base,
+          theirs,
+          rawLines: lines.slice(start, end + 1)
+        })
+        i = end + 1
+        continue
+      }
+    }
+
+    contextBuffer.push(line)
+    i++
+  }
+
+  flushContext()
+  return { segments, eol, trailingNewline }
+}
+
+function resolveSegmentLines(seg: ConflictSegment, choice: ConflictChoice): string[] {
+  if (choice === 'ours') return seg.ours
+  if (choice === 'theirs') return seg.theirs
+  if (choice === 'both') return [...seg.ours, ...seg.theirs]
+  if (choice === 'theirs-first') return [...seg.theirs, ...seg.ours]
+  return seg.rawLines
+}
+
+function assembleDraft(
+  segments: Segment[],
+  choices: Record<number, ConflictChoice>,
+  eol: string,
+  trailingNewline: boolean
+): string {
+  const out: string[] = []
+  for (const seg of segments) {
+    if (seg.kind === 'context') {
+      out.push(...seg.lines)
+    } else {
+      out.push(...resolveSegmentLines(seg, choices[seg.id] ?? 'unresolved'))
+    }
+  }
+  const joined = out.join(eol)
+  return trailingNewline && out.length > 0 ? joined + eol : joined
+}
+
+function hasRemainingMarkers(text: string): boolean {
+  return /^(<{7}|={7}|>{7})(?:\s|$)/m.test(text)
+}
+
+const CHOICE_LABEL: Record<ConflictChoice, string> = {
+  unresolved: '待处理',
+  ours: '已选左侧 (Ours)',
+  theirs: '已选右侧 (Theirs)',
+  both: '保留双方',
+  'theirs-first': '传入优先'
+}
+
+export function ConflictCompareDialog({
+  open,
+  onOpenChange,
+  repoPath,
+  branchName,
+  operation,
+  operationMessage,
+  statusFiles,
+  initialFile,
+  busy,
+  onSaveResolved,
+  onResolveSide,
+  onContinueOperation,
+  onAbortOperation
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  repoPath: string
+  branchName: string
+  operation?: RepoOperation
+  operationMessage?: string
+  statusFiles: StatusFile[]
+  initialFile?: string
+  busy: boolean
+  onSaveResolved: (file: string, content: string) => Promise<boolean>
+  onResolveSide: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
+  onContinueOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
+  onAbortOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
+}) {
+  const conflictedFiles = useMemo(
+    () => statusFiles.filter((file) => file.conflicted).map((file) => file.path),
+    [statusFiles]
+  )
+  const [trackedFiles, setTrackedFiles] = useState<string[]>([])
+  const [selectedFile, setSelectedFile] = useState('')
+  const [inspectData, setInspectData] = useState<RepoConflictInspectResult | null>(null)
+  const [loadingInspect, setLoadingInspect] = useState(false)
+  const [inspectError, setInspectError] = useState('')
+  const [choices, setChoices] = useState<Record<number, ConflictChoice>>({})
+  const [draft, setDraft] = useState('')
+  const [manualEdited, setManualEdited] = useState(false)
+  const [editorExpanded, setEditorExpanded] = useState(true)
+
+  useEffect(() => {
+    if (!open) {
+      setTrackedFiles([])
+      return
+    }
+    setTrackedFiles((previous) => {
+      const next = [...previous]
+      for (const file of conflictedFiles) {
+        if (!next.includes(file)) next.push(file)
+      }
+      return next.length > 0 ? next : conflictedFiles
+    })
+  }, [conflictedFiles, open])
+
+  useEffect(() => {
+    if (!open) return
+    if (initialFile && (conflictedFiles.includes(initialFile) || trackedFiles.includes(initialFile))) {
+      setSelectedFile(initialFile)
+      return
+    }
+    if (!selectedFile || (!conflictedFiles.includes(selectedFile) && !trackedFiles.includes(selectedFile))) {
+      setSelectedFile(conflictedFiles[0] ?? trackedFiles[0] ?? '')
+    }
+  }, [conflictedFiles, initialFile, open, selectedFile, trackedFiles])
+
+  const loadFile = useCallback(async (filePath: string) => {
+    if (!repoPath || !filePath) {
+      setInspectData(null)
+      return
+    }
+    setLoadingInspect(true)
+    setInspectError('')
+    try {
+      const result = await window.api.invoke<RepoConflictInspectResult>('repo.conflict.inspect', {
+        path: repoPath,
+        file: filePath
+      })
+      setInspectData(result)
+      setChoices({})
+      setDraft(result.worktree || '')
+      setManualEdited(false)
+    } catch (error) {
+      setInspectData(null)
+      setInspectError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setLoadingInspect(false)
+    }
+  }, [repoPath])
+
+  useEffect(() => {
+    if (!open || !selectedFile) return
+    void loadFile(selectedFile)
+  }, [loadFile, open, selectedFile])
+
+  const parsed = useMemo(() => parseConflictText(inspectData?.worktree ?? ''), [inspectData?.worktree])
+  const conflictSegments = useMemo(
+    () => parsed.segments.filter((seg): seg is ConflictSegment => seg.kind === 'conflict'),
+    [parsed.segments]
+  )
+
+  const syncDraftWithChoices = useCallback(
+    (nextChoices: Record<number, ConflictChoice>) => {
+      setDraft(assembleDraft(parsed.segments, nextChoices, parsed.eol, parsed.trailingNewline))
+      setManualEdited(false)
+    },
+    [parsed.eol, parsed.segments, parsed.trailingNewline]
+  )
+
+  const pickChoice = (segmentId: number, choice: ConflictChoice) => {
+    const next = { ...choices, [segmentId]: choice }
+    setChoices(next)
+    syncDraftWithChoices(next)
+  }
+
+  const pickAll = (choice: 'ours' | 'theirs' | 'unresolved') => {
+    const next: Record<number, ConflictChoice> = {}
+    if (choice !== 'unresolved') {
+      for (const seg of conflictSegments) next[seg.id] = choice
+    }
+    setChoices(next)
+    syncDraftWithChoices(next)
+  }
+
+  const resolvedConflictCount = conflictSegments.filter(
+    (seg) => (choices[seg.id] ?? 'unresolved') !== 'unresolved'
+  ).length
+  const draftHasMarkers = hasRemainingMarkers(draft)
+  const isCurrentFileConflicted = conflictedFiles.includes(selectedFile)
+  const activeOp = operation === 'merge' || operation === 'cherry-pick' ? operation : null
+  const opLabel = activeOp === 'cherry-pick' ? 'Cherry-pick' : activeOp === 'merge' ? '合并分支' : '冲突处理'
+  const displayFiles = trackedFiles.length > 0 ? trackedFiles : conflictedFiles
+
+  const handleSave = useCallback(async () => {
+    if (!selectedFile || !inspectData || inspectData.binary || draftHasMarkers || busy) return
+    const ok = await onSaveResolved(selectedFile, draft)
+    if (!ok) return
+    const remaining = conflictedFiles.filter((file) => file !== selectedFile)
+    if (remaining.length > 0) {
+      setSelectedFile(remaining[0])
+    } else {
+      await loadFile(selectedFile)
+    }
+  }, [busy, conflictedFiles, draft, draftHasMarkers, inspectData, loadFile, onSaveResolved, selectedFile])
+
+  const handleResolveSide = async (side: 'ours' | 'theirs') => {
+    if (!selectedFile || busy) return
+    const ok = await onResolveSide(selectedFile, side)
+    if (!ok) return
+    const remaining = conflictedFiles.filter((file) => file !== selectedFile)
+    if (remaining.length > 0) {
+      setSelectedFile(remaining[0])
+    } else {
+      await loadFile(selectedFile)
+    }
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        void handleSave()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [handleSave, open])
+
+  const incomingColumnTitle =
+    conflictSegments[0]?.theirsLabel && conflictSegments[0].theirsLabel !== '传入分支 (Theirs)'
+      ? `传入版本 (Theirs · ${conflictSegments[0].theirsLabel})`
+      : '传入版本 (Theirs)'
+
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[80] bg-black/50 backdrop-blur-[1.5px]" />
+        <DialogPrimitive.Content
+          style={{ boxShadow: 'var(--shadow-lg)' }}
+          className="fixed left-1/2 top-1/2 z-[90] flex h-[88vh] w-[94vw] max-w-[1360px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)]"
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
+                <Columns2 className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <DialogPrimitive.Title className="text-sm font-semibold text-[var(--text-strong)]">
+                    左右对比冲突解决视窗
+                  </DialogPrimitive.Title>
+                  <Badge variant={conflictedFiles.length > 0 ? 'warning' : 'success'}>
+                    {opLabel}
+                  </Badge>
+                  {conflictedFiles.length > 0 ? (
+                    <span className="text-xs text-[var(--warning)]">
+                      待解决 {conflictedFiles.length} 个文件
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-xs text-[var(--success)]">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      所有冲突文件已解决
+                    </span>
+                  )}
+                </div>
+                {operationMessage ? (
+                  <DialogPrimitive.Description className="mt-0.5 truncate text-[11px] text-[var(--faint)]">
+                    {operationMessage}
+                  </DialogPrimitive.Description>
+                ) : (
+                  <DialogPrimitive.Description className="mt-0.5 text-[11px] text-[var(--faint)]">
+                    左侧为当前分支 (Ours)，右侧为传入分支 (Theirs)，选择保留方案后保存并暂存即可继续提交。
+                  </DialogPrimitive.Description>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {activeOp ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy}
+                    onClick={async () => {
+                      const ok = await onAbortOperation(activeOp)
+                      if (ok) onOpenChange(false)
+                    }}
+                  >
+                    中止 {activeOp === 'cherry-pick' ? 'Cherry-pick' : '合并'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={busy || conflictedFiles.length > 0}
+                    loading={busy}
+                    onClick={async () => {
+                      const ok = await onContinueOperation(activeOp)
+                      if (ok) onOpenChange(false)
+                    }}
+                  >
+                    <GitMerge className="h-3.5 w-3.5" />
+                    完成并提交
+                  </Button>
+                </>
+              ) : null}
+              <DialogPrimitive.Close asChild>
+                <button
+                  type="button"
+                  aria-label="关闭"
+                  className="focus-ring flex h-7 w-7 items-center justify-center rounded-md text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </DialogPrimitive.Close>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <aside className="flex w-[228px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)]">
+              <div className="border-b border-[var(--border)] px-3 py-2 text-[11px] font-semibold text-[var(--muted)]">
+                冲突文件 ({conflictedFiles.length} 未解决)
+              </div>
+              <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
+                {displayFiles.length === 0 ? (
+                  <div className="px-2 py-8 text-center text-xs text-[var(--faint)]">
+                    当前没有冲突文件
+                  </div>
+                ) : (
+                  displayFiles.map((filePath) => {
+                    const stillConflicted = conflictedFiles.includes(filePath)
+                    const active = selectedFile === filePath
+                    const name = filePath.split('/').pop() ?? filePath
+                    return (
+                      <button
+                        key={filePath}
+                        type="button"
+                        title={filePath}
+                        onClick={() => setSelectedFile(filePath)}
+                        className={cn(
+                          'focus-ring relative flex w-full items-center gap-2 rounded-md px-2 py-2 text-left transition-colors',
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                            : 'text-[var(--text)] hover:bg-[var(--panel-soft)]'
+                        )}
+                      >
+                        {active ? (
+                          <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent)]" />
+                        ) : null}
+                        {stillConflicted ? (
+                          <FileWarning className="h-3.5 w-3.5 shrink-0 text-[var(--warning)]" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-medium">{name}</div>
+                          {name !== filePath ? (
+                            <div className="truncate text-[10px] text-[var(--faint)]">{filePath}</div>
+                          ) : null}
+                        </div>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            </aside>
+
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {!selectedFile ? (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+                  <CheckCircle2 className="h-8 w-8 text-[var(--success)]" />
+                  <div className="text-sm font-medium text-[var(--text-strong)]">
+                    所有冲突已处理完成
+                  </div>
+                  {activeOp ? (
+                    <Button
+                      variant="primary"
+                      loading={busy}
+                      onClick={async () => {
+                        const ok = await onContinueOperation(activeOp)
+                        if (ok) onOpenChange(false)
+                      }}
+                    >
+                      <GitMerge className="h-3.5 w-3.5" />
+                      完成并提交 {activeOp === 'cherry-pick' ? 'Cherry-pick' : '合并'}
+                    </Button>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="code-font truncate text-xs font-medium text-[var(--text-strong)]">
+                        {selectedFile}
+                      </span>
+                      {isCurrentFileConflicted ? (
+                        conflictSegments.length > 0 ? (
+                          <Badge variant={draftHasMarkers ? 'warning' : 'success'}>
+                            共 {conflictSegments.length} 处冲突 · 已选 {resolvedConflictCount}
+                          </Badge>
+                        ) : (
+                          <Badge variant="warning">无内联标记（请直接选择版本）</Badge>
+                        )
+                      ) : (
+                        <Badge variant="success">已标记解决并暂存</Badge>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {conflictSegments.length > 0 ? (
+                        <>
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => pickAll('ours')}>
+                            全部采用左侧 (Ours)
+                          </Button>
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => pickAll('theirs')}>
+                            全部采用右侧 (Theirs)
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            onClick={() => pickAll('unresolved')}
+                          >
+                            <RotateCcw className="h-3 w-3" />
+                            重置
+                          </Button>
+                        </>
+                      ) : null}
+                      {inspectData && !inspectData.binary ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={busy}
+                          disabled={draftHasMarkers || busy}
+                          title={draftHasMarkers ? '仍存在未处理的冲突标记 (<<<<<<<)' : 'Ctrl+S 保存并暂存'}
+                          onClick={() => void handleSave()}
+                        >
+                          <Save className="h-3.5 w-3.5" />
+                          保存并标记已解决
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {loadingInspect ? (
+                    <div className="flex flex-1 items-center justify-center">
+                      <Spinner />
+                    </div>
+                  ) : inspectError ? (
+                    <div className="m-4 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]">
+                      {inspectError}
+                    </div>
+                  ) : !inspectData ? null : inspectData.binary ? (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
+                      <AlertTriangle className="h-7 w-7 text-[var(--warning)]" />
+                      <div className="text-center">
+                        <div className="text-sm font-medium text-[var(--text-strong)]">
+                          二进制文件冲突无法逐行对比
+                        </div>
+                        <div className="mt-1 text-xs text-[var(--muted)]">
+                          请直接选择保留当前分支版本或采用传入分支版本：
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button variant="secondary" loading={busy} onClick={() => void handleResolveSide('ours')}>
+                          保留当前版本 (Ours)
+                        </Button>
+                        <Button variant="primary" loading={busy} onClick={() => void handleResolveSide('theirs')}>
+                          采用传入版本 (Theirs)
+                        </Button>
+                      </div>
+                    </div>
+                  ) : conflictSegments.length === 0 ? (
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div className="grid shrink-0 grid-cols-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] font-semibold">
+                        <div className="flex items-center justify-between border-r border-[var(--border)] px-3 py-1.5 text-[var(--success)]">
+                          <span>当前版本 (Ours{branchName ? ` · ${branchName}` : ''})</span>
+                          {inspectData.hasOurs ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => void handleResolveSide('ours')}
+                            >
+                              采用当前 (Ours)
+                            </Button>
+                          ) : (
+                            <span className="text-[10px] text-[var(--faint)]">此侧无文件内容</span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between px-3 py-1.5 text-[var(--warning)]">
+                          <span>{incomingColumnTitle}</span>
+                          {inspectData.hasTheirs ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() => void handleResolveSide('theirs')}
+                            >
+                              采用传入 (Theirs)
+                            </Button>
+                          ) : (
+                            <span className="text-[10px] text-[var(--faint)]">此侧无文件内容</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="grid min-h-0 flex-1 grid-cols-2 overflow-auto code-font text-[11px] leading-5">
+                        <pre className="m-0 border-r border-[var(--border)] bg-[var(--diff-add-bg)] p-3 whitespace-pre-wrap break-all text-[var(--text)]">
+                          {inspectData.hasOurs ? inspectData.ours : '(当前分支中该文件不存在 / 已删除)'}
+                        </pre>
+                        <pre className="m-0 bg-[var(--diff-del-bg)] p-3 whitespace-pre-wrap break-all text-[var(--text)]">
+                          {inspectData.hasTheirs ? inspectData.theirs : '(传入分支中该文件不存在 / 已删除)'}
+                        </pre>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid shrink-0 grid-cols-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] font-semibold">
+                        <div className="flex items-center gap-2 border-r border-[var(--border)] px-3 py-1.5 text-[var(--success)]">
+                          <span className="h-2 w-2 rounded-full bg-[var(--success)]" />
+                          <span className="truncate">
+                            当前版本 (Ours{branchName ? ` · ${branchName}` : ''})
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 px-3 py-1.5 text-[var(--danger)]">
+                          <span className="h-2 w-2 rounded-full bg-[var(--danger)]" />
+                          <span className="truncate">{incomingColumnTitle}</span>
+                        </div>
+                      </div>
+
+                      <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--panel-solid)]">
+                        {parsed.segments.map((seg) => {
+                          if (seg.kind === 'context') {
+                            return (
+                              <div key={seg.id} className="grid grid-cols-2 border-b border-[var(--border)]">
+                                <div className="border-r border-[var(--border)]">
+                                  {seg.lines.map((line, idx) => (
+                                    <div key={idx} className="code-font flex whitespace-pre-wrap break-all text-[11px] leading-5">
+                                      <span className="w-9 shrink-0 select-none border-r border-[var(--border)] px-1 text-right text-[var(--faint)]">
+                                        ·
+                                      </span>
+                                      <span className="min-w-0 flex-1 px-2 text-[var(--muted)]">{line || ' '}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                                <div>
+                                  {seg.lines.map((line, idx) => (
+                                    <div key={idx} className="code-font flex whitespace-pre-wrap break-all text-[11px] leading-5">
+                                      <span className="w-9 shrink-0 select-none border-r border-[var(--border)] px-1 text-right text-[var(--faint)]">
+                                        ·
+                                      </span>
+                                      <span className="min-w-0 flex-1 px-2 text-[var(--muted)]">{line || ' '}</span>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )
+                          }
+
+                          const choice = choices[seg.id] ?? 'unresolved'
+                          const maxRows = Math.max(seg.ours.length, seg.theirs.length, 1)
+                          const leftPicked = choice === 'ours' || choice === 'both' || choice === 'theirs-first'
+                          const rightPicked = choice === 'theirs' || choice === 'both' || choice === 'theirs-first'
+
+                          return (
+                            <div key={seg.id} className="border-b border-[var(--border-strong)]">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--border)] bg-[var(--diff-hunk-bg)] px-3 py-1">
+                                <div className="flex items-center gap-2 text-[11px]">
+                                  <span className="font-semibold text-[var(--text-strong)]">
+                                    冲突 #{seg.conflictIndex}
+                                  </span>
+                                  <Badge
+                                    variant={
+                                      choice === 'unresolved'
+                                        ? 'warning'
+                                        : 'success'
+                                    }
+                                  >
+                                    {CHOICE_LABEL[choice]}
+                                  </Badge>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <Button
+                                    size="sm"
+                                    variant={choice === 'ours' ? 'primary' : 'secondary'}
+                                    onClick={() => pickChoice(seg.id, 'ours')}
+                                  >
+                                    {choice === 'ours' ? <Check className="h-3 w-3" /> : null}
+                                    采用 Ours
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant={choice === 'theirs' ? 'primary' : 'secondary'}
+                                    onClick={() => pickChoice(seg.id, 'theirs')}
+                                  >
+                                    {choice === 'theirs' ? <Check className="h-3 w-3" /> : null}
+                                    采用 Theirs
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant={choice === 'both' ? 'primary' : 'secondary'}
+                                    onClick={() => pickChoice(seg.id, 'both')}
+                                  >
+                                    双方保留
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant={choice === 'theirs-first' ? 'primary' : 'secondary'}
+                                    onClick={() => pickChoice(seg.id, 'theirs-first')}
+                                  >
+                                    传入优先
+                                  </Button>
+                                  {choice !== 'unresolved' ? (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => pickChoice(seg.id, 'unresolved')}
+                                    >
+                                      重置
+                                    </Button>
+                                  ) : null}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2">
+                                <div
+                                  className={cn(
+                                    'border-r border-[var(--border)] bg-[var(--diff-add-bg)] transition-opacity',
+                                    choice !== 'unresolved' && !leftPicked && 'opacity-40'
+                                  )}
+                                >
+                                  {Array.from({ length: maxRows }).map((_, idx) => {
+                                    const hasLine = idx < seg.ours.length
+                                    const line = seg.ours[idx] ?? ''
+                                    return (
+                                      <div
+                                        key={idx}
+                                        className="code-font flex min-h-[20px] whitespace-pre-wrap break-all text-[11px] leading-5"
+                                      >
+                                        <span className="w-9 shrink-0 select-none border-r border-[var(--border)] bg-[var(--diff-add-gutter)] px-1 text-right text-[var(--success)]">
+                                          {hasLine ? idx + 1 : ''}
+                                        </span>
+                                        <span className="min-w-0 flex-1 px-2 text-[var(--text-strong)]">
+                                          {hasLine ? line || ' ' : ' '}
+                                        </span>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+
+                                <div
+                                  className={cn(
+                                    'bg-[var(--diff-del-bg)] transition-opacity',
+                                    choice !== 'unresolved' && !rightPicked && 'opacity-40'
+                                  )}
+                                >
+                                  {Array.from({ length: maxRows }).map((_, idx) => {
+                                    const hasLine = idx < seg.theirs.length
+                                    const line = seg.theirs[idx] ?? ''
+                                    return (
+                                      <div
+                                        key={idx}
+                                        className="code-font flex min-h-[20px] whitespace-pre-wrap break-all text-[11px] leading-5"
+                                      >
+                                        <span className="w-9 shrink-0 select-none border-r border-[var(--border)] bg-[var(--diff-del-gutter)] px-1 text-right text-[var(--danger)]">
+                                          {hasLine ? idx + 1 : ''}
+                                        </span>
+                                        <span className="min-w-0 flex-1 px-2 text-[var(--text-strong)]">
+                                          {hasLine ? line || ' ' : ' '}
+                                        </span>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )}
+
+                  {inspectData && !inspectData.binary && conflictSegments.length > 0 ? (
+                    <div className="shrink-0 border-t border-[var(--border-strong)] bg-[var(--bg-elevated)]">
+                      <button
+                        type="button"
+                        onClick={() => setEditorExpanded((v) => !v)}
+                        className="flex w-full items-center justify-between px-3.5 py-1.5 text-left text-xs font-medium text-[var(--text-strong)] hover:bg-[var(--panel-soft)]"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span>最终合并结果（支持直接手动微调）</span>
+                          {manualEdited ? <Badge variant="accent">已手动编辑</Badge> : null}
+                          {draftHasMarkers ? (
+                            <span className="text-[11px] text-[var(--warning)]">
+                              仍包含未解决的冲突标记，请完成选择或手动删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt;
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[var(--success)]">无冲突标记，可保存</span>
+                          )}
+                        </div>
+                        {editorExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-[var(--faint)]" />
+                        ) : (
+                          <ChevronUp className="h-3.5 w-3.5 text-[var(--faint)]" />
+                        )}
+                      </button>
+                      {editorExpanded ? (
+                        <div className="px-3 pb-2.5">
+                          <textarea
+                            value={draft}
+                            onChange={(event) => {
+                              setDraft(event.target.value)
+                              setManualEdited(true)
+                            }}
+                            spellCheck={false}
+                            className="code-font focus-ring h-[168px] w-full resize-none rounded-md border border-[var(--border)] bg-[var(--input-bg)] p-2.5 text-[11px] leading-5 text-[var(--text)]"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </div>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
+  )
+}

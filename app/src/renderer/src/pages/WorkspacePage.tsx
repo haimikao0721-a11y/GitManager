@@ -10,7 +10,9 @@ import {
   ChevronRight,
   ChevronUp,
   Code2,
+  Columns2,
   Copy,
+  CopyPlus,
   Download,
   FileDiff,
   FileText,
@@ -18,6 +20,7 @@ import {
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
+  GitMerge,
   Maximize2,
   Minimize2,
   PanelRight,
@@ -52,6 +55,7 @@ import {
 import { HistoryView } from '@/components/HistoryView'
 import { DiffView } from '@/components/DiffView'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
+import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
 
 interface ConfirmState {
@@ -85,7 +89,12 @@ export function WorkspacePage() {
   const switchBranch = useAppStore((state) => state.switchBranch)
   const deleteBranch = useAppStore((state) => state.deleteBranch)
   const checkoutTarget = useAppStore((state) => state.checkoutTarget)
+  const mergeBranch = useAppStore((state) => state.mergeBranch)
+  const abortOperation = useAppStore((state) => state.abortOperation)
+  const continueOperation = useAppStore((state) => state.continueOperation)
+  const cherryPick = useAppStore((state) => state.cherryPick)
   const resolveConflict = useAppStore((state) => state.resolveConflict)
+  const saveConflictResolution = useAppStore((state) => state.saveConflictResolution)
   const switchAccount = useAppStore((state) => state.switchAccount)
   const inspectorOpen = useAppStore((state) => state.inspectorOpen)
   const toggleInspector = useAppStore((state) => state.toggleInspector)
@@ -115,6 +124,11 @@ export function WorkspacePage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [diffTarget, setDiffTarget] = useState<{ file: StatusFile; mode: 'unstaged' | 'staged' } | null>(null)
   const [stashDiff, setStashDiff] = useState<number | null>(null)
+  const [conflictDialog, setConflictDialog] = useState(false)
+  const [conflictInitialFile, setConflictInitialFile] = useState('')
+  const [mergeDialog, setMergeDialog] = useState(false)
+  const [mergeTarget, setMergeTarget] = useState('')
+  const [mergeNoFf, setMergeNoFf] = useState(false)
   const [selectedUnstaged, setSelectedUnstaged] = useState<Set<string>>(new Set())
   const [selectedStaged, setSelectedStaged] = useState<Set<string>>(new Set())
   const [accountId, setAccountId] = useState('')
@@ -139,6 +153,9 @@ export function WorkspacePage() {
     setBranchNodes([])
     setDiffTarget(null)
     setStashDiff(null)
+    setConflictDialog(false)
+    setConflictInitialFile('')
+    setMergeDialog(false)
     setContextMenu(null)
     setChangesOverride(null)
     setSelectedUnstaged(new Set())
@@ -323,6 +340,43 @@ export function WorkspacePage() {
     return ok
   }
 
+  const openConflictWindow = (filePath = '') => {
+    setConflictInitialFile(filePath)
+    setConflictDialog(true)
+  }
+
+  const startMergeDialog = (targetOverride?: string) => {
+    const candidates = branches.filter((item) => !item.isCurrent)
+    setMergeTarget(targetOverride ?? candidates[0]?.shortName ?? '')
+    setMergeNoFf(false)
+    setMergeDialog(true)
+  }
+
+  const handleMergeBranch = async (target: string, noFf = false) => {
+    if (!target.trim()) {
+      useAppStore.getState().toast('error', '请选择要合并的分支')
+      return
+    }
+    const outcome = await mergeBranch(target.trim(), noFf)
+    if (outcome !== 'failed') {
+      setMergeDialog(false)
+      if (inspectedBranch) loadBranchNodes(inspectedBranch)
+    }
+    if (outcome === 'conflicted') {
+      openConflictWindow()
+    }
+  }
+
+  const handleCherryPick = async (hash: string) => {
+    const outcome = await cherryPick(hash)
+    if (outcome !== 'failed' && inspectedBranch) {
+      loadBranchNodes(inspectedBranch)
+    }
+    if (outcome === 'conflicted') {
+      openConflictWindow()
+    }
+  }
+
   const requestDiscard = (file: StatusFile) => {
     setConfirm({
       title: '丢弃修改',
@@ -361,6 +415,11 @@ export function WorkspacePage() {
         icon: <GitBranch className="h-3.5 w-3.5" />,
         onSelect: () => handleSwitchBranch(branch.shortName)
       })
+      items.push({
+        label: `合并到当前分支 (${branch.shortName})`,
+        icon: <GitMerge className="h-3.5 w-3.5" />,
+        onSelect: () => void handleMergeBranch(branch.shortName, false)
+      })
     }
     items.push({
       label: '从此分支新建…',
@@ -388,6 +447,11 @@ export function WorkspacePage() {
           label: `签出到此节点 (${row.hash})`,
           icon: <RotateCcw className="h-3.5 w-3.5" />,
           onSelect: () => handleCheckoutNode(row.hash)
+        },
+        {
+          label: `Cherry-pick 此提交 (${row.hash})`,
+          icon: <CopyPlus className="h-3.5 w-3.5" />,
+          onSelect: () => void handleCherryPick(row.hash)
         },
         {
           label: '从此节点新建分支…',
@@ -492,8 +556,9 @@ export function WorkspacePage() {
               onSelectedChange={() => onToggle(file.path)}
               selectable={selectable}
               onOpenDiff={() => setDiffTarget({ file, mode })}
+              onOpenConflictCompare={() => openConflictWindow(file.path)}
               onDiscard={() => requestDiscard(file)}
-              onResolve={(side) => resolveConflict(file.path, side)}
+              onResolve={(side) => void resolveConflict(file.path, side)}
               disabled={loading.mutation}
             />
           ))}
@@ -588,6 +653,14 @@ export function WorkspacePage() {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={loading.mutation || branches.filter((item) => !item.isCurrent).length === 0}
+            onClick={() => startMergeDialog()}
+          >
+            <GitMerge className="h-3.5 w-3.5" /> 合并
+          </Button>
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={fetchRepo}>
             <Download className="h-3.5 w-3.5" /> Fetch
           </Button>
@@ -648,10 +721,63 @@ export function WorkspacePage() {
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto xl:overflow-hidden">
           <div className="flex w-full flex-1 flex-col p-4 xl:min-h-0">
 
-        {status?.hasConflicts ? (
-          <div className="mb-4 flex shrink-0 items-center gap-2.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span className="font-medium">存在合并冲突，请在文件列表中选择保留版本。</span>
+        {status?.hasConflicts || status?.operation === 'merge' || status?.operation === 'cherry-pick' ? (
+          <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-2.5 text-xs text-[var(--danger)]">
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <div className="min-w-0">
+                <span className="font-medium">
+                  {status?.hasConflicts
+                    ? `存在 ${conflicted.length} 个冲突文件`
+                    : status?.operation === 'cherry-pick'
+                      ? 'Cherry-pick 冲突已全部解决，可继续提交'
+                      : '合并冲突已全部解决，可继续提交'}
+                </span>
+                {status?.operationMessage ? (
+                  <span className="ml-2 text-[11px] opacity-85">({status.operationMessage})</span>
+                ) : null}
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="secondary" onClick={() => openConflictWindow(conflicted[0]?.path ?? '')}>
+                <Columns2 className="h-3.5 w-3.5" />
+                {status?.hasConflicts ? '左右对比解决冲突' : '查看对比视窗'}
+              </Button>
+              {status?.operation === 'merge' || status?.operation === 'cherry-pick' ? (
+                <>
+                  {!status?.hasConflicts ? (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={loading.mutation}
+                      onClick={() => void continueOperation(status.operation as 'merge' | 'cherry-pick')}
+                    >
+                      <GitMerge className="h-3.5 w-3.5" />
+                      完成并提交
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={loading.mutation}
+                    onClick={() => {
+                      const op = status.operation as 'merge' | 'cherry-pick'
+                      setConfirm({
+                        title: op === 'cherry-pick' ? '中止 Cherry-pick' : '中止合并',
+                        description: '确定放弃当前操作并还原工作区吗？',
+                        confirmLabel: '确认中止',
+                        danger: true,
+                        action: async () => {
+                          await abortOperation(op)
+                        }
+                      })
+                    }}
+                  >
+                    中止操作
+                  </Button>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : null}
 
@@ -1100,7 +1226,7 @@ export function WorkspacePage() {
               </>
             )}
 
-            <HistoryView />
+            <HistoryView onCherryPickCommit={(hash) => void handleCherryPick(hash)} />
           </div>
         </div>
       </div>
@@ -1248,6 +1374,64 @@ export function WorkspacePage() {
       </Dialog>
 
       <Dialog
+        open={mergeDialog}
+        onOpenChange={setMergeDialog}
+        title="合并分支到当前分支"
+        description={`当前分支：${branchLabel}`}
+        width="max-w-md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setMergeDialog(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              loading={loading.mutation}
+              disabled={!mergeTarget}
+              onClick={() => void handleMergeBranch(mergeTarget, mergeNoFf)}
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              开始合并
+            </Button>
+          </>
+        }
+      >
+        <Field label="选择要合并进来的源分支">
+          <Select value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value)}>
+            {branches
+              .filter((item) => !item.isCurrent)
+              .map((item) => (
+                <option key={item.refName} value={item.shortName}>
+                  {item.shortName} ({item.type === 'remote' ? '远程' : '本地'})
+                </option>
+              ))}
+          </Select>
+        </Field>
+        <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+          <span className="text-xs font-medium text-[var(--text)]">
+            禁用快进合并（始终生成 Merge 提交 --no-ff）
+          </span>
+          <Switch checked={mergeNoFf} onCheckedChange={setMergeNoFf} />
+        </div>
+      </Dialog>
+
+      <ConflictCompareDialog
+        open={conflictDialog}
+        onOpenChange={setConflictDialog}
+        repoPath={repo.path}
+        branchName={branchLabel}
+        operation={status?.operation}
+        operationMessage={status?.operationMessage}
+        statusFiles={files}
+        initialFile={conflictInitialFile}
+        busy={Boolean(loading.mutation)}
+        onSaveResolved={saveConflictResolution}
+        onResolveSide={resolveConflict}
+        onContinueOperation={continueOperation}
+        onAbortOperation={abortOperation}
+      />
+
+      <Dialog
         open={Boolean(confirm)}
         onOpenChange={(open) => !open && setConfirm(null)}
         title={confirm?.title ?? ''}
@@ -1278,6 +1462,7 @@ export function WorkspacePage() {
       {inspectorOpen ? (
         <SideInspectorPanel
           onCreateBranchFromCommit={(hash) => startCreateBranch(hash)}
+          onCherryPickCommit={(hash) => void handleCherryPick(hash)}
           onOpenFileModal={(file, mode) => setDiffTarget({ file, mode })}
         />
       ) : null}
@@ -1495,6 +1680,7 @@ function FileRow({
   onSelectedChange,
   selectable = true,
   onOpenDiff,
+  onOpenConflictCompare,
   onDiscard,
   onResolve,
   disabled = false
@@ -1506,6 +1692,7 @@ function FileRow({
   onSelectedChange: () => void
   selectable?: boolean
   onOpenDiff: () => void
+  onOpenConflictCompare: () => void
   onDiscard: () => void
   onResolve: (side: 'ours' | 'theirs') => void
   disabled?: boolean
@@ -1559,6 +1746,10 @@ function FileRow({
         </Tooltip>
         {file.conflicted ? (
           <>
+            <Button size="sm" variant="secondary" onClick={onOpenConflictCompare} disabled={disabled}>
+              <Columns2 className="h-3 w-3" />
+              左右对比
+            </Button>
             <Button size="sm" variant="ghost" onClick={() => onResolve('ours')} disabled={disabled}>
               用我的
             </Button>

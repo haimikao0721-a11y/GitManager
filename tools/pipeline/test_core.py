@@ -363,6 +363,65 @@ def main() -> int:
             any((repo / ".git").glob("index.lock.stale-*")),
             "stale index.lock backed up",
         )
+        core.rpc("repo.commit", {"path": str(repo), "message": "commit stale lock test"})
+
+        # Merge conflict -> inspect -> save resolution -> continue
+        conflict_file = repo / "conflict.txt"
+        conflict_file.write_text("base line\n", encoding="utf-8")
+        core.rpc("repo.stage", {"path": str(repo), "paths": ["conflict.txt"]})
+        core.rpc("repo.commit", {"path": str(repo), "message": "add conflict base"})
+        core.rpc("repo.branch.create", {"path": str(repo), "name": "side-conflict", "base": "", "switch": True})
+        conflict_file.write_text("side line\n", encoding="utf-8")
+        core.rpc("repo.stage", {"path": str(repo), "paths": ["conflict.txt"]})
+        core.rpc("repo.commit", {"path": str(repo), "message": "side change"})
+        side_hash = git(repo, "rev-parse", "--short", "HEAD").strip()
+        git(repo, "switch", "-")
+        conflict_file.write_text("main line\n", encoding="utf-8")
+        core.rpc("repo.stage", {"path": str(repo), "paths": ["conflict.txt"]})
+        core.rpc("repo.commit", {"path": str(repo), "message": "main change"})
+
+        merge_res = core.rpc("repo.merge", {"path": str(repo), "target": "side-conflict", "noFf": True})
+        check(merge_res.get("conflicted") is True, "merge detects conflict")
+        merge_status = core.rpc("repo.status", {"path": str(repo)})
+        check(merge_status["hasConflicts"] is True, "merge status hasConflicts")
+        check(merge_status.get("operation") == "merge", "merge status operation")
+
+        inspected = core.rpc("repo.conflict.inspect", {"path": str(repo), "file": "conflict.txt"})
+        check(inspected["hasOurs"] is True and "main line" in inspected["ours"], "conflict inspect ours")
+        check(inspected["hasTheirs"] is True and "side line" in inspected["theirs"], "conflict inspect theirs")
+        check("<<<<<<<" in inspected["worktree"], "conflict inspect worktree markers")
+
+        saved_conflict = core.rpc(
+            "repo.conflict.save",
+            {"path": str(repo), "file": "conflict.txt", "content": "merged clean line\n"},
+        )
+        check(saved_conflict.get("resolved") is True, "conflict save stages resolution")
+        after_save = core.rpc("repo.status", {"path": str(repo)})
+        check(after_save["hasConflicts"] is False, "conflict cleared after save")
+        core.rpc("repo.merge.continue", {"path": str(repo)})
+        after_merge_continue = core.rpc("repo.status", {"path": str(repo)})
+        check(after_merge_continue.get("operation") == "", "merge continue clears operation")
+        check(conflict_file.read_text(encoding="utf-8") == "merged clean line\n", "merged content committed")
+
+        # Cherry-pick conflict + abort, and clean cherry-pick
+        pick_conflict = core.rpc("repo.cherryPick", {"path": str(repo), "hash": side_hash})
+        check(pick_conflict.get("conflicted") is True, "cherry-pick detects conflict")
+        pick_status = core.rpc("repo.status", {"path": str(repo)})
+        check(pick_status.get("operation") == "cherry-pick", "cherry-pick status operation")
+        core.rpc("repo.cherryPick.abort", {"path": str(repo)})
+        after_pick_abort = core.rpc("repo.status", {"path": str(repo)})
+        check(after_pick_abort.get("operation") == "" and not after_pick_abort["hasConflicts"], "cherry-pick abort resets state")
+
+        git(repo, "switch", "side-conflict")
+        extra_file = repo / "extra.txt"
+        extra_file.write_text("cherry feature\n", encoding="utf-8")
+        core.rpc("repo.stage", {"path": str(repo), "paths": ["extra.txt"]})
+        core.rpc("repo.commit", {"path": str(repo), "message": "cherry feature commit"})
+        clean_pick_hash = git(repo, "rev-parse", "--short", "HEAD").strip()
+        git(repo, "switch", "-")
+        clean_pick = core.rpc("repo.cherryPick", {"path": str(repo), "hash": clean_pick_hash})
+        check(clean_pick.get("ok") is True and clean_pick.get("conflicted") is False, "clean cherry-pick succeeds")
+        check((repo / "extra.txt").read_text(encoding="utf-8") == "cherry feature\n", "clean cherry-pick applied")
 
         with urllib.request.urlopen(core.base + "/", timeout=5) as response:
             html = response.read().decode()

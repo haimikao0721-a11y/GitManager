@@ -429,6 +429,70 @@ json Dispatch(const std::string& method, const json& params) {
         if (target.empty()) throw std::runtime_error("缺少签出目标。");
         return RunChecked(path, {"checkout", target}, false, 60000);
     }
+    if (method == "repo.merge") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string target = Trim(S(params, "target"));
+        if (target.empty()) throw std::runtime_error("缺少合并目标分支。");
+        std::vector<std::string> args = {"merge"};
+        if (B(params, "noFf", false)) args.push_back("--no-ff");
+        args.push_back(target);
+        auto result = RunGit(path, args, false, 120000);
+        if (result.ok) {
+            return json{{"ok", true}, {"conflicted", false}, {"output", result.Text()}};
+        }
+        json status = RepoStatusJson(path);
+        if (status.value("hasConflicts", false) || status.value("operation", "") == "merge") {
+            return json{{"ok", false}, {"conflicted", true}, {"output", result.Text()}};
+        }
+        throw std::runtime_error(result.Text());
+    }
+    if (method == "repo.merge.abort") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"merge", "--abort"}, false, 60000);
+    }
+    if (method == "repo.merge.continue") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"-c", "core.editor=true", "merge", "--continue"}, false, 60000);
+    }
+    if (method == "repo.cherryPick") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string target = Trim(S(params, "hash"));
+        if (target.empty()) target = Trim(S(params, "target"));
+        if (target.empty()) throw std::runtime_error("缺少 Cherry-pick 目标提交。");
+        auto result = RunGit(path, {"cherry-pick", target}, false, 120000);
+        if (result.ok) {
+            return json{{"ok", true}, {"conflicted", false}, {"output", result.Text()}};
+        }
+        json status = RepoStatusJson(path);
+        if (status.value("hasConflicts", false) || status.value("operation", "") == "cherry-pick") {
+            return json{{"ok", false}, {"conflicted", true}, {"output", result.Text()}};
+        }
+        throw std::runtime_error(result.Text());
+    }
+    if (method == "repo.cherryPick.abort") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"cherry-pick", "--abort"}, false, 60000);
+    }
+    if (method == "repo.cherryPick.continue") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"-c", "core.editor=true", "cherry-pick", "--continue"}, false, 60000);
+    }
+    if (method == "repo.conflict.inspect") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoConflictInspectJson(path, S(params, "file"));
+    }
+    if (method == "repo.conflict.save") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return SaveConflictResolutionJson(path, S(params, "file"), S(params, "content"));
+    }
     if (method == "repo.conflict.resolve") {
         std::string path = S(params, "path");
         EnsureRepo(path);

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
+import { Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import type { HistoryRow } from '@/types/api'
 import {
@@ -17,7 +17,11 @@ import { cn, copyText, graphColor, parseDecorations } from '@/lib/utils'
 const ROW_HEIGHT = 44
 const LANE_WIDTH = 14
 
-export function HistoryView() {
+export function HistoryView({
+  onCherryPickCommit
+}: {
+  onCherryPickCommit?: (hash: string) => void
+} = {}) {
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const branches = useAppStore((state) => state.branches)
@@ -221,6 +225,15 @@ export function HistoryView() {
                             icon: <RotateCcw className="h-3.5 w-3.5" />,
                             onSelect: () => checkoutTarget(row.hash)
                           },
+                          ...(onCherryPickCommit
+                            ? [
+                                {
+                                  label: `Cherry-pick 此提交 (${row.hash})`,
+                                  icon: <CopyPlus className="h-3.5 w-3.5" />,
+                                  onSelect: () => onCherryPickCommit(row.hash)
+                                }
+                              ]
+                            : []),
                           {
                             label: '复制提交哈希',
                             icon: <Copy className="h-3.5 w-3.5" />,

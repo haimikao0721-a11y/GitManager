@@ -331,6 +331,8 @@ GitResult RunGitOnce(const std::string& repoPath, const std::vector<std::string>
 
     std::vector<std::pair<std::wstring, std::wstring>> env{
         {L"GIT_TERMINAL_PROMPT", L"0"},
+        {L"GIT_EDITOR", L"true"},
+        {L"GIT_SEQUENCE_EDITOR", L"true"},
         {L"GCM_INTERACTIVE", allowPrompt ? L"auto" : L"Never"},
         // Read-only commands such as `git status` must not take index.lock.
         {L"GIT_OPTIONAL_LOCKS", L"0"},
@@ -628,7 +630,32 @@ json RepoStatusJson(const std::string& path) {
         {"behind", 0},
         {"files", json::array()},
         {"hasConflicts", false},
+        {"operation", ""},
+        {"operationMessage", ""},
     };
+
+    fs::path gitDir = GitDirForRepo(path);
+    if (!gitDir.empty()) {
+        std::error_code opEc;
+        if (fs::exists(gitDir / L"MERGE_HEAD", opEc)) {
+            result["operation"] = "merge";
+        } else if (fs::exists(gitDir / L"CHERRY_PICK_HEAD", opEc)) {
+            result["operation"] = "cherry-pick";
+        } else if (fs::exists(gitDir / L"REVERT_HEAD", opEc)) {
+            result["operation"] = "revert";
+        } else if (fs::exists(gitDir / L"rebase-merge", opEc) ||
+                   fs::exists(gitDir / L"rebase-apply", opEc)) {
+            result["operation"] = "rebase";
+        }
+        fs::path msgPath = gitDir / L"MERGE_MSG";
+        if (!result["operation"].get<std::string>().empty() && fs::exists(msgPath, opEc)) {
+            std::ifstream msgStream(msgPath, std::ios::binary);
+            if (msgStream) {
+                std::string msg((std::istreambuf_iterator<char>(msgStream)), std::istreambuf_iterator<char>());
+                result["operationMessage"] = FirstLine(Trim(msg));
+            }
+        }
+    }
 
     if (!upstream.empty()) {
         auto counts = RunGit(path, {"rev-list", "--left-right", "--count", upstream + "...HEAD"},
@@ -1016,6 +1043,104 @@ json RepoFileJson(const std::string& path, const std::string& ref, const std::st
         {"truncated", truncated},
         {"size", totalBytes},
     };
+}
+
+namespace {
+
+struct StageReadResult {
+    bool exists = false;
+    bool binary = false;
+    bool truncated = false;
+    std::string content;
+};
+
+StageReadResult ReadStageBlob(const std::string& path, const std::string& stageSpec) {
+    constexpr size_t kMaxConflictBytes = 524288;
+    StageReadResult out;
+    auto res = RunGit(path, {"show", stageSpec}, false, 30000);
+    if (!res.ok) return out;
+    out.exists = true;
+    out.binary = res.output.find('\0') != std::string::npos;
+    out.truncated = res.output.size() > kMaxConflictBytes;
+    if (!out.binary) {
+        out.content = SafeUtf8Prefix(res.output, kMaxConflictBytes);
+    }
+    return out;
+}
+
+StageReadResult ReadWorktreeBlob(const fs::path& full) {
+    constexpr size_t kMaxConflictBytes = 524288;
+    StageReadResult out;
+    std::error_code ec;
+    if (!fs::exists(full, ec) || fs::is_directory(full, ec)) return out;
+    std::ifstream stream(full, std::ios::binary);
+    if (!stream) return out;
+    std::string buffer(kMaxConflictBytes + 1, '\0');
+    stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+    size_t readBytes = static_cast<size_t>(stream.gcount());
+    buffer.resize(readBytes);
+    out.exists = true;
+    out.truncated = readBytes > kMaxConflictBytes;
+    if (out.truncated) buffer.resize(kMaxConflictBytes);
+    out.binary = buffer.find('\0') != std::string::npos;
+    if (!out.binary) {
+        out.content = SafeUtf8Prefix(buffer, kMaxConflictBytes);
+    }
+    return out;
+}
+
+}  // namespace
+
+json RepoConflictInspectJson(const std::string& path, const std::string& file) {
+    if (!IsSafeRelativeRepoPath(file)) {
+        throw std::runtime_error("无效的文件路径。");
+    }
+    StageReadResult base = ReadStageBlob(path, ":1:" + file);
+    StageReadResult ours = ReadStageBlob(path, ":2:" + file);
+    StageReadResult theirs = ReadStageBlob(path, ":3:" + file);
+    StageReadResult worktree = ReadWorktreeBlob(PathFromUtf8(path) / PathFromUtf8(file));
+    bool binary = base.binary || ours.binary || theirs.binary || worktree.binary;
+    bool truncated = base.truncated || ours.truncated || theirs.truncated || worktree.truncated;
+    return json{
+        {"path", file},
+        {"hasBase", base.exists},
+        {"base", binary ? "" : base.content},
+        {"hasOurs", ours.exists},
+        {"ours", binary ? "" : ours.content},
+        {"hasTheirs", theirs.exists},
+        {"theirs", binary ? "" : theirs.content},
+        {"hasWorktree", worktree.exists},
+        {"worktree", binary ? "" : worktree.content},
+        {"binary", binary},
+        {"truncated", truncated},
+    };
+}
+
+json SaveConflictResolutionJson(const std::string& path, const std::string& file,
+                                const std::string& content) {
+    if (!IsSafeRelativeRepoPath(file)) {
+        throw std::runtime_error("无效的文件路径。");
+    }
+    fs::path full = PathFromUtf8(path) / PathFromUtf8(file);
+    std::error_code ec;
+    if (full.has_parent_path()) {
+        fs::create_directories(full.parent_path(), ec);
+    }
+    {
+        std::ofstream stream(full, std::ios::binary | std::ios::trunc);
+        if (!stream) {
+            throw std::runtime_error("无法写入已解决的文件：" + file);
+        }
+        stream.write(content.data(), static_cast<std::streamsize>(content.size()));
+        if (!stream) {
+            throw std::runtime_error("写入文件失败：" + file);
+        }
+    }
+    auto add = RunGit(path, {"add", "--", file}, false, 60000);
+    if (!add.ok) {
+        throw std::runtime_error("暂存已解决文件失败：" + add.Text());
+    }
+    return json{{"path", file}, {"output", add.Text()}, {"resolved", true}};
 }
 
 json ApplyPatchJson(const std::string& path, const std::string& patch, bool cached,

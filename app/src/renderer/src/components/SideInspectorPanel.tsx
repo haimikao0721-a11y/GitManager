@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CopyPlus,
   ExternalLink,
   FileDiff,
   FileText,
@@ -43,6 +44,7 @@ interface TreeNode {
 
 interface SideInspectorPanelProps {
   onCreateBranchFromCommit: (baseHash: string) => void
+  onCherryPickCommit?: (hash: string) => void
   onOpenFileModal: (file: StatusFile, mode: 'unstaged' | 'staged') => void
 }
 
@@ -121,6 +123,7 @@ function statusBadgeVariant(status: string): 'success' | 'warning' | 'danger' | 
 
 export function SideInspectorPanel({
   onCreateBranchFromCommit,
+  onCherryPickCommit,
   onOpenFileModal
 }: SideInspectorPanelProps) {
   const repos = useAppStore((state) => state.repos)
@@ -453,6 +456,7 @@ export function SideInspectorPanel({
             statusFiles={workingFiles}
             onSelectCommit={(hash) => setSelectedCommitHash(hash)}
             onCheckout={(hash) => void checkoutTarget(hash)}
+            onCherryPick={onCherryPickCommit}
             onCreateBranch={onCreateBranchFromCommit}
             onGoChanges={() => setInspectorTab('changes')}
             onGoTree={() => setInspectorTab('tree')}
@@ -539,6 +543,7 @@ function CommitTab({
   statusFiles,
   onSelectCommit,
   onCheckout,
+  onCherryPick,
   onCreateBranch,
   onGoChanges,
   onGoTree
@@ -551,6 +556,7 @@ function CommitTab({
   statusFiles: StatusFile[]
   onSelectCommit: (hash: string) => void
   onCheckout: (hash: string) => void
+  onCherryPick?: (hash: string) => void
   onCreateBranch: (hash: string) => void
   onGoChanges: () => void
   onGoTree: () => void
@@ -767,6 +773,12 @@ function CommitTab({
                       <RotateCcw className="h-3.5 w-3.5" />
                       签出到此节点
                     </Button>
+                    {onCherryPick ? (
+                      <Button size="sm" variant="ghost" onClick={() => onCherryPick(shortHash)}>
+                        <CopyPlus className="h-3.5 w-3.5" />
+                        Cherry-pick
+                      </Button>
+                    ) : null}
                     <Button size="sm" variant="ghost" onClick={() => onCreateBranch(shortHash)}>
                       <GitBranchPlus className="h-3.5 w-3.5" />
                       新建分支
