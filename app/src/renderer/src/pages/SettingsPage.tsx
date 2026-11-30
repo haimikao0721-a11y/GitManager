@@ -7,13 +7,10 @@ import {
   FolderPlus,
   Github,
   KeyRound,
-  Leaf,
   LogOut,
-  Moon,
   Plus,
   RefreshCw,
   ShieldCheck,
-  Sun,
   Terminal,
   Trash2,
   Wifi,
@@ -21,6 +18,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import type { Credential, GitHubUser } from '@/types/api'
+import { AppearanceCard } from '@/components/AppearanceCard'
 import {
   Badge,
   Button,
@@ -43,12 +41,6 @@ interface ConfirmState {
   confirmLabel: string
   action: () => Promise<void> | void
 }
-
-const themeOptions = [
-  { id: 'dark', label: '深色', icon: Moon },
-  { id: 'light', label: '浅色', icon: Sun },
-  { id: 'sepia', label: '护眼', icon: Leaf }
-] as const
 
 export function SettingsPage() {
   const config = useAppStore((state) => state.config)
@@ -163,33 +155,11 @@ export function SettingsPage() {
         </div>
 
         <div className="space-y-4">
-          <Card className="p-4">
-            <SectionTitle title="外观与常规" />
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              <Field label="主题">
-                <div className="grid grid-cols-3 gap-1.5">
-                  {themeOptions.map((theme) => {
-                    const Icon = theme.icon
-                    const active = settings?.theme === theme.id
-                    return (
-                      <button
-                        key={theme.id}
-                        onClick={() => updateSettings({ theme: theme.id })}
-                        className={cn(
-                          'focus-ring flex h-9 items-center justify-center gap-1.5 rounded-md border text-xs font-medium transition-colors',
-                          active
-                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {theme.label}
-                      </button>
-                    )
-                  })}
-                </div>
-              </Field>
+          <AppearanceCard />
 
+          <Card className="p-4">
+            <SectionTitle title="常规设置" />
+            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               <Field label="提交历史上限">
                 <Select
                   value={String(settings?.historyLimit ?? 2000)}

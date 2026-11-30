@@ -1,4 +1,21 @@
 export type Theme = 'dark' | 'light' | 'sepia'
+export type BackgroundFit = 'cover' | 'contain' | 'fill' | 'tile'
+
+export interface AppearanceSettings {
+  backgroundImage: string
+  backgroundOpacity: number
+  backgroundBlur: number
+  backgroundFit: BackgroundFit
+  backgroundOverlayOpacity: number
+  panelOpacity: number
+  panelBlur: number
+  accentColor: string
+  customPaletteEnabled: boolean
+  bgColor: string
+  panelColor: string
+  textColor: string
+  borderColor: string
+}
 export type PageId = 'accounts' | 'repos' | 'workspace' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
@@ -26,6 +43,7 @@ export interface Settings {
   editor: string
   terminal: string
   historyLimit: number
+  appearance?: AppearanceSettings
 }
 
 export interface AppConfig {

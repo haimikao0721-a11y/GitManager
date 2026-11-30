@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type {
   Account,
   AppConfig,
+  AppearanceSettings,
   Branch,
   Credential,
   GitHubRepo,
@@ -24,6 +25,12 @@ import type {
   ToastItem,
   WorkspaceTab
 } from '@/types/api'
+import {
+  DEFAULT_APPEARANCE,
+  applyThemeAndAppearance,
+  normalizeAppearance,
+  normalizeHex
+} from '@/lib/appearance'
 
 type LoadingKey =
   | 'bootstrap'
@@ -51,14 +58,25 @@ const THEME_CHROME_COLORS: Record<Theme, { color: string; scheme: 'dark' | 'ligh
   sepia: { color: '#ebe4d5', scheme: 'light' }
 }
 
-function applyTheme(theme: Theme): void {
-  const { color, scheme } = THEME_CHROME_COLORS[theme] ?? THEME_CHROME_COLORS.dark
-  document.documentElement.classList.toggle('dark', theme === 'dark')
-  document.documentElement.classList.remove('sepia')
-  document.documentElement.dataset.theme = theme
-  document.documentElement.style.colorScheme = scheme
+let appearanceSaveTimer: number | null = null
+let appearanceRevision = 0
+
+function cancelPendingAppearanceSave(): void {
+  if (appearanceSaveTimer !== null) {
+    window.clearTimeout(appearanceSaveTimer)
+    appearanceSaveTimer = null
+  }
+}
+
+function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | null): void {
+  const { color } = THEME_CHROME_COLORS[theme] ?? THEME_CHROME_COLORS.dark
+  applyThemeAndAppearance(theme, appearance)
+  const effectiveChrome =
+    appearance?.customPaletteEnabled && normalizeHex(appearance.bgColor)
+      ? normalizeHex(appearance.bgColor)
+      : color
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', color)
+  if (meta) meta.setAttribute('content', effectiveChrome)
   window.api.setTheme(theme)
 }
 
@@ -167,6 +185,15 @@ interface AppState {
   deleteAccount: (id: string) => Promise<void>
   setDefaultAccount: (id: string) => Promise<void>
   updateSettings: (patch: Partial<Settings>) => Promise<void>
+  updateAppearance: (
+    patch: Partial<AppearanceSettings>,
+    options?: { saveNow?: boolean }
+  ) => Promise<void>
+  setBackgroundFromPath: (sourcePath: string) => Promise<void>
+  uploadBackgroundFile: (file: File) => Promise<void>
+  clearBackground: () => Promise<void>
+  applyThemeScheme: (theme: Theme, appearancePatch: Partial<AppearanceSettings>) => Promise<void>
+  resetAppearance: () => Promise<void>
   updateScanRoots: (roots: string[]) => Promise<void>
 
   scanRepos: (roots?: string[]) => Promise<void>
@@ -398,7 +425,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           version,
           bootError: ''
         })
-        applyTheme(configPayload.config.settings.theme)
+        applyTheme(configPayload.config.settings.theme, configPayload.config.settings.appearance)
         const first = get().repos[0]
         if (!get().selectedRepoPath && first) set({ selectedRepoPath: first.path })
       } catch (error) {
@@ -432,7 +459,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const payload = await call<{ config: AppConfig }>('config.get')
         set({ config: payload.config })
-        applyTheme(payload.config.settings.theme)
+        applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
       } catch (error) {
         fail(error, '读取配置失败')
       }
@@ -476,17 +503,173 @@ export const useAppStore = create<AppState>()((set, get) => {
     updateSettings: async (patch) => {
       const config = get().config
       if (!config) return
+      cancelPendingAppearanceSave()
+      const rev = ++appearanceRevision
       const next: AppConfig = {
         ...config,
         settings: { ...config.settings, ...patch }
       }
       set({ config: next })
-      if (patch.theme) applyTheme(patch.theme)
+      if (patch.theme !== undefined || patch.appearance !== undefined) {
+        applyTheme(next.settings.theme, next.settings.appearance)
+      }
       try {
         const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        set({ config: payload.config })
+        if (rev === appearanceRevision) {
+          set({ config: payload.config })
+          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        }
       } catch (error) {
         fail(error, '保存设置失败')
+      }
+    },
+
+    updateAppearance: async (patch, options) => {
+      const config = get().config
+      if (!config) return
+      const nextAppearance = normalizeAppearance({
+        ...normalizeAppearance(config.settings.appearance),
+        ...patch
+      })
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          appearance: nextAppearance
+        }
+      }
+      const rev = ++appearanceRevision
+      set({ config: next })
+      applyTheme(next.settings.theme, nextAppearance)
+
+      const flush = async () => {
+        const latest = get().config
+        if (!latest) return
+        try {
+          const payload = await call<{ config: AppConfig }>('config.save', { config: latest })
+          if (rev === appearanceRevision) {
+            set({ config: payload.config })
+            applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+          }
+        } catch (error) {
+          fail(error, '保存外观设置失败')
+        }
+      }
+
+      cancelPendingAppearanceSave()
+      if (options?.saveNow) {
+        await flush()
+        return
+      }
+      appearanceSaveTimer = window.setTimeout(() => {
+        appearanceSaveTimer = null
+        void flush()
+      }, 260)
+    },
+
+    setBackgroundFromPath: async (sourcePath) => {
+      try {
+        cancelPendingAppearanceSave()
+        appearanceRevision++
+        const payload = await call<{ config: AppConfig }>('appearance.setBackground', {
+          sourcePath,
+          path: sourcePath
+        })
+        set({ config: payload.config })
+        applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        get().toast('success', '背景底图已更新')
+      } catch (error) {
+        fail(error, '设置背景底图失败')
+      }
+    },
+
+    uploadBackgroundFile: async (file) => {
+      try {
+        cancelPendingAppearanceSave()
+        appearanceRevision++
+        const payload = await window.api.uploadBackground(file)
+        const nextConfig = payload.config as AppConfig
+        set({ config: nextConfig })
+        applyTheme(nextConfig.settings.theme, nextConfig.settings.appearance)
+        get().toast('success', '背景底图已上传')
+      } catch (error) {
+        fail(error, '上传背景底图失败')
+      }
+    },
+
+    clearBackground: async () => {
+      try {
+        cancelPendingAppearanceSave()
+        appearanceRevision++
+        const payload = await call<{ config: AppConfig }>('appearance.clearBackground')
+        set({ config: payload.config })
+        applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        get().toast('success', '已清除背景底图')
+      } catch (error) {
+        fail(error, '清除背景底图失败')
+      }
+    },
+
+    applyThemeScheme: async (theme, appearancePatch) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingAppearanceSave()
+      const rev = ++appearanceRevision
+      const nextAppearance = normalizeAppearance({
+        ...DEFAULT_APPEARANCE,
+        ...appearancePatch
+      })
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme,
+          appearance: nextAppearance
+        }
+      }
+      set({ config: next })
+      applyTheme(theme, nextAppearance)
+      try {
+        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
+        if (rev === appearanceRevision) {
+          set({ config: payload.config })
+          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        }
+        get().toast('success', '已应用主题方案')
+      } catch (error) {
+        fail(error, '应用主题方案失败')
+      }
+    },
+
+    resetAppearance: async () => {
+      const config = get().config
+      if (!config) return
+      cancelPendingAppearanceSave()
+      const rev = ++appearanceRevision
+      const currentImg = config.settings.appearance?.backgroundImage ?? ''
+      let baseConfig = config
+      try {
+        if (currentImg && !currentImg.startsWith('preset:')) {
+          const cleared = await call<{ config: AppConfig }>('appearance.clearBackground')
+          baseConfig = cleared.config
+        }
+        const next: AppConfig = {
+          ...baseConfig,
+          settings: {
+            ...baseConfig.settings,
+            appearance: { ...DEFAULT_APPEARANCE }
+          }
+        }
+        set({ config: next })
+        applyTheme(next.settings.theme, next.settings.appearance)
+        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
+        if (rev === appearanceRevision) {
+          set({ config: payload.config })
+          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        }
+        get().toast('success', '已恢复默认外观')
+      } catch (error) {
+        fail(error, '恢复默认外观失败')
       }
     },
 

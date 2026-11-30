@@ -125,6 +125,91 @@ std::string Account::EffectiveOwner() const {
     return {};
 }
 
+std::string NormalizeHexColor(const std::string& raw) {
+    std::string v = ToLower(Trim(raw));
+    if (v.empty()) return {};
+    if (v.size() == 4 && v[0] == '#') {
+        auto isHex = [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        };
+        if (isHex(v[1]) && isHex(v[2]) && isHex(v[3])) {
+            return std::string("#") + v[1] + v[1] + v[2] + v[2] + v[3] + v[3];
+        }
+        return {};
+    }
+    if (v.size() != 7 || v[0] != '#') return {};
+    for (size_t i = 1; i < 7; ++i) {
+        char ch = v[i];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return {};
+    }
+    return v;
+}
+
+int ClampInt(int value, int minValue, int maxValue) {
+    return std::max(minValue, std::min(maxValue, value));
+}
+
+json AppearanceSettings::ToJson() const {
+    return json{
+        {"backgroundImage", backgroundImage},
+        {"backgroundOpacity", backgroundOpacity},
+        {"backgroundBlur", backgroundBlur},
+        {"backgroundFit", backgroundFit},
+        {"backgroundOverlayOpacity", backgroundOverlayOpacity},
+        {"panelOpacity", panelOpacity},
+        {"panelBlur", panelBlur},
+        {"accentColor", accentColor},
+        {"customPaletteEnabled", customPaletteEnabled},
+        {"bgColor", bgColor},
+        {"panelColor", panelColor},
+        {"textColor", textColor},
+        {"borderColor", borderColor},
+    };
+}
+
+AppearanceSettings AppearanceSettings::FromJson(const json& value) {
+    AppearanceSettings item;
+    if (!value.is_object()) return item;
+    item.backgroundImage = SafeString(value, "backgroundImage", "");
+    item.backgroundOpacity = SafeInt(value, "backgroundOpacity", 45);
+    item.backgroundBlur = SafeInt(value, "backgroundBlur", 0);
+    item.backgroundFit = SafeString(value, "backgroundFit", "cover");
+    item.backgroundOverlayOpacity = SafeInt(value, "backgroundOverlayOpacity", 35);
+    item.panelOpacity = SafeInt(value, "panelOpacity", 84);
+    item.panelBlur = SafeInt(value, "panelBlur", 12);
+    item.accentColor = SafeString(value, "accentColor", "");
+    item.customPaletteEnabled = SafeBool(value, "customPaletteEnabled", false);
+    item.bgColor = SafeString(value, "bgColor", "");
+    item.panelColor = SafeString(value, "panelColor", "");
+    item.textColor = SafeString(value, "textColor", "");
+    item.borderColor = SafeString(value, "borderColor", "");
+    item.Normalize();
+    return item;
+}
+
+void AppearanceSettings::Normalize() {
+    backgroundImage = Trim(backgroundImage);
+    if (backgroundImage.find("..") != std::string::npos ||
+        backgroundImage.find('/') != std::string::npos ||
+        backgroundImage.find('\\') != std::string::npos) {
+        if (backgroundImage.rfind("preset:", 0) != 0) backgroundImage.clear();
+    }
+    backgroundOpacity = ClampInt(backgroundOpacity, 0, 100);
+    backgroundBlur = ClampInt(backgroundBlur, 0, 32);
+    if (backgroundFit != "cover" && backgroundFit != "contain" && backgroundFit != "fill" &&
+        backgroundFit != "tile") {
+        backgroundFit = "cover";
+    }
+    backgroundOverlayOpacity = ClampInt(backgroundOverlayOpacity, 0, 90);
+    panelOpacity = ClampInt(panelOpacity, 35, 100);
+    panelBlur = ClampInt(panelBlur, 0, 24);
+    accentColor = NormalizeHexColor(accentColor);
+    bgColor = NormalizeHexColor(bgColor);
+    panelColor = NormalizeHexColor(panelColor);
+    textColor = NormalizeHexColor(textColor);
+    borderColor = NormalizeHexColor(borderColor);
+}
+
 json Settings::ToJson() const {
     return json{
         {"theme", theme},
@@ -132,6 +217,7 @@ json Settings::ToJson() const {
         {"editor", editor},
         {"terminal", terminal},
         {"historyLimit", historyLimit},
+        {"appearance", appearance.ToJson()},
     };
 }
 
@@ -142,6 +228,9 @@ Settings Settings::FromJson(const json& value) {
     settings.editor = SafeString(value, "editor", "code");
     settings.terminal = SafeString(value, "terminal", "wt");
     settings.historyLimit = SafeInt(value, "historyLimit", 2000);
+    if (value.is_object() && value.contains("appearance")) {
+        settings.appearance = AppearanceSettings::FromJson(value["appearance"]);
+    }
     return settings;
 }
 
@@ -348,6 +437,7 @@ void Config::Normalize() {
     if (settings.historyLimit > 20000) settings.historyLimit = 20000;
     if (settings.editor.empty()) settings.editor = "code";
     if (settings.terminal.empty()) settings.terminal = "wt";
+    settings.appearance.Normalize();
 }
 
 }  // namespace gs

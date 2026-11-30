@@ -208,7 +208,7 @@ export function Sidebar() {
   return (
     <aside
       className={cn(
-        'relative z-30 flex shrink-0 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--bg-elevated)] transition-[width] duration-150',
+        'glass-surface relative z-30 flex shrink-0 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--bg-elevated)] transition-[width] duration-150',
         sidebarCollapsed ? 'w-[56px]' : 'w-[216px]'
       )}
     >

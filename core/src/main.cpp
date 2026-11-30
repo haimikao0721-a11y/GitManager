@@ -49,6 +49,30 @@ std::vector<std::string> SA(const json& params, const std::string& key) {
     return out;
 }
 
+bool IsAllowedImageExt(const std::string& ext) {
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" ||
+           ext == ".gif" || ext == ".bmp" || ext == ".svg";
+}
+
+fs::path ClearOldBackgroundFiles() {
+    fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+    EnsureDirectory(dir);
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string name = ToLower(PathToUtf8(entry.path().filename()));
+        if (StartsWith(name, "bg_")) {
+            std::error_code rmEc;
+            fs::remove(entry.path(), rmEc);
+        }
+    }
+    return dir;
+}
+
+std::string MakeBackgroundFileName(const std::string& ext) {
+    return "bg_" + TimestampForFile() + "_" + RandomId().substr(0, 6) + ext;
+}
+
 void Log(const std::string& message) {
     std::cerr << "[core] " << message << std::endl;
     try {
@@ -563,6 +587,42 @@ json Dispatch(const std::string& method, const json& params) {
                                 S(params, "description"), B(params, "autoInit", false));
     }
 
+    // Appearance ------------------------------------------------------
+    if (method == "appearance.setBackground") {
+        std::string sourcePath = Trim(S(params, "sourcePath"));
+        if (sourcePath.empty()) sourcePath = Trim(S(params, "path"));
+        if (sourcePath.empty()) throw std::runtime_error("请选择背景图片路径。");
+        fs::path src = PathFromUtf8(sourcePath);
+        std::error_code ec;
+        if (!fs::exists(src, ec) || !fs::is_regular_file(src, ec)) {
+            throw std::runtime_error("找不到所选图片文件。");
+        }
+        std::string ext = ToLower(PathToUtf8(src.extension()));
+        if (!IsAllowedImageExt(ext)) {
+            throw std::runtime_error("仅支持 PNG、JPG、WebP、GIF、BMP 或 SVG 图片。");
+        }
+        auto fileSize = fs::file_size(src, ec);
+        if (ec || fileSize > 25ULL * 1024ULL * 1024ULL) {
+            throw std::runtime_error("背景图片大小不能超过 25 MB。");
+        }
+        fs::path dir = ClearOldBackgroundFiles();
+        std::string fileName = MakeBackgroundFileName(ext);
+        fs::path dst = dir / PathFromUtf8(fileName);
+        fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) throw std::runtime_error("保存背景图片失败。");
+        g_config.settings.appearance.backgroundImage = fileName;
+        g_config.Normalize();
+        if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        return json{{"config", g_config.ToJson()}, {"fileName", fileName}};
+    }
+    if (method == "appearance.clearBackground") {
+        ClearOldBackgroundFiles();
+        g_config.settings.appearance.backgroundImage.clear();
+        g_config.Normalize();
+        if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        return json{{"config", g_config.ToJson()}};
+    }
+
     throw std::runtime_error("未知方法：" + method);
 }
 
@@ -639,6 +699,8 @@ std::string MimeType(const fs::path& path) {
     if (ext == ".svg") return "image/svg+xml";
     if (ext == ".png") return "image/png";
     if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".webp") return "image/webp";
+    if (ext == ".bmp") return "image/bmp";
     if (ext == ".gif") return "image/gif";
     if (ext == ".ico") return "image/x-icon";
     if (ext == ".woff") return "font/woff";
@@ -681,7 +743,7 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
     res.set_header("Cache-Control", "no-store");
 }
 
-std::string PickPath(bool folder) {
+std::string PickPath(bool folder, bool imageOnly = false) {
     HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool initialized = SUCCEEDED(init);
 
@@ -695,6 +757,15 @@ std::string PickPath(bool folder) {
         options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
         options |= folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
         dialog->SetOptions(options);
+        if (!folder && imageOnly) {
+            static const COMDLG_FILTERSPEC kImageFilters[] = {
+                {L"图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg"},
+                {L"所有文件 (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, kImageFilters);
+            dialog->SetFileTypeIndex(1);
+        }
 
         hr = dialog->Show(GetForegroundWindow());
         if (SUCCEEDED(hr)) {
@@ -921,7 +992,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     httplib::Server server;
     server.set_read_timeout(60, 0);
     server.set_write_timeout(60, 0);
-    server.set_payload_max_length(20 * 1024 * 1024);
+    server.set_payload_max_length(30 * 1024 * 1024);
     server.set_keep_alive_max_count(100);
 
     auto lastHeartbeat = std::make_shared<std::atomic<long long>>(0);
@@ -947,8 +1018,42 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     server.Post("/dialog/folder", [&](const httplib::Request&, httplib::Response& res) {
         JsonReply(res, json{{"path", PickPath(true)}});
     });
-    server.Post("/dialog/file", [&](const httplib::Request&, httplib::Response& res) {
-        JsonReply(res, json{{"path", PickPath(false)}});
+    server.Post("/dialog/file", [&](const httplib::Request& req, httplib::Response& res) {
+        bool imageOnly = false;
+        try {
+            json body = ParseBody(req);
+            imageOnly = body.value("imageOnly", false);
+        } catch (...) {
+        }
+        JsonReply(res, json{{"path", PickPath(false, imageOnly)}});
+    });
+    server.Post("/app/background", [&](const httplib::Request& req, httplib::Response& res) {
+        try {
+            if (req.body.empty()) throw std::runtime_error("图片内容为空。");
+            if (req.body.size() > 25ULL * 1024ULL * 1024ULL) {
+                throw std::runtime_error("背景图片大小不能超过 25 MB。");
+            }
+            std::string ext = ToLower(Trim(req.get_header_value("X-Image-Ext")));
+            if (ext.empty()) ext = ".png";
+            if (ext.front() != '.') ext = "." + ext;
+            if (!IsAllowedImageExt(ext)) {
+                throw std::runtime_error("不支持的图片格式。");
+            }
+            fs::path dir = ClearOldBackgroundFiles();
+            std::string fileName = MakeBackgroundFileName(ext);
+            fs::path dst = dir / PathFromUtf8(fileName);
+            std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+            if (!out) throw std::runtime_error("写入背景图片失败。");
+            out.write(req.body.data(), static_cast<std::streamsize>(req.body.size()));
+            out.close();
+            if (!out) throw std::runtime_error("写入背景图片失败。");
+            g_config.settings.appearance.backgroundImage = fileName;
+            g_config.Normalize();
+            if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+            JsonReply(res, json{{"ok", true}, {"config", g_config.ToJson()}, {"fileName", fileName}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
     });
     server.Post("/app/openPath", [&](const httplib::Request& req, httplib::Response& res) {
         try {
@@ -1022,6 +1127,40 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
 
     server.Get("/api/version", [&](const httplib::Request&, httplib::Response& res) {
         JsonReply(res, json{{"version", "0.0.3"}});
+    });
+    server.Get("/api/background", [&](const httplib::Request& req, httplib::Response& res) {
+        std::string file = Trim(req.get_param_value("file"));
+        if (file.empty() || file.find("..") != std::string::npos ||
+            file.find('/') != std::string::npos || file.find('\\') != std::string::npos ||
+            file.find('\0') != std::string::npos) {
+            res.status = 400;
+            res.set_content("Invalid file", "text/plain; charset=utf-8");
+            return;
+        }
+        fs::path target = PathFromUtf8(g_dataDir) / L"appearance" / PathFromUtf8(file);
+        std::error_code ec;
+        if (!fs::exists(target, ec) || !fs::is_regular_file(target, ec)) {
+            res.status = 404;
+            res.set_content("Not Found", "text/plain; charset=utf-8");
+            return;
+        }
+        std::string ext = ToLower(PathToUtf8(target.extension()));
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" &&
+            ext != ".gif" && ext != ".bmp" && ext != ".svg") {
+            res.status = 403;
+            res.set_content("Forbidden", "text/plain; charset=utf-8");
+            return;
+        }
+        std::ifstream stream(target, std::ios::binary);
+        if (!stream) {
+            res.status = 404;
+            res.set_content("Not Found", "text/plain; charset=utf-8");
+            return;
+        }
+        std::ostringstream buffer;
+        buffer << stream.rdbuf();
+        res.set_content(buffer.str(), MimeType(target));
+        res.set_header("Cache-Control", "no-store");
     });
     server.Get("/.*", [&](const httplib::Request& req, httplib::Response& res) {
         ServeStaticFile(root, req, res);

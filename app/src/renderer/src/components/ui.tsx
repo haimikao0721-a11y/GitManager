@@ -273,7 +273,7 @@ export function Dialog({
         <DialogPrimitive.Content
           style={{ boxShadow: 'var(--shadow-lg)' }}
           className={cn(
-            'fixed left-1/2 top-1/2 z-[90] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-5',
+            'glass-surface fixed left-1/2 top-1/2 z-[90] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-5',
             width
           )}
         >

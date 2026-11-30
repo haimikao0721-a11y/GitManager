@@ -188,12 +188,19 @@ pre,
   border: 1px solid var(--border);
   border-radius: 8px;
   box-shadow: var(--shadow);
+  backdrop-filter: var(--panel-blur, none);
+  -webkit-backdrop-filter: var(--panel-blur, none);
 }
 
 .panel-soft {
   background: var(--panel-soft);
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+
+.glass-surface {
+  backdrop-filter: var(--panel-blur, none);
+  -webkit-backdrop-filter: var(--panel-blur, none);
 }
 
 .focus-ring:focus-visible {

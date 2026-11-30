@@ -10,6 +10,7 @@ import { ReposPage } from '@/pages/ReposPage'
 import { WorkspacePage } from '@/pages/WorkspacePage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
+import { resolveBackgroundStyles } from '@/lib/appearance'
 
 const pages = {
   accounts: AccountsPage,
@@ -184,11 +185,22 @@ export default function App() {
 
   const Page = pages[activePage] ?? AccountsPage
   const selfScroll = activePage === 'settings' || activePage === 'workspace'
+  const hasBackground = Boolean(
+    config &&
+      resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
+  )
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)]">
+    <div
+      className={
+        hasBackground
+          ? 'relative flex h-full flex-col bg-transparent'
+          : 'relative flex h-full flex-col bg-[var(--bg)]'
+      }
+    >
+      {hasBackground ? <BackgroundLayer /> : null}
       <TitleBar />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative z-10 flex min-h-0 flex-1">
         <Sidebar />
         <main className="relative min-w-0 flex-1 overflow-hidden">
           <PageErrorBoundary pageKey={activePage}>
@@ -206,6 +218,25 @@ export default function App() {
       </div>
       <Toasts />
       <CommandPalette />
+    </div>
+  )
+}
+
+function BackgroundLayer() {
+  const config = useAppStore((state) => state.config)
+  if (!config) return null
+  const { active, imageStyle, overlayStyle } = resolveBackgroundStyles(
+    config.settings.theme,
+    config.settings.appearance
+  )
+  if (!active) return null
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg)]"
+    >
+      <div className="absolute inset-0" style={imageStyle} />
+      <div className="absolute inset-0" style={overlayStyle} />
     </div>
   )
 }
