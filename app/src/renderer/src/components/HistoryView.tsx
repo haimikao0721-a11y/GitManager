@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import type { HistoryRow } from '@/types/api'
 import {
   Card,
@@ -22,6 +23,7 @@ export function HistoryView({
 }: {
   onCherryPickCommit?: (hash: string) => void
 } = {}) {
+  const { t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const branches = useAppStore((state) => state.branches)
@@ -88,8 +90,8 @@ export function HistoryView({
     `${graphWidth}px`,
     'minmax(0,1fr)',
     ...(showTagsCol ? [`${tagsWidth}px`] : []),
-    ...(showAuthor ? ['88px'] : []),
-    ...(showDateCol ? ['74px'] : [])
+    ...(showAuthor ? ['96px'] : []),
+    ...(showDateCol ? ['82px'] : [])
   ].join(' ')
   const tagMax = containerWidth >= 780 ? 2 : 1
 
@@ -113,12 +115,12 @@ export function HistoryView({
       <Card className="flex min-h-[260px] flex-1 flex-col xl:min-h-0">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
           <div className="flex items-center gap-3">
-            <div className="w-[168px]">
+            <div className="w-[216px]">
               <Select value={historyFilter} onChange={(event) => selectFilter(event.target.value)} className="h-8 text-xs">
-                <option value="all">全部分支与标签</option>
-                <option value="current">当前分支（含上游）</option>
+                <option value="all">{t('allBranchesAndTags')}</option>
+                <option value="current">{t('currentBranchWithUpstream')}</option>
                 {localBranches.length > 0 ? (
-                  <optgroup label="本地分支">
+                  <optgroup label={t('localBranchesGroup')}>
                     {localBranches.map((branch) => (
                       <option key={branch.refName} value={branch.shortName}>
                         {branch.shortName}
@@ -127,7 +129,7 @@ export function HistoryView({
                   </optgroup>
                 ) : null}
                 {remoteBranches.length > 0 ? (
-                  <optgroup label="远程分支">
+                  <optgroup label={t('remoteBranchesGroup')}>
                     {remoteBranches.map((branch) => (
                       <option key={branch.refName} value={branch.shortName}>
                         {branch.shortName}
@@ -139,8 +141,8 @@ export function HistoryView({
             </div>
             {history ? (
               <span className="text-xs tabular-nums text-[var(--faint)]">
-                {history.count} 个提交
-                {history.count > history.shown ? `（最近 ${history.shown} 条）` : ''}
+                {t('commitsCount', { count: history.count })}
+                {history.count > history.shown ? t('recentShownSuffix', { shown: history.shown }) : ''}
               </span>
             ) : null}
           </div>
@@ -150,11 +152,11 @@ export function HistoryView({
           className="grid shrink-0 items-center gap-2.5 border-b border-[var(--border)] px-3.5 py-2 text-xs font-medium text-[var(--faint)]"
           style={{ gridTemplateColumns: gridColumns }}
         >
-          <span className="whitespace-nowrap">图形</span>
-          <span className="whitespace-nowrap">提交</span>
-          {showTagsCol ? <span className="whitespace-nowrap">分支 / 标签</span> : null}
-          {showAuthor ? <span className="whitespace-nowrap">作者</span> : null}
-          {showDateCol ? <span className="whitespace-nowrap text-right">日期</span> : null}
+          <span className="whitespace-nowrap">{t('colGraph')}</span>
+          <span className="whitespace-nowrap">{t('colCommit')}</span>
+          {showTagsCol ? <span className="whitespace-nowrap">{t('colRefs')}</span> : null}
+          {showAuthor ? <span className="whitespace-nowrap">{t('colAuthor')}</span> : null}
+          {showDateCol ? <span className="whitespace-nowrap text-right">{t('colDate')}</span> : null}
         </div>
 
         {loading.history && rows.length === 0 ? (
@@ -164,7 +166,7 @@ export function HistoryView({
             ))}
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState icon={<GitBranch className="h-5 w-5" />} title="没有提交" className="flex-1" />
+          <EmptyState icon={<GitBranch className="h-5 w-5" />} title={t('noCommits')} className="flex-1" />
         ) : (
           <div
             ref={scrollRef}
@@ -206,7 +208,7 @@ export function HistoryView({
                         y: event.clientY,
                         items: [
                           {
-                            label: '在右侧栏查看变更',
+                            label: t('viewChangesInInspector'),
                             icon: <FileDiff className="h-3.5 w-3.5" />,
                             onSelect: () => {
                               setSelectedHash(row.hash)
@@ -216,12 +218,12 @@ export function HistoryView({
                             }
                           },
                           {
-                            label: '大窗查看全部改动',
+                            label: t('openFullDiff'),
                             icon: <FileDiff className="h-3.5 w-3.5" />,
                             onSelect: () => setDiffHash(row.hash)
                           },
                           {
-                            label: `签出到此节点 (${row.hash})`,
+                            label: t('checkoutNode', { hash: row.hash }),
                             icon: <RotateCcw className="h-3.5 w-3.5" />,
                             onSelect: () => checkoutTarget(row.hash)
                           },
@@ -235,7 +237,7 @@ export function HistoryView({
                               ]
                             : []),
                           {
-                            label: '复制提交哈希',
+                            label: t('copyCommitHash'),
                             icon: <Copy className="h-3.5 w-3.5" />,
                             onSelect: () => copyText(row.hash)
                           }
@@ -253,7 +255,7 @@ export function HistoryView({
                       <div className="min-w-0 overflow-hidden">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--text-strong)]" title={row.subject}>
-                            {row.subject || '(无提交说明)'}
+                            {row.subject || t('noCommitSubject')}
                           </div>
                           {!showTagsCol && row.decorations ? (
                             <div className="flex max-w-[46%] shrink-0 flex-nowrap items-center gap-1 overflow-hidden">
@@ -298,8 +300,8 @@ export function HistoryView({
         onOpenChange={(open) => {
           if (!open) setDiffHash('')
         }}
-        title={`提交改动 · ${diffHash.slice(0, 12)}`}
-        description="该提交相对父提交的完整差异。"
+        title={t('commitChangesTitle', { hash: diffHash.slice(0, 12) })}
+        description={t('commitChangesDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
         {diffHash ? <DiffView repoPath={repo.path} commit={diffHash} /> : null}

@@ -1,6 +1,7 @@
 import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
 import { TitleBar } from '@/components/TitleBar'
 import { Sidebar } from '@/components/Sidebar'
 import { Toasts } from '@/components/Toasts'
@@ -45,17 +46,17 @@ class PageErrorBoundary extends Component<
           <Card className="max-w-lg p-6">
             <div className="mb-3 flex items-center gap-2 text-[var(--danger)]">
               <AlertTriangle className="h-5 w-5" />
-              <span className="text-sm font-semibold">页面加载出错</span>
+              <span className="text-sm font-semibold">{tStatic('pageErrorTitle')}</span>
             </div>
             <p className="whitespace-pre-wrap text-xs leading-5 text-[var(--muted)]">
               {this.state.error.message}
             </p>
             <div className="mt-4 flex gap-2">
               <Button variant="secondary" onClick={() => this.setState({ error: null })}>
-                重试
+                {tStatic('retry')}
               </Button>
               <Button variant="primary" onClick={() => window.location.reload()}>
-                <RefreshCw className="h-3.5 w-3.5" /> 重新加载
+                <RefreshCw className="h-3.5 w-3.5" /> {tStatic('reload')}
               </Button>
             </div>
           </Card>
@@ -67,6 +68,7 @@ class PageErrorBoundary extends Component<
 }
 
 export default function App() {
+  const { t } = useI18n()
   const config = useAppStore((state) => state.config)
   const loading = useAppStore((state) => state.loading)
   const bootError = useAppStore((state) => state.bootError)
@@ -85,6 +87,7 @@ export default function App() {
   const didAutoScan = useRef(false)
 
   useEffect(() => {
+    applyLanguage(getStoredLanguage())
     bootstrap()
   }, [bootstrap])
 
@@ -172,10 +175,10 @@ export default function App() {
           <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--danger-soft)] text-[var(--danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h1 className="text-base font-semibold text-[var(--text-strong)]">无法启动核心</h1>
+          <h1 className="text-base font-semibold text-[var(--text-strong)]">{t('bootErrorTitle')}</h1>
           <p className="mt-1.5 whitespace-pre-wrap text-xs leading-5 text-[var(--muted)]">{bootError}</p>
           <Button variant="primary" className="mt-4" onClick={() => bootstrap()}>
-            <RefreshCw className="h-3.5 w-3.5" /> 重试
+            <RefreshCw className="h-3.5 w-3.5" /> {t('retry')}
           </Button>
         </Card>
       </div>
@@ -211,6 +214,7 @@ export default function App() {
 }
 
 function BootScreen() {
+  const { t } = useI18n()
   return (
     <div className="flex h-full items-center justify-center bg-[var(--bg)]">
       <div className="flex flex-col items-center">
@@ -223,10 +227,10 @@ function BootScreen() {
             <path d="M7 12h5.5a4.5 4.5 0 0 0 4.5-4.5V9" />
           </svg>
         </div>
-        <div className="text-sm font-semibold text-[var(--text-strong)]">Git管理器</div>
+        <div className="text-sm font-semibold text-[var(--text-strong)]">{t('appName')}</div>
         <div className="mt-2 flex items-center gap-1.5 text-xs text-[var(--muted)]">
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          启动中
+          {t('booting')}
         </div>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { KeyRound, Pencil, Plus, Star, Trash2, Users } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import type { Account, AuthType } from '@/types/api'
 import {
   Badge,
@@ -34,6 +35,7 @@ function emptyAccount(configAccounts: number): Account {
 }
 
 export function AccountsPage() {
+  const { t } = useI18n()
   const config = useAppStore((state) => state.config)
   const saveAccount = useAppStore((state) => state.saveAccount)
   const deleteAccount = useAppStore((state) => state.deleteAccount)
@@ -54,7 +56,7 @@ export function AccountsPage() {
   const handleSave = async () => {
     if (!editing) return
     if (!editing.name.trim()) {
-      useAppStore.getState().toast('error', '账号名称不能为空')
+      useAppStore.getState().toast('error', t('accountNameRequired'))
       return
     }
     setSaving(true)
@@ -67,21 +69,23 @@ export function AccountsPage() {
     <div className="mx-auto max-w-[1160px] px-6 py-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">账户</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">
+            {t('accountsPageTitle')}
+          </h1>
           {accounts.length > 0 ? (
             <span className="text-xs text-[var(--muted)]">
-              {accounts.length} 个账号 · {summary.https} HTTPS / {summary.ssh} SSH
+              {t('accountsSummary', { total: accounts.length, https: summary.https, ssh: summary.ssh })}
             </span>
           ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => setActivePage('settings')}>
             <KeyRound className="h-3.5 w-3.5" />
-            凭据与 SSH
+            {t('credsAndSsh')}
           </Button>
           <Button variant="primary" onClick={() => setEditing(emptyAccount(accounts.length))}>
             <Plus className="h-3.5 w-3.5" />
-            新建账号
+            {t('newAccount')}
           </Button>
         </div>
       </div>
@@ -90,11 +94,11 @@ export function AccountsPage() {
         <Card>
           <EmptyState
             icon={<Users className="h-5 w-5" />}
-            title="还没有账号"
-            description="添加一个 GitHub 账号以配置提交身份和认证方式。"
+            title={t('noAccountsTitle')}
+            description={t('noAccountsDesc')}
             action={
               <Button variant="primary" onClick={() => setEditing(emptyAccount(0))}>
-                <Plus className="h-3.5 w-3.5" /> 新建账号
+                <Plus className="h-3.5 w-3.5" /> {t('newAccount')}
               </Button>
             }
           />
@@ -129,13 +133,13 @@ export function AccountsPage() {
                     <span className="truncate text-[13.5px] font-semibold text-[var(--text-strong)]">
                       {account.name}
                     </span>
-                    {account.isDefault ? <Badge variant="accent">默认</Badge> : null}
+                    {account.isDefault ? <Badge variant="accent">{t('defaultBadge')}</Badge> : null}
                     <Badge variant={account.authType === 'ssh' ? 'success' : 'outline'}>
                       {account.authType === 'ssh' ? 'SSH' : 'HTTPS'}
                     </Badge>
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--muted)]">
-                    <span className="truncate">{account.githubUser || '未设置 GitHub 用户'}</span>
+                    <span className="truncate">{account.githubUser || t('noGithubUser')}</span>
                     {account.email ? (
                       <>
                         <span className="text-[var(--faint)]">·</span>
@@ -148,7 +152,7 @@ export function AccountsPage() {
                 <div className="hidden min-w-[160px] flex-col items-end gap-0.5 text-right md:flex">
                   <span className="code-font truncate text-xs text-[var(--text)]">{authHost}</span>
                   <span className="text-[11px] text-[var(--faint)]">
-                    Owner: {account.defaultOwner || account.githubUser || '-'}
+                    {t('ownerPrefix', { owner: account.defaultOwner || account.githubUser || '-' })}
                     {account.gitName ? ` · ${account.gitName}` : ''}
                   </span>
                 </div>
@@ -156,19 +160,19 @@ export function AccountsPage() {
                 <div className="flex shrink-0 items-center gap-1">
                   {!account.isDefault ? (
                     <Button size="sm" variant="ghost" onClick={() => setDefaultAccount(account.id)}>
-                      <Star className="h-3.5 w-3.5" /> 设为默认
+                      <Star className="h-3.5 w-3.5" /> {t('setDefault')}
                     </Button>
                   ) : null}
                   <Button size="sm" variant="secondary" onClick={() => setEditing({ ...account })}>
-                    <Pencil className="h-3.5 w-3.5" /> 编辑
+                    <Pencil className="h-3.5 w-3.5" /> {t('edit')}
                   </Button>
-                  <Tooltip content="删除">
+                  <Tooltip content={t('delete')}>
                     <Button
                       size="icon"
                       variant="ghost"
                       className="text-[var(--faint)] hover:text-[var(--danger)]"
                       onClick={() => setDeleteTarget(account)}
-                      aria-label="删除账号"
+                      aria-label={t('deleteAccountAria')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -183,15 +187,15 @@ export function AccountsPage() {
       <Dialog
         open={Boolean(editing)}
         onOpenChange={(open) => !open && setEditing(null)}
-        title={editing?.id ? '编辑账号' : '新建账号'}
+        title={editing?.id ? t('editAccountTitle') : t('newAccountTitle')}
         width="max-w-xl"
         footer={
           <>
             <Button variant="ghost" onClick={() => setEditing(null)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button variant="primary" loading={saving} onClick={handleSave}>
-              保存
+              {t('save')}
             </Button>
           </>
         }
@@ -199,52 +203,52 @@ export function AccountsPage() {
         {editing ? (
           <div className="space-y-3.5">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="账号名称">
+              <Field label={t('accountNameLabel')}>
                 <Input
                   value={editing.name}
                   onChange={(event) => setEditing({ ...editing, name: event.target.value })}
-                  placeholder="例如：主账号"
+                  placeholder={t('accountNamePlaceholder')}
                 />
               </Field>
-              <Field label="GitHub 用户名">
+              <Field label={t('githubUserLabel')}>
                 <Input
                   value={editing.githubUser}
                   onChange={(event) => setEditing({ ...editing, githubUser: event.target.value })}
-                  placeholder="username"
+                  placeholder={t('githubUserPlaceholder')}
                 />
               </Field>
-              <Field label="user.name">
+              <Field label={t('gitNameLabel')}>
                 <Input
                   value={editing.gitName}
                   onChange={(event) => setEditing({ ...editing, gitName: event.target.value })}
-                  placeholder="留空则使用 GitHub 用户名"
+                  placeholder={t('gitNamePlaceholder')}
                 />
               </Field>
-              <Field label="user.email">
+              <Field label={t('gitEmailLabel')}>
                 <Input
                   value={editing.email}
                   onChange={(event) => setEditing({ ...editing, email: event.target.value })}
                   placeholder="name@users.noreply.github.com"
                 />
               </Field>
-              <Field label="HTTPS 用户名">
+              <Field label={t('httpsUserLabel')}>
                 <Input
                   value={editing.httpsUser}
                   onChange={(event) => setEditing({ ...editing, httpsUser: event.target.value })}
-                  placeholder="通常与 GitHub 用户名相同"
+                  placeholder={t('httpsUserPlaceholder')}
                 />
               </Field>
-              <Field label="默认 Owner">
+              <Field label={t('defaultOwnerLabel')}>
                 <Input
                   value={editing.defaultOwner}
                   onChange={(event) => setEditing({ ...editing, defaultOwner: event.target.value })}
-                  placeholder="留空则使用 GitHub 用户名"
+                  placeholder={t('gitNamePlaceholder')}
                 />
               </Field>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="认证方式">
+              <Field label={t('authMethodLabel')}>
                 <div className="flex gap-2">
                   {(['https', 'ssh'] as AuthType[]).map((type) => (
                     <button
@@ -263,7 +267,7 @@ export function AccountsPage() {
                   ))}
                 </div>
               </Field>
-              <Field label="SSH Host">
+              <Field label={t('sshHostLabel')}>
                 <Input
                   value={editing.sshHost}
                   onChange={(event) => setEditing({ ...editing, sshHost: event.target.value })}
@@ -273,16 +277,16 @@ export function AccountsPage() {
               </Field>
             </div>
 
-            <Field label="SSH Key 路径">
+            <Field label={t('sshKeyPathLabel')}>
               <Input
                 value={editing.sshKey}
                 onChange={(event) => setEditing({ ...editing, sshKey: event.target.value })}
-                placeholder="C:\Users\you\.ssh\id_ed25519"
+                placeholder={t('sshKeyPathPlaceholder')}
                 className="code-font"
               />
             </Field>
 
-            <Field label="备注（可选）">
+            <Field label={t('noteLabel')}>
               <Textarea
                 value={editing.note}
                 onChange={(event) => setEditing({ ...editing, note: event.target.value })}
@@ -291,7 +295,7 @@ export function AccountsPage() {
             </Field>
 
             <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
-              <span className="text-xs font-medium text-[var(--text)]">设为默认账号</span>
+              <span className="text-xs font-medium text-[var(--text)]">{t('setAsDefaultSwitch')}</span>
               <Switch
                 checked={editing.isDefault}
                 onCheckedChange={(checked) => setEditing({ ...editing, isDefault: checked })}
@@ -304,17 +308,13 @@ export function AccountsPage() {
       <Dialog
         open={Boolean(deleteTarget)}
         onOpenChange={(open) => !open && setDeleteTarget(null)}
-        title="删除账号"
-        description={
-          deleteTarget
-            ? `确定删除「${deleteTarget.name}」吗？凭据与本地 SSH Key 不会被删除。`
-            : undefined
-        }
+        title={t('deleteAccountTitle')}
+        description={deleteTarget ? t('deleteAccountDesc', { name: deleteTarget.name }) : undefined}
         width="max-w-md"
         footer={
           <>
             <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="danger"
@@ -323,7 +323,7 @@ export function AccountsPage() {
                 setDeleteTarget(null)
               }}
             >
-              删除
+              {t('delete')}
             </Button>
           </>
         }

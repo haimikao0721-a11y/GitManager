@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 const icons = {
@@ -24,6 +25,7 @@ const borderTone = {
 export function Toasts() {
   const toasts = useAppStore((state) => state.toasts)
   const dismissToast = useAppStore((state) => state.dismissToast)
+  const { t } = useI18n()
 
   return (
     <div className="pointer-events-none fixed bottom-4 right-4 z-[120] flex w-[340px] flex-col gap-2">
@@ -56,7 +58,7 @@ export function Toasts() {
               <button
                 onClick={() => dismissToast(toast.id)}
                 className="focus-ring rounded p-0.5 text-[var(--faint)] transition-colors hover:text-[var(--text)]"
-                aria-label="关闭提示"
+                aria-label={t('closeToastAria')}
               >
                 <X className="h-3.5 w-3.5" />
               </button>

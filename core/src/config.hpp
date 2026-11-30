@@ -26,6 +26,7 @@ struct Account {
 
 struct Settings {
     std::string theme = "dark";
+    std::string language = "zh-CN";
     bool confirmDestructive = true;
     std::string editor = "code";
     std::string terminal = "wt";

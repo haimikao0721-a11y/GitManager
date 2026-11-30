@@ -4,6 +4,7 @@ import * as SwitchPrimitive from '@radix-ui/react-switch'
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import { Check, ChevronDown, Loader2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { tStatic } from '@/lib/i18n'
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'success'
 type ButtonSize = 'sm' | 'md' | 'lg' | 'icon'
@@ -40,7 +41,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        'focus-ring inline-flex select-none items-center justify-center font-medium transition-colors duration-100 disabled:pointer-events-none disabled:opacity-45',
+        'focus-ring inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-colors duration-100 disabled:pointer-events-none disabled:opacity-45',
         buttonVariants[variant],
         buttonSizes[size],
         className
@@ -292,7 +293,7 @@ export function Dialog({
           <DialogPrimitive.Close asChild>
             <button
               className="focus-ring absolute right-3.5 top-3.5 rounded-md p-1 text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
-              aria-label="关闭"
+              aria-label={tStatic('close')}
             >
               <X className="h-4 w-4" />
             </button>

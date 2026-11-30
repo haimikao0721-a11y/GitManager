@@ -1,4 +1,5 @@
 import type { ElectronApi } from '@/types/global'
+import { getStoredLanguage, translate } from '@/lib/i18n'
 
 let requestId = 1
 
@@ -68,7 +69,9 @@ function createHttpApi(): ElectronApi {
         result?: T
         error?: { message?: string }
       }>('/rpc', { id: requestId++, method, params })
-      if (!payload.ok) throw new Error(payload.error?.message ?? '核心返回未知错误')
+      if (!payload.ok) {
+        throw new Error(payload.error?.message ?? translate(getStoredLanguage(), 'unknownCoreError'))
+      }
       return payload.result as T
     },
 

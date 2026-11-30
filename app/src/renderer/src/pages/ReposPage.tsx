@@ -15,6 +15,7 @@ import {
   Terminal
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import type { Account, RepoInfo } from '@/types/api'
 import {
   Badge,
@@ -32,6 +33,7 @@ import {
 import { basename, cn, shortPath } from '@/lib/utils'
 
 export function ReposPage() {
+  const { t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const config = useAppStore((state) => state.config)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
@@ -72,23 +74,25 @@ export function ReposPage() {
     <div className="mx-auto max-w-[1240px] px-6 py-6">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-baseline gap-3">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">仓库</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">
+            {t('reposPageTitle')}
+          </h1>
           {repos.length > 0 ? (
-            <span className="text-xs text-[var(--muted)]">{repos.length} 个仓库</span>
+            <span className="text-xs text-[var(--muted)]">{t('reposTotalCount', { count: repos.length })}</span>
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => setBatchOpen(true)} disabled={repos.length === 0}>
             <ArrowRightLeft className="h-3.5 w-3.5" />
-            批量切换
+            {t('batchSwitch')}
           </Button>
           <Button variant="secondary" loading={loading.scan} onClick={() => scanRepos()}>
             <RefreshCw className="h-3.5 w-3.5" />
-            扫描
+            {t('scan')}
           </Button>
           <Button variant="primary" onClick={() => setNewOpen(true)}>
             <Plus className="h-3.5 w-3.5" />
-            新建仓库
+            {t('newRepo')}
           </Button>
         </div>
       </div>
@@ -99,13 +103,13 @@ export function ReposPage() {
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索仓库名、路径、owner 或分支…"
+            placeholder={t('searchReposPlaceholder')}
             className="pl-8"
           />
         </div>
         <div className="w-[200px]">
           <Select value={accountFilter} onChange={(event) => setAccountFilter(event.target.value)}>
-            <option value="all">全部账号</option>
+            <option value="all">{t('allAccounts')}</option>
             {accounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
@@ -115,7 +119,7 @@ export function ReposPage() {
         </div>
         <Button variant="ghost" onClick={() => setActivePage('settings')}>
           <FolderOpen className="h-3.5 w-3.5" />
-          扫描目录
+          {t('scanRootsBtn')}
         </Button>
         {query || accountFilter !== 'all' ? (
           <span className="ml-auto text-xs tabular-nums text-[var(--muted)]">
@@ -128,15 +132,15 @@ export function ReposPage() {
         <Card>
           <EmptyState
             icon={<FolderGit2 className="h-5 w-5" />}
-            title={loading.scan ? '正在扫描仓库…' : '未发现仓库'}
-            description="可在设置中添加包含 Git 项目的目录。"
+            title={loading.scan ? t('scanningRepos') : t('noReposFound')}
+            description={t('noReposDesc')}
             action={
               <div className="flex gap-2">
                 <Button variant="primary" loading={loading.scan} onClick={() => scanRepos()}>
-                  <RefreshCw className="h-3.5 w-3.5" /> 扫描
+                  <RefreshCw className="h-3.5 w-3.5" /> {t('scan')}
                 </Button>
                 <Button variant="secondary" onClick={() => setActivePage('settings')}>
-                  扫描目录
+                  {t('scanRootsBtn')}
                 </Button>
               </div>
             }
@@ -144,7 +148,7 @@ export function ReposPage() {
         </Card>
       ) : filtered.length === 0 ? (
         <Card>
-          <EmptyState icon={<Search className="h-5 w-5" />} title="没有匹配的仓库" />
+          <EmptyState icon={<Search className="h-5 w-5" />} title={t('noMatchingRepos')} />
         </Card>
       ) : (
         <Card className="divide-y divide-[var(--border)]">
@@ -177,14 +181,14 @@ export function ReposPage() {
                     </span>
                     <Badge variant={repo.branch ? 'outline' : 'warning'}>
                       <GitBranch className="h-3 w-3" />
-                      {repo.detached ? 'detached' : repo.branch || '无分支'}
+                      {repo.detached ? t('detachedHead') : repo.branch || t('noBranch')}
                     </Badge>
                     {account ? (
                       <Badge variant="accent">{account.name}</Badge>
                     ) : repo.isGitHub ? (
-                      <Badge variant="muted">未匹配账号</Badge>
+                      <Badge variant="muted">{t('unmatchedAccount')}</Badge>
                     ) : null}
-                    {repo.hasConflicts ? <Badge variant="danger">冲突</Badge> : null}
+                    {repo.hasConflicts ? <Badge variant="danger">{t('conflictBadge')}</Badge> : null}
                     {repo.ahead > 0 ? (
                       <span className="inline-flex items-center gap-0.5 text-[11px] tabular-nums text-[var(--success)]">
                         <ArrowUp className="h-3 w-3" />
@@ -222,7 +226,7 @@ export function ReposPage() {
                       </div>
                     </>
                   ) : (
-                    <span className="text-xs text-[var(--faint)]">无提交</span>
+                    <span className="text-xs text-[var(--faint)]">{t('noCommits')}</span>
                   )}
                 </div>
 
@@ -236,7 +240,7 @@ export function ReposPage() {
                     }}
                   >
                     <GitBranch className="h-3.5 w-3.5" />
-                    工作区
+                    {t('navWorkspace')}
                   </Button>
                   <Button
                     size="sm"
@@ -247,9 +251,9 @@ export function ReposPage() {
                     }}
                   >
                     <History className="h-3.5 w-3.5" />
-                    历史
+                    {t('historyBtn')}
                   </Button>
-                  <Tooltip content="打开文件夹">
+                  <Tooltip content={t('openFolderTooltip')}>
                     <Button
                       size="icon"
                       variant="ghost"
@@ -261,7 +265,7 @@ export function ReposPage() {
                       <FolderOpen className="h-3.5 w-3.5" />
                     </Button>
                   </Tooltip>
-                  <Tooltip content="终端">
+                  <Tooltip content={t('terminalTooltip')}>
                     <Button
                       size="icon"
                       variant="ghost"
@@ -274,7 +278,7 @@ export function ReposPage() {
                     </Button>
                   </Tooltip>
                   {repo.url ? (
-                    <Tooltip content="在浏览器打开">
+                    <Tooltip content={t('openInBrowserTooltip')}>
                       <Button
                         size="icon"
                         variant="ghost"
@@ -319,6 +323,7 @@ function BatchSwitchDialog({
   repos: RepoInfo[]
   accounts: Account[]
 }) {
+  const { t } = useI18n()
   const switchAccounts = useAppStore((state) => state.switchAccounts)
   const loading = useAppStore((state) => state.loading)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -362,12 +367,12 @@ function BatchSwitchDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      title="批量切换账户"
+      title={t('batchSwitchTitle')}
       width="max-w-2xl"
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {t('cancel')}
           </Button>
           <Button
             variant="primary"
@@ -378,15 +383,15 @@ function BatchSwitchDialog({
               if (result.failed === 0) onOpenChange(false)
             }}
           >
-            切换 {selectedCount > 0 ? selectedCount : ''} 个仓库
+            {selectedCount > 0 ? t('switchNReposBtn', { count: selectedCount }) : t('switchReposBtn')}
           </Button>
         </>
       }
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="目标账号">
+        <Field label={t('targetAccountLabel')}>
           <Select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
-            {accounts.length === 0 ? <option value="">没有账号</option> : null}
+            {accounts.length === 0 ? <option value="">{t('noAccountsOption')}</option> : null}
             {accounts.map((account) => (
               <option key={account.id} value={account.id}>
                 {account.name}
@@ -394,7 +399,7 @@ function BatchSwitchDialog({
             ))}
           </Select>
         </Field>
-        <Field label="协议">
+        <Field label={t('protocolLabel')}>
           <Select value={protocol} onChange={(event) => setProtocol(event.target.value as 'https' | 'ssh')}>
             <option value="https">HTTPS</option>
             <option value="ssh">SSH</option>
@@ -408,7 +413,7 @@ function BatchSwitchDialog({
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选仓库…"
+            placeholder={t('filterReposPlaceholder')}
             className="pl-8"
           />
         </div>
@@ -417,19 +422,19 @@ function BatchSwitchDialog({
           variant="ghost"
           onClick={() => setSelected(new Set(filtered.map((repo) => repo.path)))}
         >
-          全选
+          {t('selectAll')}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-          清空
+          {t('clearInput')}
         </Button>
         <span className="text-xs tabular-nums text-[var(--muted)]">
-          已选 {selectedCount} / {repos.length}
+          {t('selectedProgress', { selected: selectedCount, total: repos.length })}
         </span>
       </div>
 
       <div className="max-h-[320px] space-y-0.5 overflow-y-auto rounded-md border border-[var(--border)] p-1.5">
         {filtered.length === 0 ? (
-          <div className="py-8 text-center text-xs text-[var(--faint)]">没有匹配的仓库</div>
+          <div className="py-8 text-center text-xs text-[var(--faint)]">{t('noMatchingRepos')}</div>
         ) : (
           filtered.map((repo) => {
             const checked = selected.has(repo.path)
@@ -453,7 +458,7 @@ function BatchSwitchDialog({
                       {repo.name}
                     </span>
                     <Badge variant={repo.accountId ? 'accent' : 'muted'}>
-                      {repo.accountName || '未匹配'}
+                      {repo.accountName || t('unmatched')}
                     </Badge>
                   </span>
                   <span className="code-font block truncate text-[11px] text-[var(--faint)]" title={repo.path}>
@@ -475,6 +480,7 @@ function BatchSwitchDialog({
 }
 
 function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useI18n()
   const initRepo = useAppStore((state) => state.initRepo)
   const createGithubRepo = useAppStore((state) => state.createGithubRepo)
   const loading = useAppStore((state) => state.loading)
@@ -502,13 +508,13 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
 
   const submit = async () => {
     if (!localPath.trim()) {
-      useAppStore.getState().toast('error', '请选择本地文件夹')
+      useAppStore.getState().toast('error', t('selectFolderErr'))
       return
     }
     let url = remoteUrl.trim()
     if (createOnGithub) {
       if (!token.trim() || !name.trim()) {
-        useAppStore.getState().toast('error', '创建 GitHub 仓库需要 Token 和仓库名')
+        useAppStore.getState().toast('error', t('githubCreateErr'))
         return
       }
       const repo = await createGithubRepo({
@@ -536,24 +542,24 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
         if (!next) reset()
         onOpenChange(next)
       }}
-      title="新建 / 关联仓库"
+      title={t('newRepoTitle')}
       width="max-w-xl"
       footer={
         <>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            取消
+            {t('cancel')}
           </Button>
           <Button
             variant="primary"
             loading={loading.mutation || loading.github}
             onClick={submit}
           >
-            {createOnGithub ? '创建并关联' : '初始化'}
+            {createOnGithub ? t('createAndBind') : t('initRepoBtn')}
           </Button>
         </>
       }
     >
-      <Field label="本地文件夹">
+      <Field label={t('localFolderLabel')}>
         <div className="flex gap-2">
           <Input
             value={localPath}
@@ -561,7 +567,7 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               setLocalPath(event.target.value)
               if (!name) setName(basename(event.target.value))
             }}
-            placeholder="C:\Users\you\Desktop\my-project"
+            placeholder={t('localFolderPlaceholder')}
             className="code-font"
           />
           <Button
@@ -575,12 +581,12 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
             }}
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            浏览
+            {t('browse')}
           </Button>
         </div>
       </Field>
 
-      <Field label="远程地址（可选）">
+      <Field label={t('remoteUrlOptionalLabel')}>
         <Input
           value={remoteUrl}
           onChange={(event) => setRemoteUrl(event.target.value)}
@@ -591,43 +597,45 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       </Field>
 
       <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
-        <span className="text-xs font-medium text-[var(--text)]">同时创建 GitHub 远程仓库</span>
+        <span className="text-xs font-medium text-[var(--text)]">{t('createOnGithubSwitch')}</span>
         <Switch checked={createOnGithub} onCheckedChange={setCreateOnGithub} />
       </div>
 
       {createOnGithub ? (
         <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="GitHub Token">
+            <Field label={t('githubTokenLabel')}>
               <Input
                 type="password"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
-                placeholder="ghp_… 或 github_pat_…"
+                placeholder="ghp_… / github_pat_…"
                 className="code-font"
               />
             </Field>
-            <Field label="仓库名">
+            <Field label={t('repoNameLabel')}>
               <Input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="my-project"
+                placeholder={t('repoNamePlaceholder')}
               />
             </Field>
-            <Field label="协议">
+            <Field label={t('protocolLabel')}>
               <Select value={protocol} onChange={(event) => setProtocol(event.target.value as 'https' | 'ssh')}>
                 <option value="https">HTTPS</option>
                 <option value="ssh">SSH</option>
               </Select>
             </Field>
-            <Field label="可见性">
+            <Field label={t('visibilityLabel')}>
               <div className="flex h-9 items-center justify-between rounded-md border border-[var(--border)] bg-[var(--input-bg)] px-3">
-                <span className="text-xs text-[var(--text)]">{isPrivate ? '私有' : '公开'}</span>
+                <span className="text-xs text-[var(--text)]">
+                  {isPrivate ? t('privateVisibility') : t('publicVisibility')}
+                </span>
                 <Switch checked={isPrivate} onCheckedChange={setIsPrivate} />
               </div>
             </Field>
           </div>
-          <Field label="描述（可选）">
+          <Field label={t('descOptionalLabel')}>
             <Textarea
               value={description}
               onChange={(event) => setDescription(event.target.value)}

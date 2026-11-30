@@ -128,6 +128,7 @@ std::string Account::EffectiveOwner() const {
 json Settings::ToJson() const {
     return json{
         {"theme", theme},
+        {"language", language},
         {"confirmDestructive", confirmDestructive},
         {"editor", editor},
         {"terminal", terminal},
@@ -138,6 +139,7 @@ json Settings::ToJson() const {
 Settings Settings::FromJson(const json& value) {
     Settings settings;
     settings.theme = SafeString(value, "theme", "dark");
+    settings.language = SafeString(value, "language", "zh-CN");
     settings.confirmDestructive = SafeBool(value, "confirmDestructive", true);
     settings.editor = SafeString(value, "editor", "code");
     settings.terminal = SafeString(value, "terminal", "wt");
@@ -334,6 +336,9 @@ void Config::Normalize() {
 
     if (settings.theme != "dark" && settings.theme != "light" && settings.theme != "sepia") {
         settings.theme = "dark";
+    }
+    if (settings.language != "zh-CN" && settings.language != "en") {
+        settings.language = "zh-CN";
     }
     if (settings.historyLimit < 100) settings.historyLimit = 100;
     if (settings.historyLimit > 20000) settings.historyLimit = 20000;

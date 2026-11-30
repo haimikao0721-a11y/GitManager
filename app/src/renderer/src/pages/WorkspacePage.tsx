@@ -35,6 +35,7 @@ import {
   X
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { formatStatusFileLabel, useI18n } from '@/lib/i18n'
 import type { Branch, HistoryResult, HistoryRow, StatusFile } from '@/types/api'
 import {
   Badge,
@@ -67,6 +68,7 @@ interface ConfirmState {
 }
 
 export function WorkspacePage() {
+  const { language, t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const config = useAppStore((state) => state.config)
@@ -221,12 +223,12 @@ export function WorkspacePage() {
       } catch (error) {
         useAppStore
           .getState()
-          .toast('error', '读取分支节点失败', error instanceof Error ? error.message : String(error))
+          .toast('error', t('loadBranchNodesFailed'), error instanceof Error ? error.message : String(error))
       } finally {
         setBranchNodesLoading(false)
       }
     },
-    [config?.settings.historyLimit, selectedRepoPath]
+    [config?.settings.historyLimit, selectedRepoPath, t]
   )
 
   const inspectBranch = useCallback(
@@ -275,15 +277,11 @@ export function WorkspacePage() {
         <Card>
           <EmptyState
             icon={scanning ? <Spinner /> : <GitBranch className="h-5 w-5" />}
-            title={scanning ? '正在扫描仓库…' : '未选择仓库'}
-            description={
-              scanning
-                ? '扫描完成后会自动选择第一个仓库，请稍候。'
-                : '请先在仓库页扫描或选择一个仓库。'
-            }
+            title={scanning ? t('scanningRepos') : t('noRepoSelected')}
+            description={scanning ? t('scanningReposDesc') : t('noRepoSelectedDesc')}
             action={
               <Button variant="primary" onClick={() => setActivePage('repos')}>
-                {scanning ? '查看扫描进度' : '选择仓库'}
+                {scanning ? t('viewScanProgress') : t('selectRepoBtn')}
               </Button>
             }
           />
@@ -296,11 +294,12 @@ export function WorkspacePage() {
   const staged = files.filter((file) => file.staged && !file.conflicted)
   const unstaged = files.filter((file) => (file.unstaged || file.untracked) && !file.conflicted)
   const conflicted = files.filter((file) => file.conflicted)
+  const isDetached = status ? !status.branch : repo.detached || !repo.branch
   const branchLabel = status
-    ? status.branch || 'detached'
+    ? status.branch || t('detachedHead')
     : repo.detached
-      ? 'detached'
-      : repo.branch || 'detached'
+      ? t('detachedHead')
+      : repo.branch || t('detachedHead')
 
   const startCreateBranch = (baseOverride?: string) => {
     setNewBranchName('')
@@ -311,7 +310,7 @@ export function WorkspacePage() {
 
   const submitBranch = async () => {
     if (!newBranchName.trim()) {
-      useAppStore.getState().toast('error', '分支名不能为空')
+      useAppStore.getState().toast('error', t('branchNameRequired'))
       return
     }
     const ok = await createBranch(newBranchName.trim(), newBranchBase, newBranchSwitch)
@@ -379,9 +378,9 @@ export function WorkspacePage() {
 
   const requestDiscard = (file: StatusFile) => {
     setConfirm({
-      title: '丢弃修改',
-      description: `确定丢弃「${file.displayPath}」的本地修改吗？此操作不可恢复。`,
-      confirmLabel: '丢弃',
+      title: t('discardTitle'),
+      description: t('discardDesc', { path: file.displayPath }),
+      confirmLabel: t('discardConfirm'),
       danger: true,
       action: () => discardFiles([{ path: file.path, untracked: file.untracked }])
     })
@@ -389,9 +388,9 @@ export function WorkspacePage() {
 
   const requestDeleteBranch = (branch: Branch) => {
     setConfirm({
-      title: '删除分支',
-      description: `确定删除本地分支「${branch.shortName}」吗？`,
-      confirmLabel: '删除',
+      title: t('deleteBranchTitle'),
+      description: t('deleteBranchDesc', { name: branch.shortName }),
+      confirmLabel: t('delete'),
       danger: true,
       action: async () => {
         const ok = await deleteBranch(branch.shortName, false)
@@ -404,14 +403,14 @@ export function WorkspacePage() {
     event.preventDefault()
     const items: ContextMenuItem[] = [
       {
-        label: inspectedBranch?.refName === branch.refName ? '收起分支节点' : '查看分支节点',
+        label: inspectedBranch?.refName === branch.refName ? t('collapseBranchNodes') : t('viewBranchNodes'),
         icon: <GitCommitHorizontal className="h-3.5 w-3.5" />,
         onSelect: () => inspectBranch(branch)
       }
     ]
     if (!branch.isCurrent) {
       items.push({
-        label: `切换到 ${branch.shortName}`,
+        label: t('switchToBranch', { name: branch.shortName }),
         icon: <GitBranch className="h-3.5 w-3.5" />,
         onSelect: () => handleSwitchBranch(branch.shortName)
       })
@@ -422,13 +421,13 @@ export function WorkspacePage() {
       })
     }
     items.push({
-      label: '从此分支新建…',
+      label: t('createFromBranch'),
       icon: <GitBranchPlus className="h-3.5 w-3.5" />,
       onSelect: () => startCreateBranch(branch.shortName)
     })
     if (branch.type === 'local' && !branch.isCurrent) {
       items.push({
-        label: '删除分支',
+        label: t('deleteBranchTitle'),
         icon: <Trash2 className="h-3.5 w-3.5" />,
         danger: true,
         onSelect: () => requestDeleteBranch(branch)
@@ -444,7 +443,7 @@ export function WorkspacePage() {
       y: event.clientY,
       items: [
         {
-          label: `签出到此节点 (${row.hash})`,
+          label: t('checkoutNode', { hash: row.hash }),
           icon: <RotateCcw className="h-3.5 w-3.5" />,
           onSelect: () => handleCheckoutNode(row.hash)
         },
@@ -454,12 +453,12 @@ export function WorkspacePage() {
           onSelect: () => void handleCherryPick(row.hash)
         },
         {
-          label: '从此节点新建分支…',
+          label: t('createFromNode'),
           icon: <GitBranchPlus className="h-3.5 w-3.5" />,
           onSelect: () => startCreateBranch(row.hash)
         },
         {
-          label: '复制提交哈希',
+          label: t('copyCommitHash'),
           icon: <Copy className="h-3.5 w-3.5" />,
           onSelect: () => copyText(row.hash)
         }
@@ -517,7 +516,7 @@ export function WorkspacePage() {
               checked={list.length > 0 && selected.size === list.length}
               onChange={onToggleAll}
               disabled={list.length === 0 || loading.mutation}
-              aria-label={`全选${title}`}
+              aria-label={t('selectAllAria', { title })}
             />
           ) : null}
           <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--muted)]">
@@ -539,7 +538,9 @@ export function WorkspacePage() {
         ) : null}
       </div>
       {list.length === 0 ? (
-        <div className="px-4 py-3 text-[11px] text-[var(--faint)]">暂无{title}改动</div>
+        <div className="px-4 py-3 text-[11px] text-[var(--faint)]">
+          {t('noGroupChanges', { title })}
+        </div>
       ) : (
         <div className="divide-y divide-[var(--border)]">
           {list.map((file) => (
@@ -574,8 +575,11 @@ export function WorkspacePage() {
           <div
             title={
               repo.userName || repo.userEmail
-                ? `当前仓库局部 Git 身份：${repo.userName || '未设置'} <${repo.userEmail || '未设置'}>\n仅修改当前仓库配置，不影响全局默认账号`
-                : '切换当前仓库的局部 Git 身份与远程协议'
+                ? t('localIdentityTitle', {
+                    name: repo.userName || t('notSet'),
+                    email: repo.userEmail || t('notSet')
+                  })
+                : t('localIdentityDefaultTitle')
             }
             className={cn(
               'inline-flex h-8 items-center gap-1 rounded-md border bg-[var(--panel-soft)] px-2 text-xs transition-colors',
@@ -591,7 +595,7 @@ export function WorkspacePage() {
               )}
             />
             <select
-              aria-label="当前仓库 Git 身份切换"
+              aria-label={t('localIdentityAria')}
               disabled={loading.mutation || accounts.length === 0}
               value={repo.accountId || ''}
               onChange={(event) => {
@@ -604,7 +608,7 @@ export function WorkspacePage() {
             >
               {!repo.accountId ? (
                 <option value="" className="bg-[var(--panel-solid)] text-[var(--text)]">
-                  {accounts.length === 0 ? '未配置账号' : '选择本地身份…'}
+                  {accounts.length === 0 ? t('noAccountConfigured') : t('selectLocalIdentity')}
                 </option>
               ) : null}
               {accounts.map((account) => (
@@ -625,14 +629,14 @@ export function WorkspacePage() {
                   setProtocol(nextProto)
                   void switchAccount(targetId, nextProto)
                 }}
-                title="切换当前仓库远程协议 (HTTPS / SSH)"
+                title={t('switchProtocolTooltip')}
                 className="focus-ring ml-0.5 rounded border border-[var(--border)] bg-[var(--panel)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)] disabled:opacity-50"
               >
                 {protocol.toUpperCase()}
               </button>
             ) : null}
           </div>
-          <Badge variant={branchLabel === 'detached' ? 'warning' : 'outline'}>
+          <Badge variant={isDetached ? 'warning' : 'outline'}>
             <GitBranch className="h-3 w-3" />
             {branchLabel}
           </Badge>
@@ -662,15 +666,15 @@ export function WorkspacePage() {
             <GitMerge className="h-3.5 w-3.5" /> 合并
           </Button>
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={fetchRepo}>
-            <Download className="h-3.5 w-3.5" /> Fetch
+            <Download className="h-3.5 w-3.5" /> {t('fetchBtn')}
           </Button>
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={pullRepo}>
-            <ArrowDown className="h-3.5 w-3.5" /> 拉取
+            <ArrowDown className="h-3.5 w-3.5" /> {t('pullBtn')}
           </Button>
           <Button variant="primary" size="sm" loading={loading.mutation} onClick={pushRepo}>
-            <Upload className="h-3.5 w-3.5" /> 推送
+            <Upload className="h-3.5 w-3.5" /> {t('pushBtn')}
           </Button>
-          <Tooltip content="刷新">
+          <Tooltip content={t('refresh')}>
             <Button
               variant="ghost"
               size="icon"
@@ -683,7 +687,7 @@ export function WorkspacePage() {
               {!(loading.repo || loading.history) ? <RefreshCw className="h-3.5 w-3.5" /> : null}
             </Button>
           </Tooltip>
-          <Tooltip content="编辑器">
+          <Tooltip content={t('editorTooltip')}>
             <Button
               variant="ghost"
               size="icon"
@@ -692,22 +696,22 @@ export function WorkspacePage() {
               <Code2 className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
-          <Tooltip content="终端">
+          <Tooltip content={t('terminalTooltip')}>
             <Button variant="ghost" size="icon" onClick={() => window.api.openTerminal(repo.path)}>
               <Terminal className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
-          <Tooltip content="打开文件夹">
+          <Tooltip content={t('openFolderTooltip')}>
             <Button variant="ghost" size="icon" onClick={() => window.api.openPath(repo.path)}>
               <FolderOpen className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
           <span className="mx-0.5 h-4 w-px bg-[var(--border)]" />
-          <Tooltip content={inspectorOpen ? '收起右侧面板 (Ctrl+Shift+B)' : '展开右侧面板 (Ctrl+Shift+B)'}>
+          <Tooltip content={inspectorOpen ? t('toggleInspectorOpenTooltip') : t('toggleInspectorCloseTooltip')}>
             <Button
               variant={inspectorOpen ? 'secondary' : 'ghost'}
               size="icon"
-              aria-label="切换右侧面板"
+              aria-label={t('toggleInspectorAria')}
               aria-pressed={inspectorOpen}
               onClick={toggleInspector}
             >
@@ -785,10 +789,13 @@ export function WorkspacePage() {
           <div className="mb-4 flex shrink-0 flex-wrap items-center gap-2.5 rounded-md border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3.5 py-2.5 text-xs text-[var(--warning)]">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <div className="min-w-0 flex-1">
-              <div className="font-medium">本地提交身份与仓库绑定账号不一致</div>
+              <div className="font-medium">{t('identityMismatchTitle')}</div>
               <div className="mt-0.5 text-[11px] opacity-90">
-                本地：{repo.userName || '未设置'} &lt;{repo.userEmail || '未设置'}&gt;
-                {' · '}仓库账号：{repo.accountName || '未匹配'}
+                {t('identityMismatchDetail', {
+                  name: repo.userName || t('notSet'),
+                  email: repo.userEmail || t('notSet'),
+                  account: repo.accountName || t('unmatched')
+                })}
               </div>
             </div>
             {repo.accountId ? (
@@ -798,65 +805,65 @@ export function WorkspacePage() {
                 loading={loading.mutation}
                 onClick={() => switchAccount(repo.accountId, protocol)}
               >
-                使用账号身份
+                {t('useAccountIdentity')}
               </Button>
             ) : null}
           </div>
         ) : null}
 
-        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[228px_minmax(0,1fr)]">
+        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[264px_minmax(0,1fr)]">
           <Card className="flex min-h-[260px] flex-col xl:min-h-0">
             <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border)] px-2">
-              <div className="inline-flex min-w-0 flex-1 items-center rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
+              <div className="inline-flex min-w-0 flex-1 items-center overflow-hidden rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setLeftTab('branches')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'branches'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>分支</span>
-                  <span className="text-[10px] tabular-nums text-[var(--faint)]">{localBranches.length}</span>
+                  <span className="truncate">{t('tabBranches')}</span>
+                  <span className="shrink-0 text-[10px] tabular-nums text-[var(--faint)]">{localBranches.length}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLeftTab('stashes')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'stashes'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>Stash</span>
+                  <span className="truncate">{t('tabStashes')}</span>
                   {stashes.length > 0 ? (
-                    <span className="text-[10px] tabular-nums text-[var(--faint)]">{stashes.length}</span>
+                    <span className="shrink-0 text-[10px] tabular-nums text-[var(--faint)]">{stashes.length}</span>
                   ) : null}
                 </button>
                 <button
                   type="button"
                   onClick={() => setLeftTab('account')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'account'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>账户</span>
+                  <span className="truncate">{t('tabAccount')}</span>
                   {repo.identityMismatch ? (
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" />
                   ) : null}
                 </button>
               </div>
-              <Tooltip content="新建分支">
+              <Tooltip content={t('newBranch')}>
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label="新建分支"
+                  aria-label={t('newBranch')}
                   tabIndex={leftTab === 'branches' ? 0 : -1}
                   aria-hidden={leftTab !== 'branches'}
                   className={cn(
@@ -873,7 +880,7 @@ export function WorkspacePage() {
             {leftTab === 'branches' ? (
               <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
                 <BranchGroup
-                  title="本地"
+                  title={t('localGroup')}
                   branches={localBranches}
                   inspectedRef={inspectedBranch?.refName}
                   onInspect={inspectBranch}
@@ -882,7 +889,7 @@ export function WorkspacePage() {
                   onDelete={requestDeleteBranch}
                 />
                 <BranchGroup
-                  title="远程"
+                  title={t('remoteGroup')}
                   branches={remoteBranches}
                   inspectedRef={inspectedBranch?.refName}
                   onInspect={inspectBranch}
@@ -901,24 +908,24 @@ export function WorkspacePage() {
                   <Input
                     value={stashMessage}
                     onChange={(event) => setStashMessage(event.target.value)}
-                    placeholder="Stash 说明（可选）"
+                    placeholder={t('stashPlaceholder')}
                   />
                   <div className="flex items-center justify-between">
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
                       <Switch checked={stashUntracked} onCheckedChange={setStashUntracked} />
-                      包含未跟踪
+                      {t('includeUntracked')}
                     </label>
                     <Button
                       size="sm"
                       variant="secondary"
                       loading={loading.mutation}
                       onClick={async () => {
-                        await stashPush(stashMessage || 'Stash', stashUntracked)
+                        await stashPush(stashMessage || t('stashDefaultMsg'), stashUntracked)
                         setStashMessage('')
                         setStashUntracked(false)
                       }}
                     >
-                      <Archive className="h-3.5 w-3.5" /> 保存
+                      <Archive className="h-3.5 w-3.5" /> {t('save')}
                     </Button>
                   </div>
                 </div>
@@ -926,7 +933,7 @@ export function WorkspacePage() {
                 <div className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-y-auto">
                   {stashes.length === 0 ? (
                     <div className="flex h-full min-h-[84px] items-center justify-center rounded-md border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--faint)]">
-                      暂无 Stash
+                      {t('noStashes')}
                     </div>
                   ) : (
                     stashes.map((stash) => (
@@ -941,31 +948,31 @@ export function WorkspacePage() {
                           <div className="text-[11px] text-[var(--faint)]">{stash.date}</div>
                         </div>
                         <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-                          <Tooltip content="查看内容">
+                          <Tooltip content={t('stashViewContent')}>
                             <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setStashDiff(stash.index)}>
                               <FileDiff className="h-3 w-3" />
                             </Button>
                           </Tooltip>
-                          <Tooltip content="应用">
+                          <Tooltip content={t('apply')}>
                             <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => stashAction('apply', stash.index)}>
                               <Play className="h-3 w-3" />
                             </Button>
                           </Tooltip>
-                          <Tooltip content="弹出">
+                          <Tooltip content={t('stashPop')}>
                             <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => stashAction('pop', stash.index)}>
                               <ArchiveRestore className="h-3 w-3" />
                             </Button>
                           </Tooltip>
-                          <Tooltip content="删除">
+                          <Tooltip content={t('delete')}>
                             <Button
                               variant="ghost"
                               size="icon"
                               className="h-6 w-6 text-[var(--faint)] hover:text-[var(--danger)]"
                               onClick={() =>
                                 setConfirm({
-                                  title: '删除 Stash',
-                                  description: `确定删除「${stash.message}」吗？`,
-                                  confirmLabel: '删除',
+                                  title: t('deleteStashTitle'),
+                                  description: t('deleteStashDesc', { message: stash.message }),
+                                  confirmLabel: t('delete'),
                                   danger: true,
                                   action: () => stashAction('drop', stash.index)
                                 })
@@ -982,9 +989,9 @@ export function WorkspacePage() {
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5">
-                <Field label="账号">
+                <Field label={t('accountLabel')}>
                   <Select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
-                    <option value="">选择账号</option>
+                    <option value="">{t('selectAccountOption')}</option>
                     {accounts.map((account) => (
                       <option key={account.id} value={account.id}>
                         {account.name}
@@ -992,7 +999,7 @@ export function WorkspacePage() {
                     ))}
                   </Select>
                 </Field>
-                <Field label="协议">
+                <Field label={t('protocolLabel')}>
                   <Select value={protocol} onChange={(event) => setProtocol(event.target.value as 'https' | 'ssh')}>
                     <option value="https">HTTPS</option>
                     <option value="ssh">SSH</option>
@@ -1014,7 +1021,7 @@ export function WorkspacePage() {
                   onClick={() => switchAccount(accountId, protocol)}
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  应用到当前仓库
+                  {t('applyToCurrentRepo')}
                 </Button>
               </div>
             )}
@@ -1043,11 +1050,11 @@ export function WorkspacePage() {
                     <span className="inline-flex h-2 w-2 rounded-full bg-[var(--warning)]" />
                   )}
                   <span className="text-xs font-semibold text-[var(--text-strong)]">
-                    {files.length === 0 ? '工作区干净' : `工作区变更 (${files.length})`}
+                    {files.length === 0 ? t('workingClean') : t('workingChangesWithCount', { count: files.length })}
                   </span>
                   <span className="text-xs tabular-nums text-[var(--faint)]">
-                    已暂存 {staged.length} · 未暂存 {unstaged.length}
-                    {conflicted.length > 0 ? ` · 冲突 ${conflicted.length}` : ''}
+                    {t('statusCountsSummary', { staged: staged.length, unstaged: unstaged.length })}
+                    {conflicted.length > 0 ? t('statusConflictSuffix', { count: conflicted.length }) : ''}
                   </span>
                 </div>
                 <div className="flex items-center gap-1">
@@ -1058,7 +1065,7 @@ export function WorkspacePage() {
                       onClick={() => stageFiles()}
                       disabled={loading.mutation}
                     >
-                      <Check className="h-3.5 w-3.5" /> 全部暂存
+                      <Check className="h-3.5 w-3.5" /> {t('stageAll')}
                     </Button>
                   ) : null}
                   <Button
@@ -1067,7 +1074,7 @@ export function WorkspacePage() {
                     onClick={() => setChangesOverride(true)}
                   >
                     <ChevronDown className="h-3.5 w-3.5" />
-                    {files.length === 0 ? '展开提交区' : '展开变更'}
+                    {files.length === 0 ? t('expandCommitArea') : t('expandChanges')}
                   </Button>
                 </div>
               </Card>
@@ -1079,20 +1086,20 @@ export function WorkspacePage() {
                 >
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
                     <div className="flex items-center gap-2.5">
-                      <span className="text-[13px] font-semibold text-[var(--text-strong)]">变更</span>
+                      <span className="text-[13px] font-semibold text-[var(--text-strong)]">{t('changesTitle')}</span>
                       <span className="text-xs tabular-nums text-[var(--muted)]">
-                        已暂存 {staged.length} · 未暂存 {unstaged.length}
-                        {conflicted.length > 0 ? ` · 冲突 ${conflicted.length}` : ''}
+                        {t('statusCountsSummary', { staged: staged.length, unstaged: unstaged.length })}
+                        {conflicted.length > 0 ? t('statusConflictSuffix', { count: conflicted.length }) : ''}
                       </span>
                     </div>
                     <div className="flex items-center gap-1">
                       <Button variant="ghost" size="sm" onClick={() => stageFiles()} disabled={files.length === 0 || loading.mutation}>
-                        <Check className="h-3.5 w-3.5" /> 全部暂存
+                        <Check className="h-3.5 w-3.5" /> {t('stageAll')}
                       </Button>
                       <Button variant="ghost" size="sm" onClick={() => unstageFiles()} disabled={staged.length === 0 || loading.mutation}>
-                        <Undo2 className="h-3.5 w-3.5" /> 全部取消
+                        <Undo2 className="h-3.5 w-3.5" /> {t('unstageAll')}
                       </Button>
-                      <Tooltip content={changesHeight >= 380 ? '还原高度' : '加高变更区'}>
+                      <Tooltip content={changesHeight >= 380 ? t('restoreHeight') : t('expandHeight')}>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -1106,7 +1113,7 @@ export function WorkspacePage() {
                           )}
                         </Button>
                       </Tooltip>
-                      <Tooltip content="收起变更区">
+                      <Tooltip content={t('collapseChanges')}>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -1119,21 +1126,21 @@ export function WorkspacePage() {
                     </div>
                   </div>
 
-                  <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--border)] md:grid-cols-[minmax(0,1fr)_248px] md:divide-x md:divide-y-0">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--border)] md:grid-cols-[minmax(0,1fr)_276px] md:divide-x md:divide-y-0">
                     <div className="min-h-0 overflow-y-auto">
                       {files.length === 0 ? (
                         <EmptyState
                           icon={<Check className="h-5 w-5" />}
-                          title="工作区干净"
+                          title={t('workingClean')}
                           className="h-full min-h-[110px]"
                         />
                       ) : (
                         <div>
                           {conflicted.length > 0
-                            ? renderFileGroup('冲突', conflicted, 'unstaged', new Set(), () => {}, () => {}, undefined, false)
+                            ? renderFileGroup(t('conflicted'), conflicted, 'unstaged', new Set(), () => {}, () => {}, undefined, false)
                             : null}
                           {renderFileGroup(
-                            '未暂存',
+                            t('unstaged'),
                             unstaged,
                             'unstaged',
                             selectedUnstaged,
@@ -1145,13 +1152,13 @@ export function WorkspacePage() {
                                   : new Set(unstaged.map((file) => file.path))
                               ),
                             {
-                              label: '暂存选中',
+                              label: t('stageSelected'),
                               disabled: selectedUnstaged.size === 0,
                               onClick: stageSelected
                             }
                           )}
                           {renderFileGroup(
-                            '已暂存',
+                            t('staged'),
                             staged,
                             'staged',
                             selectedStaged,
@@ -1163,7 +1170,7 @@ export function WorkspacePage() {
                                   : new Set(staged.map((file) => file.path))
                               ),
                             {
-                              label: '取消暂存选中',
+                              label: t('unstageSelected'),
                               disabled: selectedStaged.size === 0,
                               onClick: unstageSelected
                             }
@@ -1176,7 +1183,7 @@ export function WorkspacePage() {
                       <Textarea
                         value={commitMessage}
                         onChange={(event) => setCommitMessage(event.target.value)}
-                        placeholder="提交说明（Ctrl + Enter 提交）"
+                        placeholder={t('commitPlaceholder')}
                         className="min-h-[68px] flex-1 resize-none"
                         onKeyDown={(event) => {
                           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -1188,7 +1195,7 @@ export function WorkspacePage() {
                       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
                         <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
                           <Switch checked={commitAndPush} onCheckedChange={setCommitAndPush} />
-                          提交后推送
+                          {t('commitAndPush')}
                         </label>
                         <Button
                           variant="primary"
@@ -1198,7 +1205,8 @@ export function WorkspacePage() {
                           onClick={submitCommit}
                         >
                           <GitCommitHorizontal className="h-3.5 w-3.5" />
-                          提交{staged.length > 0 ? ` (${staged.length})` : ''}
+                          {t('commitBtn')}
+                          {staged.length > 0 ? ` (${staged.length})` : ''}
                         </Button>
                       </div>
                     </div>
@@ -1208,7 +1216,7 @@ export function WorkspacePage() {
                 <div
                   role="separator"
                   aria-orientation="horizontal"
-                  aria-label="调整变更与提交历史高度比例"
+                  aria-label={t('resizeChangesAria')}
                   onMouseDown={(event) => {
                     event.preventDefault()
                     changesDragRef.current = { startY: event.clientY, startHeight: changesHeight }
@@ -1236,13 +1244,13 @@ export function WorkspacePage() {
         onOpenChange={(open) => {
           if (!open) dismissLock()
         }}
-        title="Git 锁未释放"
-        description="本次 Git 操作被仓库的 index.lock 阻止，已自动等待并重试。"
+        title={t('lockTitle')}
+        description={t('lockDesc')}
         width="max-w-xl"
         footer={
           <>
             <Button variant="ghost" onClick={dismissLock}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
@@ -1250,7 +1258,7 @@ export function WorkspacePage() {
               disabled={Boolean(lockIssue?.held) || lockIssue?.writable === false}
               onClick={clearLockAndRetry}
             >
-              清理 index.lock 并重试
+              {t('clearLockAndRetry')}
             </Button>
           </>
         }
@@ -1258,39 +1266,41 @@ export function WorkspacePage() {
         {lockIssue ? (
           <div className="space-y-2.5 text-xs">
             <div className="code-font break-all rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2 text-[11px] text-[var(--muted)]">
-              {lockIssue.path || '未找到 .git/index.lock'}
+              {lockIssue.path || t('lockMissingPath')}
             </div>
             {lockIssue.exists ? (
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-md border border-[var(--border)] px-3 py-2">
-                  <div className="text-[var(--faint)]">锁文件存在时间</div>
+                  <div className="text-[var(--faint)]">{t('lockAgeLabel')}</div>
                   <div className="mt-0.5 font-medium text-[var(--text)]">
-                    {Math.max(0, Math.round(lockIssue.ageMs / 1000))} 秒
+                    {t('secondsUnit', { count: Math.max(0, Math.round(lockIssue.ageMs / 1000)) })}
                   </div>
                 </div>
                 <div className="rounded-md border border-[var(--border)] px-3 py-2">
-                  <div className="text-[var(--faint)]">活跃 git 进程</div>
-                  <div className="mt-0.5 font-medium text-[var(--text)]">{lockIssue.activeGit} 个</div>
+                  <div className="text-[var(--faint)]">{t('activeGitLabel')}</div>
+                  <div className="mt-0.5 font-medium text-[var(--text)]">
+                    {t('procsCountUnit', { count: lockIssue.activeGit })}
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="rounded-md border border-[var(--warning-border)] bg-[var(--warning-soft)] px-3 py-2 text-[var(--warning)]">
-                锁文件不存在，但 Git 仍无法创建它。通常是 .git 目录只读、权限不足，或安全软件拦截写入。
+                {t('lockDirNotWritable')}
               </div>
             )}
             {lockIssue.held ? (
               <div className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-[var(--danger)]">
-                另一个 Git 操作仍持有锁，暂不能清理。请等待 Cursor / PyCharm 的 Git 操作结束后再试。
+                {t('lockHeldMsg')}
               </div>
             ) : lockIssue.exists ? (
               <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2 text-[var(--muted)]">
-                当前没有 Git 进程持有该锁，可以安全地把它移到 `.git/index.lock.stale-*` 备份后重试。
+                {t('lockSafeClearMsg')}
               </div>
             ) : null}
             {lockIssue.writable === false ? (
               <div className="rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3 py-2 text-[var(--danger)]">
-                无法在 .git 目录创建文件。请检查目录只读属性、ACL 权限，或安全软件是否拦截了写入。
-                {lockIssue.writeError ? `（Win32 错误 ${lockIssue.writeError}）` : ''}
+                {t('lockReadonlyMsg')}
+                {lockIssue.writeError ? t('win32ErrorSuffix', { code: lockIssue.writeError }) : ''}
               </div>
             ) : null}
           </div>
@@ -1302,8 +1312,8 @@ export function WorkspacePage() {
         onOpenChange={(open) => {
           if (!open) setStashDiff(null)
         }}
-        title={stashDiff !== null ? `Stash · stash@{${stashDiff}}` : 'Stash'}
-        description="查看该 Stash 中缓存的改动。"
+        title={stashDiff !== null ? t('stashDiffTitle', { index: stashDiff }) : t('stashDefaultMsg')}
+        description={t('stashDiffDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
         {stashDiff !== null ? <DiffView repoPath={repo.path} stash={stashDiff} /> : null}
@@ -1314,8 +1324,8 @@ export function WorkspacePage() {
         onOpenChange={(open) => {
           if (!open) setDiffTarget(null)
         }}
-        title={diffTarget ? `Diff · ${diffTarget.file.displayPath}` : 'Diff'}
-        description={diffTarget ? '查看改动，或只暂存其中一段。' : undefined}
+        title={diffTarget ? t('fileDiffTitle', { file: diffTarget.file.displayPath }) : t('fileDiffDefaultTitle')}
+        description={diffTarget ? t('fileDiffDesc') : undefined}
         width="max-w-[min(1240px,96vw)]"
       >
         {diffTarget ? (
@@ -1337,38 +1347,38 @@ export function WorkspacePage() {
       <Dialog
         open={branchDialog}
         onOpenChange={setBranchDialog}
-        title="新建分支"
+        title={t('newBranch')}
         width="max-w-md"
         footer={
           <>
             <Button variant="ghost" onClick={() => setBranchDialog(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button variant="primary" loading={loading.mutation} onClick={submitBranch}>
-              创建
+              {t('create')}
             </Button>
           </>
         }
       >
-        <Field label="分支名">
+        <Field label={t('branchNameLabel')}>
           <Input
             value={newBranchName}
             onChange={(event) => setNewBranchName(event.target.value)}
-            placeholder="feature/example"
+            placeholder={t('branchNamePlaceholder')}
             className="code-font"
             autoFocus
           />
         </Field>
-        <Field label="基于">
+        <Field label={t('branchBaseLabel')}>
           <Input
             value={newBranchBase}
             onChange={(event) => setNewBranchBase(event.target.value)}
-            placeholder="当前 HEAD"
+            placeholder={t('currentHeadPlaceholder')}
             className="code-font"
           />
         </Field>
         <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
-          <span className="text-xs font-medium text-[var(--text)]">创建后立即切换</span>
+          <span className="text-xs font-medium text-[var(--text)]">{t('switchAfterCreate')}</span>
           <Switch checked={newBranchSwitch} onCheckedChange={setNewBranchSwitch} />
         </div>
       </Dialog>
@@ -1440,7 +1450,7 @@ export function WorkspacePage() {
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirm(null)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant={confirm?.danger ? 'danger' : 'primary'}
@@ -1450,7 +1460,7 @@ export function WorkspacePage() {
                 if (action) await action()
               }}
             >
-              {confirm?.confirmLabel ?? '确定'}
+              {confirm?.confirmLabel ?? t('confirm')}
             </Button>
           </>
         }
@@ -1488,6 +1498,7 @@ function BranchGroup({
   onContextMenu: (branch: Branch, event: React.MouseEvent) => void
   onDelete?: (branch: Branch) => void
 }) {
+  const { t } = useI18n()
   if (branches.length === 0) return null
   return (
     <div className="mb-2">
@@ -1525,7 +1536,7 @@ function BranchGroup({
                     event.stopPropagation()
                     onDelete(branch)
                   }}
-                  title="删除分支"
+                  title={t('deleteBranchTitle')}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -1561,10 +1572,11 @@ function BranchNodesPanel({
   onSwitchBranch: () => void
   onNodeContextMenu: (row: HistoryRow, event: React.MouseEvent) => void
 }) {
+  const { t } = useI18n()
   return (
     <Card
       style={{ boxShadow: 'var(--shadow-lg)' }}
-      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[240px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
+      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[276px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -1577,12 +1589,12 @@ function BranchNodesPanel({
         <div className="flex shrink-0 items-center gap-1">
           {!branch.isCurrent ? (
             <Button size="sm" variant="secondary" onClick={onSwitchBranch}>
-              切换分支
+              {t('switchBranchBtn')}
             </Button>
           ) : (
-            <Badge variant="accent">当前</Badge>
+            <Badge variant="accent">{t('currentBadge')}</Badge>
           )}
-          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onClose} aria-label="关闭">
+          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onClose} aria-label={t('close')}>
             <X className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -1594,7 +1606,7 @@ function BranchNodesPanel({
             <Spinner />
           </div>
         ) : rows.length === 0 ? (
-          <EmptyState icon={<GitCommitHorizontal className="h-5 w-5" />} title="暂无节点" className="py-12" />
+          <EmptyState icon={<GitCommitHorizontal className="h-5 w-5" />} title={t('noBranchNodes')} className="py-12" />
         ) : (
           rows.map((row, index) => {
             const chips = parseDecorations(row.decorations)
@@ -1635,7 +1647,7 @@ function BranchNodesPanel({
 
                 <div className="min-w-0 flex-1 py-0.5">
                   <div className="truncate text-xs font-medium text-[var(--text-strong)]" title={row.subject}>
-                    {row.subject || '(无提交说明)'}
+                    {row.subject || t('noCommitSubject')}
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--faint)]">
                     <span className="code-font text-[var(--muted)]">{row.hash}</span>
@@ -1697,6 +1709,7 @@ function FileRow({
   onResolve: (side: 'ours' | 'theirs') => void
   disabled?: boolean
 }) {
+  const { language, t } = useI18n()
   const variant = file.conflicted
     ? 'danger'
     : file.untracked
@@ -1720,7 +1733,7 @@ function FileRow({
           onClick={(event) => event.stopPropagation()}
           onChange={onSelectedChange}
           disabled={disabled}
-          aria-label={`选择 ${file.displayPath}`}
+          aria-label={t('selectFileAria', { path: file.displayPath })}
         />
       ) : (
         <span className="w-3.5 shrink-0" />
@@ -1734,12 +1747,12 @@ function FileRow({
           {file.displayPath}
         </div>
       </div>
-      <Badge variant={variant}>{file.label}</Badge>
+      <Badge variant={variant}>{formatStatusFileLabel(file, language)}</Badge>
       <div
         className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
         onClick={(event) => event.stopPropagation()}
       >
-        <Tooltip content="查看 Diff">
+        <Tooltip content={t('viewDiffTooltip')}>
           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onOpenDiff}>
             <FileDiff className="h-3.5 w-3.5" />
           </Button>
@@ -1751,14 +1764,14 @@ function FileRow({
               左右对比
             </Button>
             <Button size="sm" variant="ghost" onClick={() => onResolve('ours')} disabled={disabled}>
-              用我的
+              {t('useOurs')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => onResolve('theirs')} disabled={disabled}>
-              用对方的
+              {t('useTheirs')}
             </Button>
           </>
         ) : !file.staged ? (
-          <Tooltip content="丢弃修改">
+          <Tooltip content={t('discardTooltip')}>
             <Button
               size="icon"
               variant="ghost"

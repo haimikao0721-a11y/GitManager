@@ -201,6 +201,19 @@ def main() -> int:
 
         config = core.rpc("config.get")["config"]
         check(isinstance(config["accounts"], list), "config accounts array")
+        check(config["settings"]["language"] == "zh-CN", "default settings language is zh-CN")
+
+        updated_en = core.rpc(
+            "config.save",
+            {"config": {**config, "settings": {**config["settings"], "language": "en"}}},
+        )["config"]
+        check(updated_en["settings"]["language"] == "en", "settings language persists en")
+
+        updated_invalid = core.rpc(
+            "config.save",
+            {"config": {**updated_en, "settings": {**updated_en["settings"], "language": "fr"}}},
+        )["config"]
+        check(updated_invalid["settings"]["language"] == "zh-CN", "invalid settings language normalizes to zh-CN")
 
         subprocess.run([sys.executable, str(FIXTURE), "--path", str(repo)], check=True)
         check((repo / ".git").exists(), "fixture repo created")
