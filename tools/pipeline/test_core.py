@@ -235,8 +235,26 @@ def main() -> int:
         with urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10) as resp:
             check(resp.read() == local_bg_bytes, "serve local copied background image")
 
+        combo_res = core.rpc("appearance.saveCombo", {"name": "二次元组合"})
+        combo_id = combo_res["combo"]["id"]
+        check(
+            any(c["id"] == combo_id and c["appearance"]["backgroundImage"] == local_bg_name for c in combo_res["config"]["settings"]["themeCombos"]),
+            "appearance.saveCombo saves background-theme combo",
+        )
+
         cleared_res = core.rpc("appearance.clearBackground")["config"]
         check(cleared_res["settings"]["appearance"]["backgroundImage"] == "", "appearance.clearBackground clears image")
+        with urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10) as resp:
+            check(resp.read() == local_bg_bytes, "saved combo preserves referenced background image")
+
+        del_combo_res = core.rpc("appearance.deleteCombo", {"id": combo_id})["config"]
+        check(all(c["id"] != combo_id for c in del_combo_res["settings"]["themeCombos"]), "appearance.deleteCombo removes combo")
+        combo_img_pruned = False
+        try:
+            urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10)
+        except urllib.error.HTTPError as err:
+            combo_img_pruned = err.code == 404
+        check(combo_img_pruned, "unused background pruned after deleting combo")
         core.rpc("config.save", {"config": config})
 
         subprocess.run([sys.executable, str(FIXTURE), "--path", str(repo)], check=True)

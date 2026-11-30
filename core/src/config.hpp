@@ -44,6 +44,17 @@ struct AppearanceSettings {
     void Normalize();
 };
 
+struct ThemeCombo {
+    std::string id;
+    std::string name;
+    std::string theme = "dark";
+    AppearanceSettings appearance;
+
+    json ToJson() const;
+    static ThemeCombo FromJson(const json& value);
+    void Normalize();
+};
+
 struct Settings {
     std::string theme = "dark";
     bool confirmDestructive = true;
@@ -51,6 +62,7 @@ struct Settings {
     std::string terminal = "wt";
     int historyLimit = 2000;
     AppearanceSettings appearance;
+    std::vector<ThemeCombo> themeCombos;
     json ToJson() const;
     static Settings FromJson(const json& value);
 };

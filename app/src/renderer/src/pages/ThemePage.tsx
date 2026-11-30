@@ -1,6 +1,7 @@
 import { useRef, useState, type DragEvent } from 'react'
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
   Eye,
   FolderGit2,
@@ -15,7 +16,8 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  Upload
+  Upload,
+  Wand2
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import type { BackgroundFit, Theme } from '@/types/api'
@@ -23,6 +25,7 @@ import {
   ACCENT_PRESETS,
   BACKGROUND_PRESETS,
   THEME_SCHEMES,
+  extractThemeSuggestionFromBackground,
   normalizeAppearance,
   normalizeHex,
   resolveBackgroundStyles
@@ -148,21 +151,35 @@ export function ThemePage() {
   const uploadBackgroundFile = useAppStore((state) => state.uploadBackgroundFile)
   const clearBackground = useAppStore((state) => state.clearBackground)
   const applyThemeScheme = useAppStore((state) => state.applyThemeScheme)
+  const saveThemeCombo = useAppStore((state) => state.saveThemeCombo)
+  const applyThemeCombo = useAppStore((state) => state.applyThemeCombo)
+  const deleteThemeCombo = useAppStore((state) => state.deleteThemeCombo)
   const resetAppearance = useAppStore((state) => state.resetAppearance)
   const toast = useAppStore((state) => state.toast)
 
   const [dragging, setDragging] = useState(false)
   const [picking, setPicking] = useState(false)
+  const [matching, setMatching] = useState(false)
+  const [preserveBgOnScheme, setPreserveBgOnScheme] = useState(true)
+  const [comboName, setComboName] = useState('')
+  const [savingCombo, setSavingCombo] = useState(false)
   const [previewScene, setPreviewScene] = useState<'workspace' | 'dialog'>('workspace')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const theme: Theme = config?.settings.theme ?? 'dark'
   const appearance = normalizeAppearance(config?.settings.appearance)
+  const savedCombos = config?.settings.themeCombos ?? []
   const bgPreview = resolveBackgroundStyles(theme, appearance)
   const hasCustomImage = Boolean(
     appearance.backgroundImage && !appearance.backgroundImage.startsWith('preset:')
   )
   const hasAnyBackground = Boolean(appearance.backgroundImage)
+
+  const currentBgLabel = !hasAnyBackground
+    ? '无底图'
+    : hasCustomImage
+      ? '自定义底图'
+      : BACKGROUND_PRESETS.find((item) => item.id === appearance.backgroundImage)?.label ?? '内置底图'
 
   const fallbackTokens =
     theme === 'light'
@@ -217,6 +234,42 @@ export function ThemePage() {
     void handleUploadFile(file)
   }
 
+  const handleAutoMatchFromBackground = async () => {
+    if (!appearance.backgroundImage) return
+    setMatching(true)
+    try {
+      const suggestion = await extractThemeSuggestionFromBackground(appearance.backgroundImage)
+      if (!suggestion) {
+        toast('error', '无法分析当前底图配色')
+        return
+      }
+      await applyThemeScheme(
+        suggestion.theme,
+        {
+          accentColor: suggestion.accentColor,
+          backgroundOverlayOpacity: suggestion.backgroundOverlayOpacity,
+          panelOpacity: suggestion.panelOpacity,
+          panelBlur: suggestion.panelBlur,
+          customPaletteEnabled: false
+        },
+        { preserveBackground: true }
+      )
+    } finally {
+      setMatching(false)
+    }
+  }
+
+  const handleSaveCombo = async () => {
+    const candidate = comboName.trim() || `${currentBgLabel} × ${themeLabel}`
+    setSavingCombo(true)
+    try {
+      const ok = await saveThemeCombo(candidate)
+      if (ok) setComboName('')
+    } finally {
+      setSavingCombo(false)
+    }
+  }
+
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-6xl px-6 py-6">
@@ -247,16 +300,24 @@ export function ThemePage() {
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
           {/* 左侧：独立主题配置 */}
           <div className="space-y-4">
-            {/* 1. 基础主题与预设搭配 */}
+            {/* 1. 基础主题与预设搭配（可自由与当前底图组合） */}
             <Card className="p-4">
-              <SectionTitle title="基础主题与预设方案" />
+              <SectionTitle
+                title="底图 × 主题自由组合"
+                action={
+                  <span className="text-[11px] text-[var(--muted)]">
+                    当前组合：<strong className="text-[var(--text-strong)]">{currentBgLabel}</strong> ×{' '}
+                    <strong className="text-[var(--text-strong)]">{themeLabel}</strong>
+                  </span>
+                }
+              />
 
               {appearance.customPaletteEnabled ? (
                 <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs">
                   <div className="flex items-center gap-2 text-[var(--text-strong)]">
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
                     <span>
-                      当前启用了自定义色板并覆盖了基础配色；点击下方「深色 / 浅色 / 护眼」将自动切回标准主题，避免冲突。
+                      当前启用了自定义色板并覆盖了基础配色；点击下方「深色 / 浅色 / 护眼」将自动切回标准主题，且会保留你当前的背景底图。
                     </span>
                   </div>
                   <Button
@@ -270,7 +331,7 @@ export function ThemePage() {
               ) : null}
 
               <div className="space-y-4">
-                <Field label="基础主题">
+                <Field label="基础主题（保留当前底图，任意搭配）">
                   <div className="grid grid-cols-3 gap-2">
                     {THEME_OPTIONS.map((item) => {
                       const Icon = item.icon
@@ -306,7 +367,34 @@ export function ThemePage() {
                   </div>
                 </Field>
 
-                <Field label="一键主题方案">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text)]">主题配色与质感方案</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hasAnyBackground ? (
+                        <>
+                          <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                            <input
+                              type="checkbox"
+                              checked={preserveBgOnScheme}
+                              onChange={(event) => setPreserveBgOnScheme(event.target.checked)}
+                              className="h-3.5 w-3.5 accent-[var(--accent)]"
+                            />
+                            保留当前底图（仅套用配色）
+                          </label>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={matching}
+                            onClick={() => void handleAutoMatchFromBackground()}
+                          >
+                            <Wand2 className="h-3.5 w-3.5" /> 按底图自动配色
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                     {THEME_SCHEMES.map((scheme) => {
                       const presetBg = BACKGROUND_PRESETS.find(
@@ -318,7 +406,11 @@ export function ThemePage() {
                         <button
                           key={scheme.id}
                           type="button"
-                          onClick={() => void applyThemeScheme(scheme.theme, scheme.appearance)}
+                          onClick={() =>
+                            void applyThemeScheme(scheme.theme, scheme.appearance, {
+                              preserveBackground: hasAnyBackground && preserveBgOnScheme
+                            })
+                          }
                           className={cn(
                             'focus-ring flex items-center gap-2.5 rounded-md border p-2 text-left transition-colors',
                             selected
@@ -347,7 +439,106 @@ export function ThemePage() {
                       )
                     })}
                   </div>
-                </Field>
+                </div>
+
+                {/* 我的组合收藏 */}
+                <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[var(--text-strong)]">
+                      我的底图 + 主题组合（{savedCombos.length}）
+                    </div>
+                    <span className="text-[11px] text-[var(--muted)]">
+                      收藏后切换其他壁纸或主题也不会丢失当前组合
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      value={comboName}
+                      onChange={(event) => setComboName(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') void handleSaveCombo()
+                      }}
+                      placeholder={`组合名称（默认：${currentBgLabel} × ${themeLabel}）`}
+                      className="min-w-[200px] flex-1"
+                    />
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={savingCombo}
+                      onClick={() => void handleSaveCombo()}
+                    >
+                      <BookmarkPlus className="h-3.5 w-3.5" /> 收藏当前组合
+                    </Button>
+                  </div>
+
+                  {savedCombos.length > 0 ? (
+                    <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {savedCombos.map((combo) => {
+                        const comboBg = combo.appearance.backgroundImage
+                        const comboPreset = BACKGROUND_PRESETS.find((item) => item.id === comboBg)
+                        const swatchStyle = !comboBg
+                          ? { background: combo.theme === 'light' ? '#f5f5f7' : combo.theme === 'sepia' ? '#f1ece1' : '#0f1013' }
+                          : comboPreset?.id
+                            ? { background: comboPreset.preview }
+                            : {
+                                backgroundImage: `url("/api/background?file=${encodeURIComponent(comboBg)}")`,
+                                backgroundSize: 'cover',
+                                backgroundPosition: 'center'
+                              }
+                        const isActiveCombo =
+                          theme === combo.theme &&
+                          appearance.backgroundImage === combo.appearance.backgroundImage &&
+                          appearance.panelOpacity === combo.appearance.panelOpacity &&
+                          appearance.accentColor === combo.appearance.accentColor &&
+                          appearance.customPaletteEnabled === combo.appearance.customPaletteEnabled
+                        return (
+                          <div
+                            key={combo.id}
+                            className={cn(
+                              'flex items-center gap-2 rounded-md border p-1.5 transition-colors',
+                              isActiveCombo
+                                ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
+                                : 'border-[var(--border)] bg-[var(--panel)] hover:border-[var(--border-strong)]'
+                            )}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void applyThemeCombo(combo)}
+                              className="focus-ring flex min-w-0 flex-1 items-center gap-2 text-left"
+                            >
+                              <span
+                                className="relative h-8 w-10 shrink-0 overflow-hidden rounded border border-[var(--border)]"
+                                style={swatchStyle}
+                              >
+                                <span
+                                  className="absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-white/70"
+                                  style={{ backgroundColor: combo.appearance.accentColor || '#64748b' }}
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-xs font-medium text-[var(--text-strong)]">
+                                  {combo.name}
+                                </div>
+                                <div className="truncate text-[10.5px] text-[var(--faint)]">
+                                  {combo.theme === 'dark' ? '深色' : combo.theme === 'light' ? '浅色' : '护眼'} · 面板 {combo.appearance.panelOpacity}%
+                                </div>
+                              </div>
+                            </button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-7 w-7 shrink-0 text-[var(--muted)] hover:text-[var(--danger)]"
+                              aria-label={`删除组合 ${combo.name}`}
+                              onClick={() => void deleteThemeCombo(combo.id)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             </Card>
 

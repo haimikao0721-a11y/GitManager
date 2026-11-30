@@ -22,6 +22,7 @@ import type {
   SystemInfo,
   SystemProxyState,
   Theme,
+  ThemeCombo,
   ToastItem,
   WorkspaceTab
 } from '@/types/api'
@@ -217,7 +218,14 @@ interface AppState {
   setBackgroundFromPath: (sourcePath: string) => Promise<void>
   uploadBackgroundFile: (file: File) => Promise<void>
   clearBackground: () => Promise<void>
-  applyThemeScheme: (theme: Theme, appearancePatch: Partial<AppearanceSettings>) => Promise<void>
+  applyThemeScheme: (
+    theme: Theme,
+    appearancePatch: Partial<AppearanceSettings>,
+    options?: { preserveBackground?: boolean }
+  ) => Promise<void>
+  saveThemeCombo: (name: string) => Promise<boolean>
+  applyThemeCombo: (combo: ThemeCombo) => Promise<void>
+  deleteThemeCombo: (id: string) => Promise<void>
   resetAppearance: () => Promise<void>
   updateScanRoots: (roots: string[]) => Promise<void>
 
@@ -673,14 +681,24 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    applyThemeScheme: async (theme, appearancePatch) => {
+    applyThemeScheme: async (theme, appearancePatch, options) => {
       const config = get().config
       if (!config) return
       cancelPendingConfigSave()
       const rev = ++configRevision
+      const current = normalizeAppearance(config.settings.appearance)
+      const keepBg = Boolean(options?.preserveBackground && current.backgroundImage)
       const nextAppearance = normalizeAppearance({
         ...DEFAULT_APPEARANCE,
-        ...appearancePatch
+        ...appearancePatch,
+        ...(keepBg
+          ? {
+              backgroundImage: current.backgroundImage,
+              backgroundFit: current.backgroundFit,
+              backgroundOpacity: current.backgroundOpacity,
+              backgroundBlur: current.backgroundBlur
+            }
+          : {})
       })
       const next: AppConfig = {
         ...config,
@@ -698,10 +716,83 @@ export const useAppStore = create<AppState>()((set, get) => {
         (saved) => {
           set({ config: saved })
           applyTheme(saved.settings.theme, saved.settings.appearance)
-          get().toast('success', '已应用主题方案')
+          get().toast('success', keepBg ? '已应用配色到当前底图' : '已应用主题方案')
         },
         (error) => fail(error, '应用主题方案失败')
       )
+    },
+
+    saveThemeCombo: async (name) => {
+      const config = get().config
+      if (!config) return false
+      const trimmed = name.trim()
+      if (!trimmed) {
+        get().toast('error', '请输入组合名称')
+        return false
+      }
+      try {
+        cancelPendingConfigSave()
+        const rev = ++configRevision
+        const payload = await call<{ combo: ThemeCombo; config: AppConfig }>(
+          'appearance.saveCombo',
+          {
+            name: trimmed,
+            theme: config.settings.theme,
+            appearance: normalizeAppearance(config.settings.appearance)
+          }
+        )
+        if (rev === configRevision) {
+          set({ config: payload.config })
+          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        }
+        get().toast('success', `已收藏组合「${payload.combo.name}」`)
+        return true
+      } catch (error) {
+        fail(error, '保存主题组合失败')
+        return false
+      }
+    },
+
+    applyThemeCombo: async (combo) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const nextAppearance = normalizeAppearance(combo.appearance)
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme: combo.theme,
+          appearance: nextAppearance
+        }
+      }
+      set({ config: next })
+      applyTheme(combo.theme, nextAppearance)
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+          get().toast('success', `已切换到组合「${combo.name}」`)
+        },
+        (error) => fail(error, '应用主题组合失败')
+      )
+    },
+
+    deleteThemeCombo: async (id) => {
+      try {
+        cancelPendingConfigSave()
+        const rev = ++configRevision
+        const payload = await call<{ config: AppConfig }>('appearance.deleteCombo', { id })
+        if (rev === configRevision) {
+          set({ config: payload.config })
+        }
+        get().toast('success', '已删除组合')
+      } catch (error) {
+        fail(error, '删除主题组合失败')
+      }
     },
 
     resetAppearance: async () => {

@@ -16,6 +16,13 @@ export interface AppearanceSettings {
   textColor: string
   borderColor: string
 }
+
+export interface ThemeCombo {
+  id: string
+  name: string
+  theme: Theme
+  appearance: AppearanceSettings
+}
 export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
@@ -44,6 +51,7 @@ export interface Settings {
   terminal: string
   historyLimit: number
   appearance?: AppearanceSettings
+  themeCombos?: ThemeCombo[]
 }
 
 export interface AppConfig {

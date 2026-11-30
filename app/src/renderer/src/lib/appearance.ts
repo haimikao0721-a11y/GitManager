@@ -411,25 +411,13 @@ const OVERRIDE_CSS_VARS = [
 ] as const
 
 export function resolveBaseThemeSwitch(
-  targetTheme: Theme,
+  _targetTheme: Theme,
   rawAppearance?: Partial<AppearanceSettings> | null
 ): AppearanceSettings {
   const current = normalizeAppearance(rawAppearance)
-  const targetIsLight = targetTheme !== 'dark'
-  let nextBackground = current.backgroundImage
-  if (nextBackground.startsWith('preset:')) {
-    const preset = BACKGROUND_PRESETS.find((item) => item.id === nextBackground)
-    if (
-      preset &&
-      ((targetIsLight && preset.tone === 'dark') || (!targetIsLight && preset.tone === 'light'))
-    ) {
-      nextBackground = ''
-    }
-  }
   return {
     ...current,
-    customPaletteEnabled: false,
-    backgroundImage: nextBackground
+    customPaletteEnabled: false
   }
 }
 
@@ -612,4 +600,125 @@ export function resolveBackgroundStyles(
   }
 
   return { active: true, imageStyle, overlayStyle }
+}
+
+export interface ImageThemeSuggestion {
+  theme: Theme
+  accentColor: string
+  backgroundOverlayOpacity: number
+  panelOpacity: number
+  panelBlur: number
+}
+
+export async function extractThemeSuggestionFromBackground(
+  source: string
+): Promise<ImageThemeSuggestion | null> {
+  if (!source) return null
+  if (source === 'preset:aurora') {
+    return {
+      theme: 'dark',
+      accentColor: '#38bdf8',
+      backgroundOverlayOpacity: 24,
+      panelOpacity: 74,
+      panelBlur: 14
+    }
+  }
+  if (source === 'preset:ocean') {
+    return {
+      theme: 'dark',
+      accentColor: '#06b6d4',
+      backgroundOverlayOpacity: 22,
+      panelOpacity: 76,
+      panelBlur: 14
+    }
+  }
+  if (source === 'preset:sunset') {
+    return {
+      theme: 'dark',
+      accentColor: '#f59e0b',
+      backgroundOverlayOpacity: 32,
+      panelOpacity: 78,
+      panelBlur: 12
+    }
+  }
+  if (source === 'preset:sakura') {
+    return {
+      theme: 'light',
+      accentColor: '#ec4899',
+      backgroundOverlayOpacity: 16,
+      panelOpacity: 78,
+      panelBlur: 14
+    }
+  }
+  if (source === 'preset:grid') {
+    return {
+      theme: 'dark',
+      accentColor: '#8b5cf6',
+      backgroundOverlayOpacity: 28,
+      panelOpacity: 78,
+      panelBlur: 10
+    }
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const size = 36
+        const canvas = document.createElement('canvas')
+        canvas.width = size
+        canvas.height = size
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(null)
+          return
+        }
+        ctx.drawImage(img, 0, 0, size, size)
+        const data = ctx.getImageData(0, 0, size, size).data
+        let lumSum = 0
+        let count = 0
+        let bestScore = -1
+        let bestR = 59
+        let bestG = 130
+        let bestB = 246
+
+        for (let i = 0; i < data.length; i += 4) {
+          const a = data[i + 3]
+          if (a < 40) continue
+          const r = data[i]
+          const g = data[i + 1]
+          const b = data[i + 2]
+          const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+          lumSum += lum
+          count++
+          const maxC = Math.max(r, g, b)
+          const minC = Math.min(r, g, b)
+          const sat = maxC === 0 ? 0 : (maxC - minC) / maxC
+          const midLumBonus = 1 - Math.abs(lum - 0.52) * 1.4
+          const score = sat * 1.6 + Math.max(0, midLumBonus) * 0.5
+          if (score > bestScore && sat > 0.18) {
+            bestScore = score
+            bestR = r
+            bestG = g
+            bestB = b
+          }
+        }
+
+        const avgLum = count > 0 ? lumSum / count : 0.4
+        const theme: Theme = avgLum > 0.54 ? 'light' : 'dark'
+        resolve({
+          theme,
+          accentColor: rgbToHex(bestR, bestG, bestB),
+          backgroundOverlayOpacity: theme === 'light' ? 24 : 32,
+          panelOpacity: 76,
+          panelBlur: 14
+        })
+      } catch {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = `/api/background?file=${encodeURIComponent(source)}`
+  })
 }

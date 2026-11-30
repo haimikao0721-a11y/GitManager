@@ -210,7 +210,40 @@ void AppearanceSettings::Normalize() {
     borderColor = NormalizeHexColor(borderColor);
 }
 
+json ThemeCombo::ToJson() const {
+    return json{
+        {"id", id},
+        {"name", name},
+        {"theme", theme},
+        {"appearance", appearance.ToJson()},
+    };
+}
+
+ThemeCombo ThemeCombo::FromJson(const json& value) {
+    ThemeCombo combo;
+    if (!value.is_object()) return combo;
+    combo.id = SafeString(value, "id", "");
+    combo.name = SafeString(value, "name", "");
+    combo.theme = SafeString(value, "theme", "dark");
+    if (value.contains("appearance")) {
+        combo.appearance = AppearanceSettings::FromJson(value["appearance"]);
+    }
+    combo.Normalize();
+    return combo;
+}
+
+void ThemeCombo::Normalize() {
+    id = Trim(id);
+    name = Trim(name);
+    if (theme != "dark" && theme != "light" && theme != "sepia") {
+        theme = "dark";
+    }
+    appearance.Normalize();
+}
+
 json Settings::ToJson() const {
+    json combosJson = json::array();
+    for (const auto& combo : themeCombos) combosJson.push_back(combo.ToJson());
     return json{
         {"theme", theme},
         {"confirmDestructive", confirmDestructive},
@@ -218,6 +251,7 @@ json Settings::ToJson() const {
         {"terminal", terminal},
         {"historyLimit", historyLimit},
         {"appearance", appearance.ToJson()},
+        {"themeCombos", combosJson},
     };
 }
 
@@ -230,6 +264,11 @@ Settings Settings::FromJson(const json& value) {
     settings.historyLimit = SafeInt(value, "historyLimit", 2000);
     if (value.is_object() && value.contains("appearance")) {
         settings.appearance = AppearanceSettings::FromJson(value["appearance"]);
+    }
+    if (value.is_object() && value.contains("themeCombos") && value["themeCombos"].is_array()) {
+        for (const auto& item : value["themeCombos"]) {
+            if (item.is_object()) settings.themeCombos.push_back(ThemeCombo::FromJson(item));
+        }
     }
     return settings;
 }
@@ -438,6 +477,15 @@ void Config::Normalize() {
     if (settings.editor.empty()) settings.editor = "code";
     if (settings.terminal.empty()) settings.terminal = "wt";
     settings.appearance.Normalize();
+    std::vector<ThemeCombo> normalizedCombos;
+    for (auto& combo : settings.themeCombos) {
+        combo.Normalize();
+        if (combo.id.empty()) combo.id = RandomId();
+        if (combo.name.empty()) combo.name = "未命名组合";
+        normalizedCombos.push_back(combo);
+        if (normalizedCombos.size() >= 20) break;
+    }
+    settings.themeCombos = normalizedCombos;
 }
 
 }  // namespace gs

@@ -54,14 +54,28 @@ bool IsAllowedImageExt(const std::string& ext) {
            ext == ".gif" || ext == ".bmp" || ext == ".svg";
 }
 
-fs::path ClearOldBackgroundFiles() {
+fs::path PruneUnusedBackgroundFiles(const std::string& keepFileName = {}) {
     fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
     EnsureDirectory(dir);
+    auto isReferenced = [&](const std::string& lowerName) {
+        if (!keepFileName.empty() && ToLower(keepFileName) == lowerName) return true;
+        if (!g_config.settings.appearance.backgroundImage.empty() &&
+            ToLower(g_config.settings.appearance.backgroundImage) == lowerName) {
+            return true;
+        }
+        for (const auto& combo : g_config.settings.themeCombos) {
+            if (!combo.appearance.backgroundImage.empty() &&
+                ToLower(combo.appearance.backgroundImage) == lowerName) {
+                return true;
+            }
+        }
+        return false;
+    };
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (!entry.is_regular_file(ec)) continue;
         std::string name = ToLower(PathToUtf8(entry.path().filename()));
-        if (StartsWith(name, "bg_")) {
+        if (StartsWith(name, "bg_") && !isReferenced(name)) {
             std::error_code rmEc;
             fs::remove(entry.path(), rmEc);
         }
@@ -159,6 +173,7 @@ json Dispatch(const std::string& method, const json& params) {
         }
         g_config = Config::FromJson(params["config"]);
         SaveConfigOrThrow();
+        PruneUnusedBackgroundFiles();
         return json{{"config", g_config.ToJson()}};
     }
 
@@ -605,7 +620,8 @@ json Dispatch(const std::string& method, const json& params) {
         if (ec || fileSize > 25ULL * 1024ULL * 1024ULL) {
             throw std::runtime_error("背景图片大小不能超过 25 MB。");
         }
-        fs::path dir = ClearOldBackgroundFiles();
+        fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+        EnsureDirectory(dir);
         std::string fileName = MakeBackgroundFileName(ext);
         fs::path dst = dir / PathFromUtf8(fileName);
         fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
@@ -613,13 +629,57 @@ json Dispatch(const std::string& method, const json& params) {
         g_config.settings.appearance.backgroundImage = fileName;
         g_config.Normalize();
         if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        PruneUnusedBackgroundFiles(fileName);
         return json{{"config", g_config.ToJson()}, {"fileName", fileName}};
     }
     if (method == "appearance.clearBackground") {
-        ClearOldBackgroundFiles();
         g_config.settings.appearance.backgroundImage.clear();
         g_config.Normalize();
         if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        PruneUnusedBackgroundFiles();
+        return json{{"config", g_config.ToJson()}};
+    }
+    if (method == "appearance.saveCombo") {
+        ThemeCombo combo;
+        if (params.contains("combo") && params["combo"].is_object()) {
+            combo = ThemeCombo::FromJson(params["combo"]);
+        } else {
+            combo.id = S(params, "id");
+            combo.name = S(params, "name");
+            combo.theme = S(params, "theme", g_config.settings.theme);
+            combo.appearance = params.contains("appearance") && params["appearance"].is_object()
+                                   ? AppearanceSettings::FromJson(params["appearance"])
+                                   : g_config.settings.appearance;
+        }
+        combo.Normalize();
+        if (combo.name.empty()) throw std::runtime_error("请输入组合名称。");
+        if (combo.id.empty()) combo.id = RandomId();
+        bool updated = false;
+        for (auto& existing : g_config.settings.themeCombos) {
+            if (existing.id == combo.id) {
+                existing = combo;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            g_config.settings.themeCombos.insert(g_config.settings.themeCombos.begin(), combo);
+        }
+        g_config.Normalize();
+        if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        PruneUnusedBackgroundFiles();
+        return json{{"combo", combo.ToJson()}, {"config", g_config.ToJson()}};
+    }
+    if (method == "appearance.deleteCombo") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error("缺少组合 id。");
+        auto& combos = g_config.settings.themeCombos;
+        combos.erase(std::remove_if(combos.begin(), combos.end(),
+                                    [&](const ThemeCombo& item) { return item.id == id; }),
+                     combos.end());
+        g_config.Normalize();
+        if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+        PruneUnusedBackgroundFiles();
         return json{{"config", g_config.ToJson()}};
     }
 
@@ -1039,7 +1099,8 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             if (!IsAllowedImageExt(ext)) {
                 throw std::runtime_error("不支持的图片格式。");
             }
-            fs::path dir = ClearOldBackgroundFiles();
+            fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+            EnsureDirectory(dir);
             std::string fileName = MakeBackgroundFileName(ext);
             fs::path dst = dir / PathFromUtf8(fileName);
             std::ofstream out(dst, std::ios::binary | std::ios::trunc);
@@ -1050,6 +1111,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             g_config.settings.appearance.backgroundImage = fileName;
             g_config.Normalize();
             if (!g_config.Save(g_configPath)) throw std::runtime_error("保存配置失败：" + g_configPath);
+            PruneUnusedBackgroundFiles(fileName);
             JsonReply(res, json{{"ok", true}, {"config", g_config.ToJson()}, {"fileName", fileName}});
         } catch (const std::exception& error) {
             JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
