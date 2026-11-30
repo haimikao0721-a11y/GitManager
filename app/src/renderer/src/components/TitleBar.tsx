@@ -159,10 +159,10 @@ export function TitleBar() {
                 const isWorkspaceTab = isSelected && activePage === 'workspace'
                 const branchLabel =
                   isSelected && status
-                    ? status.branch || 'detached'
+                    ? status.branch || '游离 HEAD'
                     : item.detached
-                      ? 'detached'
-                      : item.branch || 'detached'
+                      ? '游离 HEAD'
+                      : item.branch || '游离 HEAD'
                 const hasConflicts = isSelected && status ? status.hasConflicts : item.hasConflicts
                 const dirty = isSelected && status ? status.files.length > 0 : item.dirty
                 const ahead = isSelected && status ? status.ahead : item.ahead
@@ -267,7 +267,7 @@ export function TitleBar() {
         >
           <Search className="h-3.5 w-3.5" />
           <span>快速跳转</span>
-          <Kbd>Ctrl K</Kbd>
+          <Kbd>Ctrl+K</Kbd>
         </Button>
         <Tooltip content="扫描仓库">
           <Button
@@ -357,7 +357,7 @@ export function TitleBar() {
                             ) : null}
                           </div>
                           <div className="truncate text-[10.5px] text-[var(--faint)]">
-                            {item.detached ? 'detached' : item.branch || '无分支'}
+                            {item.detached ? '游离 HEAD' : item.branch || '无分支'}
                           </div>
                         </div>
                         {isOpen ? (

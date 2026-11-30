@@ -148,7 +148,7 @@ export function AccountsPage() {
                 <div className="hidden min-w-[160px] flex-col items-end gap-0.5 text-right md:flex">
                   <span className="code-font truncate text-xs text-[var(--text)]">{authHost}</span>
                   <span className="text-[11px] text-[var(--faint)]">
-                    Owner: {account.defaultOwner || account.githubUser || '-'}
+                    归属：{account.defaultOwner || account.githubUser || '-'}
                     {account.gitName ? ` · ${account.gitName}` : ''}
                   </span>
                 </div>
@@ -210,17 +210,17 @@ export function AccountsPage() {
                 <Input
                   value={editing.githubUser}
                   onChange={(event) => setEditing({ ...editing, githubUser: event.target.value })}
-                  placeholder="username"
+                  placeholder="例如：octocat"
                 />
               </Field>
-              <Field label="user.name">
+              <Field label="提交用户名 (user.name)">
                 <Input
                   value={editing.gitName}
                   onChange={(event) => setEditing({ ...editing, gitName: event.target.value })}
                   placeholder="留空则使用 GitHub 用户名"
                 />
               </Field>
-              <Field label="user.email">
+              <Field label="提交邮箱 (user.email)">
                 <Input
                   value={editing.email}
                   onChange={(event) => setEditing({ ...editing, email: event.target.value })}
@@ -234,7 +234,7 @@ export function AccountsPage() {
                   placeholder="通常与 GitHub 用户名相同"
                 />
               </Field>
-              <Field label="默认 Owner">
+              <Field label="默认归属">
                 <Input
                   value={editing.defaultOwner}
                   onChange={(event) => setEditing({ ...editing, defaultOwner: event.target.value })}
@@ -263,7 +263,7 @@ export function AccountsPage() {
                   ))}
                 </div>
               </Field>
-              <Field label="SSH Host">
+              <Field label="SSH 主机别名 (Host)">
                 <Input
                   value={editing.sshHost}
                   onChange={(event) => setEditing({ ...editing, sshHost: event.target.value })}
@@ -273,11 +273,11 @@ export function AccountsPage() {
               </Field>
             </div>
 
-            <Field label="SSH Key 路径">
+            <Field label="SSH 密钥路径">
               <Input
                 value={editing.sshKey}
                 onChange={(event) => setEditing({ ...editing, sshKey: event.target.value })}
-                placeholder="C:\Users\you\.ssh\id_ed25519"
+                placeholder="例如：C:\Users\用户名\.ssh\id_ed25519"
                 className="code-font"
               />
             </Field>

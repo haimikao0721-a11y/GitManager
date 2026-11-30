@@ -280,10 +280,10 @@ export function WorkspacePage() {
   const unstaged = files.filter((file) => (file.unstaged || file.untracked) && !file.conflicted)
   const conflicted = files.filter((file) => file.conflicted)
   const branchLabel = status
-    ? status.branch || 'detached'
+    ? status.branch || '游离 HEAD'
     : repo.detached
-      ? 'detached'
-      : repo.branch || 'detached'
+      ? '游离 HEAD'
+      : repo.branch || '游离 HEAD'
 
   const startCreateBranch = (baseOverride?: string) => {
     setNewBranchName('')
@@ -567,7 +567,7 @@ export function WorkspacePage() {
               </button>
             ) : null}
           </div>
-          <Badge variant={branchLabel === 'detached' ? 'warning' : 'outline'}>
+          <Badge variant={branchLabel === '游离 HEAD' ? 'warning' : 'outline'}>
             <GitBranch className="h-3 w-3" />
             {branchLabel}
           </Badge>
@@ -589,7 +589,7 @@ export function WorkspacePage() {
 
         <div className="flex shrink-0 items-center gap-1.5">
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={fetchRepo}>
-            <Download className="h-3.5 w-3.5" /> Fetch
+            <Download className="h-3.5 w-3.5" /> 获取
           </Button>
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={pullRepo}>
             <ArrowDown className="h-3.5 w-3.5" /> 拉取
@@ -705,7 +705,7 @@ export function WorkspacePage() {
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>Stash</span>
+                  <span>储藏</span>
                   {stashes.length > 0 ? (
                     <span className="text-[10px] tabular-nums text-[var(--faint)]">{stashes.length}</span>
                   ) : null}
@@ -775,7 +775,7 @@ export function WorkspacePage() {
                   <Input
                     value={stashMessage}
                     onChange={(event) => setStashMessage(event.target.value)}
-                    placeholder="Stash 说明（可选）"
+                    placeholder="储藏说明（可选）"
                   />
                   <div className="flex items-center justify-between">
                     <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--muted)]">
@@ -787,7 +787,7 @@ export function WorkspacePage() {
                       variant="secondary"
                       loading={loading.mutation}
                       onClick={async () => {
-                        await stashPush(stashMessage || 'Stash', stashUntracked)
+                        await stashPush(stashMessage || '储藏', stashUntracked)
                         setStashMessage('')
                         setStashUntracked(false)
                       }}
@@ -800,7 +800,7 @@ export function WorkspacePage() {
                 <div className="mt-3 min-h-0 flex-1 space-y-1.5 overflow-y-auto">
                   {stashes.length === 0 ? (
                     <div className="flex h-full min-h-[84px] items-center justify-center rounded-md border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--faint)]">
-                      暂无 Stash
+                      暂无储藏
                     </div>
                   ) : (
                     stashes.map((stash) => (
@@ -837,7 +837,7 @@ export function WorkspacePage() {
                               className="h-6 w-6 text-[var(--faint)] hover:text-[var(--danger)]"
                               onClick={() =>
                                 setConfirm({
-                                  title: '删除 Stash',
+                                  title: '删除储藏',
                                   description: `确定删除「${stash.message}」吗？`,
                                   confirmLabel: '删除',
                                   danger: true,
@@ -1176,8 +1176,8 @@ export function WorkspacePage() {
         onOpenChange={(open) => {
           if (!open) setStashDiff(null)
         }}
-        title={stashDiff !== null ? `Stash · stash@{${stashDiff}}` : 'Stash'}
-        description="查看该 Stash 中缓存的改动。"
+        title={stashDiff !== null ? `储藏 · stash@{${stashDiff}}` : '储藏'}
+        description="查看该储藏中缓存的改动。"
         width="max-w-[min(1240px,96vw)]"
       >
         {stashDiff !== null ? <DiffView repoPath={repo.path} stash={stashDiff} /> : null}
@@ -1188,7 +1188,7 @@ export function WorkspacePage() {
         onOpenChange={(open) => {
           if (!open) setDiffTarget(null)
         }}
-        title={diffTarget ? `Diff · ${diffTarget.file.displayPath}` : 'Diff'}
+        title={diffTarget ? `文件差异 · ${diffTarget.file.displayPath}` : '文件差异'}
         description={diffTarget ? '查看改动，或只暂存其中一段。' : undefined}
         width="max-w-[min(1240px,96vw)]"
       >
@@ -1228,7 +1228,7 @@ export function WorkspacePage() {
           <Input
             value={newBranchName}
             onChange={(event) => setNewBranchName(event.target.value)}
-            placeholder="feature/example"
+            placeholder="例如：feat/example"
             className="code-font"
             autoFocus
           />
@@ -1552,7 +1552,7 @@ function FileRow({
         className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
         onClick={(event) => event.stopPropagation()}
       >
-        <Tooltip content="查看 Diff">
+        <Tooltip content="查看差异">
           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onOpenDiff}>
             <FileDiff className="h-3.5 w-3.5" />
           </Button>

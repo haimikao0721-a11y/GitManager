@@ -811,11 +811,13 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     stashPush: async (message, includeUntracked) => {
-      await runRepoMutation('repo.stash.push', { message, includeUntracked }, '已保存 Stash')
+      await runRepoMutation('repo.stash.push', { message, includeUntracked }, '已保存储藏')
     },
 
     stashAction: async (action, index) => {
-      await runRepoMutation(`repo.stash.${action}`, { index }, `Stash ${action} 完成`)
+      const actionLabel =
+        action === 'apply' ? '应用储藏完成' : action === 'pop' ? '弹出储藏完成' : '删除储藏完成'
+      await runRepoMutation(`repo.stash.${action}`, { index }, actionLabel)
     },
 
     createBranch: async (name, base, switchTo) => {
@@ -1006,11 +1008,11 @@ export const useAppStore = create<AppState>()((set, get) => {
           comment,
           overwrite
         })
-        get().toast('success', 'SSH Key 已生成')
+        get().toast('success', 'SSH 密钥已生成')
         await get().loadSsh()
         return result
       } catch (error) {
-        fail(error, '生成 SSH Key 失败')
+        fail(error, '生成 SSH 密钥失败')
         return null
       } finally {
         setLoading('ssh', false)

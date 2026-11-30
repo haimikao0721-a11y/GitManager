@@ -99,7 +99,7 @@ export function ReposPage() {
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索仓库名、路径、owner 或分支…"
+            placeholder="搜索仓库名、路径、归属或分支…"
             className="pl-8"
           />
         </div>
@@ -177,7 +177,7 @@ export function ReposPage() {
                     </span>
                     <Badge variant={repo.branch ? 'outline' : 'warning'}>
                       <GitBranch className="h-3 w-3" />
-                      {repo.detached ? 'detached' : repo.branch || '无分支'}
+                      {repo.detached ? '游离 HEAD' : repo.branch || '无分支'}
                     </Badge>
                     {account ? (
                       <Badge variant="accent">{account.name}</Badge>
@@ -561,7 +561,7 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               setLocalPath(event.target.value)
               if (!name) setName(basename(event.target.value))
             }}
-            placeholder="C:\Users\you\Desktop\my-project"
+            placeholder="例如：C:\Users\用户名\Desktop\my-project"
             className="code-font"
           />
           <Button
@@ -598,7 +598,7 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
       {createOnGithub ? (
         <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="GitHub Token">
+            <Field label="GitHub 令牌">
               <Input
                 type="password"
                 value={token}
@@ -611,7 +611,7 @@ function NewRepoDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o
               <Input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="my-project"
+                placeholder="例如：my-project"
               />
             </Field>
             <Field label="协议">

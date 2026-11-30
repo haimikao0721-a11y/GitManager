@@ -230,7 +230,7 @@ export function DiffView({
           icon={<FileDiff className="h-5 w-5" />}
           title={
             stash !== undefined
-              ? '该 Stash 没有可显示的代码差异'
+              ? '该储藏没有可显示的代码差异'
               : mode === 'staged'
                 ? '暂无已暂存改动'
                 : '暂无未暂存改动'

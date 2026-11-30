@@ -383,7 +383,7 @@ export function SideInspectorPanel({
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
                 <span className="inline-flex items-center gap-1 font-medium text-[var(--text-strong)]">
                   <GitBranch className="h-3 w-3 text-[var(--accent)]" />
-                  {status?.branch || repo.branch || 'detached'}
+                  {status?.branch || repo.branch || '游离 HEAD'}
                 </span>
                 <span>·</span>
                 <span className="tabular-nums">
@@ -392,7 +392,7 @@ export function SideInspectorPanel({
                 {stashes.length > 0 ? (
                   <>
                     <span>·</span>
-                    <span className="tabular-nums">{stashes.length} 个 Stash</span>
+                    <span className="tabular-nums">{stashes.length} 条储藏</span>
                   </>
                 ) : null}
               </div>

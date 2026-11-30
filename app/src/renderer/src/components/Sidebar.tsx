@@ -477,7 +477,7 @@ export function Sidebar() {
                           {group.repos.map((repo) => {
                             const isSelected = repo.path === selectedRepoPath
                             const isWorkspaceActive = isSelected && activePage === 'workspace'
-                            const branchName = repo.detached ? 'detached' : repo.branch || '无分支'
+                            const branchName = repo.detached ? '游离 HEAD' : repo.branch || '无分支'
                             return (
                               <button
                                 key={repo.path}
@@ -716,7 +716,7 @@ export function Sidebar() {
                 >
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1">快速跳转</span>
-                  <span className="text-[10px] text-[var(--faint)]">Ctrl K</span>
+                  <span className="text-[10px] text-[var(--faint)]">Ctrl+K</span>
                 </button>
 
                 <div className="my-1 border-t border-[var(--border)]" />

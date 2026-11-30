@@ -292,8 +292,8 @@ export function SettingsPage() {
                 </Button>
               </div>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <ProxyValue label="http.proxy" value={gitProxy.http} />
-                <ProxyValue label="https.proxy" value={gitProxy.https} />
+                <ProxyValue label="HTTP 代理 (http.proxy)" value={gitProxy.http} />
+                <ProxyValue label="HTTPS 代理 (https.proxy)" value={gitProxy.https} />
               </div>
             </Card>
 
@@ -338,14 +338,14 @@ export function SettingsPage() {
                   )}
                   {systemProxy.server || '未设置'}
                 </span>
-                {systemProxy.autoConfig ? <span className="truncate">PAC: {systemProxy.autoConfig}</span> : null}
+                {systemProxy.autoConfig ? <span className="truncate">自动配置：{systemProxy.autoConfig}</span> : null}
               </div>
             </Card>
           </div>
 
           <Card className="p-4">
             <SectionTitle
-              title="GitHub Token 测试"
+              title="GitHub 令牌测试"
               action={githubUser ? <Badge variant="success" dot>{githubUser.login}</Badge> : null}
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -468,11 +468,11 @@ export function SettingsPage() {
 
           <Card className="p-4">
             <SectionTitle
-              title="SSH Key"
+              title="SSH 密钥"
               action={
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="secondary" onClick={startGenerateKey}>
-                    <Plus className="h-3.5 w-3.5" /> 生成 Key
+                    <Plus className="h-3.5 w-3.5" /> 生成密钥
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => startSshConfig()}>
                     <Terminal className="h-3.5 w-3.5" /> 写配置
@@ -609,7 +609,7 @@ export function SettingsPage() {
               variant="primary"
               onClick={async () => {
                 if (!tokenTarget.trim() || !tokenSecret.trim()) {
-                  useAppStore.getState().toast('error', 'Target 和 Token 不能为空')
+                  useAppStore.getState().toast('error', '目标标识和令牌不能为空')
                   return
                 }
                 await storeCredential(tokenTarget.trim(), tokenUser.trim(), tokenSecret.trim())
@@ -622,13 +622,13 @@ export function SettingsPage() {
           </>
         }
       >
-        <Field label="Target">
+        <Field label="目标标识">
           <Input value={tokenTarget} onChange={(event) => setTokenTarget(event.target.value)} className="code-font" />
         </Field>
         <Field label="用户名（可选）">
-          <Input value={tokenUser} onChange={(event) => setTokenUser(event.target.value)} placeholder="github 用户名" />
+          <Input value={tokenUser} onChange={(event) => setTokenUser(event.target.value)} placeholder="GitHub 用户名" />
         </Field>
-        <Field label="Token">
+        <Field label="访问令牌">
           <Input
             type="password"
             value={tokenSecret}
@@ -642,7 +642,7 @@ export function SettingsPage() {
       <Dialog
         open={sshDialog}
         onOpenChange={setSshDialog}
-        title="生成 SSH Key"
+        title="生成 SSH 密钥"
         width="max-w-md"
         footer={
           <>
@@ -684,7 +684,7 @@ export function SettingsPage() {
           <Input value={keyComment} onChange={(event) => setKeyComment(event.target.value)} />
         </Field>
         <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
-          <span className="text-xs font-medium text-[var(--text)]">覆盖已有 Key</span>
+          <span className="text-xs font-medium text-[var(--text)]">覆盖已有密钥</span>
           <Switch checked={keyOverwrite} onCheckedChange={setKeyOverwrite} />
         </div>
       </Dialog>
@@ -712,16 +712,16 @@ export function SettingsPage() {
         }
       >
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Host 别名">
+          <Field label="主机别名 (Host)">
             <Input value={sshHost} onChange={(event) => setSshHost(event.target.value)} className="code-font" />
           </Field>
-          <Field label="HostName">
+          <Field label="主机地址 (HostName)">
             <Input value={sshHostName} onChange={(event) => setSshHostName(event.target.value)} className="code-font" />
           </Field>
-          <Field label="User">
+          <Field label="登录用户 (User)">
             <Input value={sshUser} onChange={(event) => setSshUser(event.target.value)} className="code-font" />
           </Field>
-          <Field label="IdentityFile">
+          <Field label="私钥路径 (IdentityFile)">
             <Input value={sshIdentity} onChange={(event) => setSshIdentity(event.target.value)} className="code-font" />
           </Field>
         </div>
@@ -762,6 +762,21 @@ export function SettingsPage() {
       </Dialog>
     </div>
   )
+}
+
+function credentialTypeLabel(type: string): string {
+  switch (type) {
+    case 'generic':
+      return '通用凭据'
+    case 'domain-password':
+      return '域密码'
+    case 'domain-certificate':
+      return '域证书'
+    case 'domain-visible-password':
+      return '域明文密码'
+    default:
+      return '未知类型'
+  }
 }
 
 function isGitCredential(credential: Credential): boolean {
@@ -817,7 +832,7 @@ function CredentialRow({
             {credential.target}
           </span>
           {credential.isGitHub ? <Badge variant="accent">GitHub</Badge> : null}
-          <Badge variant="outline">{credential.type}</Badge>
+          <Badge variant="outline">{credentialTypeLabel(credential.type)}</Badge>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--faint)]">
           <span>{credential.userName || '无用户名'}</span>

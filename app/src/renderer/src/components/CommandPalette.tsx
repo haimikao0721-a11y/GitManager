@@ -68,7 +68,7 @@ export function CommandPalette() {
       {
         id: 'toggle-sidebar',
         label: sidebarCollapsed ? '展开左侧栏' : '收起左侧栏',
-        meta: 'Ctrl B',
+        meta: 'Ctrl+B',
         icon: PanelLeft,
         run: () => {
           toggleSidebar()
@@ -78,7 +78,7 @@ export function CommandPalette() {
       {
         id: 'toggle-inspector',
         label: inspectorOpen ? '收起右侧详情栏' : '展开右侧详情栏',
-        meta: 'Ctrl Shift B',
+        meta: 'Ctrl+Shift+B',
         icon: PanelRight,
         run: () => {
           setActivePage('workspace')
@@ -106,7 +106,7 @@ export function CommandPalette() {
       },
       {
         id: 'fetch',
-        label: '获取远程分支 (git fetch)',
+        label: '获取远程分支',
         icon: GitBranch,
         run: () => {
           fetchRepo()
