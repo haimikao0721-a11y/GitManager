@@ -100,6 +100,7 @@ const BASE_THEME_TOKENS: Record<Theme, BaseThemeTokens> = {
 export interface BackgroundPreset {
   id: string
   label: string
+  tone: 'dark' | 'light' | 'neutral'
   preview: string
   backgroundImage: string
   backgroundSize?: string
@@ -109,12 +110,14 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: '',
     label: '无底图',
+    tone: 'neutral',
     preview: 'linear-gradient(135deg, var(--panel-soft), var(--panel))',
     backgroundImage: 'none'
   },
   {
     id: 'preset:aurora',
     label: '极光幻彩',
+    tone: 'dark',
     preview:
       'radial-gradient(circle at 18% 22%, rgba(56,189,248,0.65), transparent 52%), radial-gradient(circle at 82% 28%, rgba(168,85,247,0.62), transparent 54%), radial-gradient(circle at 50% 85%, rgba(16,185,129,0.48), transparent 55%), #0c1220',
     backgroundImage:
@@ -123,6 +126,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: 'preset:ocean',
     label: '深海微光',
+    tone: 'dark',
     preview:
       'radial-gradient(circle at 20% 80%, rgba(14,165,233,0.6), transparent 55%), radial-gradient(circle at 85% 20%, rgba(37,99,235,0.65), transparent 55%), #081224',
     backgroundImage:
@@ -131,6 +135,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: 'preset:sunset',
     label: '落日余晖',
+    tone: 'dark',
     preview:
       'radial-gradient(circle at 25% 25%, rgba(251,146,60,0.65), transparent 55%), radial-gradient(circle at 80% 75%, rgba(244,63,94,0.6), transparent 55%), #1e131a',
     backgroundImage:
@@ -139,6 +144,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: 'preset:sakura',
     label: '樱落柔光',
+    tone: 'light',
     preview:
       'radial-gradient(circle at 22% 24%, rgba(244,114,182,0.55), transparent 52%), radial-gradient(circle at 80% 78%, rgba(251,191,36,0.42), transparent 54%), #fdf2f8',
     backgroundImage:
@@ -147,6 +153,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: 'preset:grid',
     label: '几何网格',
+    tone: 'neutral',
     preview:
       'linear-gradient(rgba(148,163,184,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.22) 1px, transparent 1px), #111622',
     backgroundImage:
@@ -403,6 +410,29 @@ const OVERRIDE_CSS_VARS = [
   '--panel-blur'
 ] as const
 
+export function resolveBaseThemeSwitch(
+  targetTheme: Theme,
+  rawAppearance?: Partial<AppearanceSettings> | null
+): AppearanceSettings {
+  const current = normalizeAppearance(rawAppearance)
+  const targetIsLight = targetTheme !== 'dark'
+  let nextBackground = current.backgroundImage
+  if (nextBackground.startsWith('preset:')) {
+    const preset = BACKGROUND_PRESETS.find((item) => item.id === nextBackground)
+    if (
+      preset &&
+      ((targetIsLight && preset.tone === 'dark') || (!targetIsLight && preset.tone === 'light'))
+    ) {
+      nextBackground = ''
+    }
+  }
+  return {
+    ...current,
+    customPaletteEnabled: false,
+    backgroundImage: nextBackground
+  }
+}
+
 export function applyThemeAndAppearance(
   theme: Theme,
   rawAppearance?: Partial<AppearanceSettings> | null
@@ -410,10 +440,6 @@ export function applyThemeAndAppearance(
   const root = document.documentElement
   const base = BASE_THEME_TOKENS[theme] ?? BASE_THEME_TOKENS.dark
   const appearance = normalizeAppearance(rawAppearance)
-
-  root.classList.toggle('dark', theme === 'dark')
-  root.classList.remove('sepia')
-  root.dataset.theme = theme
 
   for (const key of OVERRIDE_CSS_VARS) {
     root.style.removeProperty(key)
@@ -427,13 +453,25 @@ export function applyThemeAndAppearance(
   const effectiveBorder = paletteActive && appearance.borderColor ? appearance.borderColor : base.border
   const isLightEffective = relativeLuminance(effectivePanel) > 0.45
 
+  // Keep semantic tokens (--success/--danger/--diff/--shadow) synced with effective surface brightness
+  const semanticTheme: Theme = paletteActive
+    ? isLightEffective
+      ? theme === 'sepia'
+        ? 'sepia'
+        : 'light'
+      : 'dark'
+    : theme
+  root.classList.toggle('dark', semanticTheme === 'dark')
+  root.classList.remove('sepia')
+  root.dataset.theme = semanticTheme
+
   root.style.colorScheme = isLightEffective ? 'light' : 'dark'
   const themeMeta = document.querySelector('meta[name="theme-color"]')
   if (themeMeta) themeMeta.setAttribute('content', effectiveBg)
 
-  const panelAlpha = hasBackground || appearance.panelOpacity < 100 ? appearance.panelOpacity / 100 : 1
-  const solidAlpha = hasBackground || appearance.panelOpacity < 100 ? Math.max(0.9, panelAlpha) : 1
-  const blurActive = appearance.panelBlur > 0 && (hasBackground || panelAlpha < 0.99)
+  const panelAlpha = hasBackground ? appearance.panelOpacity / 100 : 1
+  const solidAlpha = hasBackground ? Math.max(0.92, panelAlpha) : 1
+  const blurActive = hasBackground && appearance.panelBlur > 0 && panelAlpha < 0.99
 
   root.style.setProperty('--panel-blur', blurActive ? `blur(${appearance.panelBlur}px)` : 'none')
 

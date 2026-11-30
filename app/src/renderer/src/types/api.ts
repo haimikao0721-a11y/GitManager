@@ -16,7 +16,7 @@ export interface AppearanceSettings {
   textColor: string
   borderColor: string
 }
-export type PageId = 'accounts' | 'repos' | 'workspace' | 'settings'
+export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'

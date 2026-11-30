@@ -8,6 +8,7 @@ import {
   Github,
   KeyRound,
   LogOut,
+  Palette,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -18,7 +19,6 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import type { Credential, GitHubUser } from '@/types/api'
-import { AppearanceCard } from '@/components/AppearanceCard'
 import {
   Badge,
   Button,
@@ -52,6 +52,7 @@ export function SettingsPage() {
   const systemProxy = useAppStore((state) => state.systemProxy)
   const loading = useAppStore((state) => state.loading)
   const updateSettings = useAppStore((state) => state.updateSettings)
+  const setActivePage = useAppStore((state) => state.setActivePage)
   const updateScanRoots = useAppStore((state) => state.updateScanRoots)
   const scanRepos = useAppStore((state) => state.scanRepos)
   const loadCredentials = useAppStore((state) => state.loadCredentials)
@@ -80,6 +81,16 @@ export function SettingsPage() {
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null)
   const [secretVisibility, setSecretVisibility] = useState<Record<string, boolean>>({})
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [editorDraft, setEditorDraft] = useState('code')
+  const [terminalDraft, setTerminalDraft] = useState('wt')
+
+  useEffect(() => {
+    setEditorDraft(settings?.editor ?? 'code')
+  }, [settings?.editor])
+
+  useEffect(() => {
+    setTerminalDraft(settings?.terminal ?? 'wt')
+  }, [settings?.terminal])
 
   const [tokenDialog, setTokenDialog] = useState(false)
   const [tokenTarget, setTokenTarget] = useState('GitAccountSwitcherV2:github')
@@ -155,15 +166,20 @@ export function SettingsPage() {
         </div>
 
         <div className="space-y-4">
-          <AppearanceCard />
-
           <Card className="p-4">
-            <SectionTitle title="常规设置" />
+            <SectionTitle
+              title="常规设置"
+              action={
+                <Button size="sm" variant="ghost" onClick={() => setActivePage('theme')}>
+                  <Palette className="h-3.5 w-3.5" /> 主题与外观设置
+                </Button>
+              }
+            />
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
               <Field label="提交历史上限">
                 <Select
                   value={String(settings?.historyLimit ?? 2000)}
-                  onChange={(event) => updateSettings({ historyLimit: Number(event.target.value) })}
+                  onChange={(event) => void updateSettings({ historyLimit: Number(event.target.value) })}
                 >
                   <option value="500">500 条</option>
                   <option value="1000">1000 条</option>
@@ -175,16 +191,40 @@ export function SettingsPage() {
 
               <Field label="编辑器命令">
                 <Input
-                  value={settings?.editor ?? 'code'}
-                  onChange={(event) => updateSettings({ editor: event.target.value })}
+                  value={editorDraft}
+                  onChange={(event) => setEditorDraft(event.target.value)}
+                  onBlur={() => {
+                    const nextVal = editorDraft.trim() || 'code'
+                    setEditorDraft(nextVal)
+                    if (nextVal !== (settings?.editor ?? 'code')) {
+                      void updateSettings({ editor: nextVal })
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.currentTarget.blur()
+                    }
+                  }}
                   placeholder="code"
                   className="code-font"
                 />
               </Field>
               <Field label="终端命令">
                 <Input
-                  value={settings?.terminal ?? 'wt'}
-                  onChange={(event) => updateSettings({ terminal: event.target.value })}
+                  value={terminalDraft}
+                  onChange={(event) => setTerminalDraft(event.target.value)}
+                  onBlur={() => {
+                    const nextVal = terminalDraft.trim() || 'wt'
+                    setTerminalDraft(nextVal)
+                    if (nextVal !== (settings?.terminal ?? 'wt')) {
+                      void updateSettings({ terminal: nextVal })
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.currentTarget.blur()
+                    }
+                  }}
                   placeholder="wt"
                   className="code-font"
                 />
@@ -194,7 +234,7 @@ export function SettingsPage() {
                 <span className="text-xs font-medium text-[var(--text)]">破坏性操作前确认</span>
                 <Switch
                   checked={settings?.confirmDestructive ?? true}
-                  onCheckedChange={(checked) => updateSettings({ confirmDestructive: checked })}
+                  onCheckedChange={(checked) => void updateSettings({ confirmDestructive: checked })}
                 />
               </div>
             </div>

@@ -8,6 +8,7 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { AccountsPage } from '@/pages/AccountsPage'
 import { ReposPage } from '@/pages/ReposPage'
 import { WorkspacePage } from '@/pages/WorkspacePage'
+import { ThemePage } from '@/pages/ThemePage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
@@ -16,6 +17,7 @@ const pages = {
   accounts: AccountsPage,
   repos: ReposPage,
   workspace: WorkspacePage,
+  theme: ThemePage,
   settings: SettingsPage
 }
 
@@ -152,9 +154,9 @@ export default function App() {
         setPaletteOpen(true)
       }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
-      if ((event.ctrlKey || event.metaKey) && /^[1-4]$/.test(event.key)) {
+      if ((event.ctrlKey || event.metaKey) && /^[1-5]$/.test(event.key)) {
         event.preventDefault()
-        const target = (['repos', 'workspace', 'accounts', 'settings'] as const)[Number(event.key) - 1]
+        const target = (['repos', 'workspace', 'accounts', 'theme', 'settings'] as const)[Number(event.key) - 1]
         setActivePage(target)
       }
     }
@@ -184,7 +186,8 @@ export default function App() {
   }
 
   const Page = pages[activePage] ?? AccountsPage
-  const selfScroll = activePage === 'settings' || activePage === 'workspace'
+  const selfScroll =
+    activePage === 'settings' || activePage === 'workspace' || activePage === 'theme'
   const hasBackground = Boolean(
     config &&
       resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active

@@ -11,6 +11,7 @@ import {
   Leaf,
   LayoutGrid,
   Moon,
+  Palette,
   RefreshCw,
   Search,
   Settings2,
@@ -50,7 +51,7 @@ export function Sidebar() {
   const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed)
   const config = useAppStore((state) => state.config)
   const version = useAppStore((state) => state.version)
-  const updateSettings = useAppStore((state) => state.updateSettings)
+  const switchBaseTheme = useAppStore((state) => state.switchBaseTheme)
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const selectRepo = useAppStore((state) => state.selectRepo)
@@ -80,6 +81,7 @@ export function Sidebar() {
   const ThemeIcon = currentThemeChoice.icon
   const defaultAccount = config?.accounts.find((account) => account.isDefault) ?? config?.accounts[0]
   const accountsActive = activePage === 'accounts'
+  const themeActive = activePage === 'theme'
   const settingsActive = activePage === 'settings'
   const selectedRepo = repos.find((item) => item.path === selectedRepoPath)
 
@@ -268,6 +270,30 @@ export function Sidebar() {
                 />
               </button>
             </Tooltip>
+
+            <Tooltip content="主题设置与预览" side="right">
+              <button
+                type="button"
+                aria-label="主题设置"
+                onClick={() => setActivePage('theme')}
+                className={cn(
+                  'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
+                  themeActive
+                    ? 'bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]'
+                )}
+              >
+                {themeActive ? (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent)]" />
+                ) : null}
+                <Palette
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    themeActive ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
+                  )}
+                />
+              </button>
+            </Tooltip>
           </nav>
 
           <div className="mt-auto flex flex-col items-center gap-1.5 border-t border-[var(--border)] px-1.5 py-2.5">
@@ -305,7 +331,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={`切换主题：${currentThemeChoice.label}`}
-                onClick={() => updateSettings({ theme: nextThemeChoice.id })}
+                onClick={() => void switchBaseTheme(nextThemeChoice.id)}
                 className="focus-ring flex h-8 w-full items-center justify-center rounded-md border border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
               >
                 <ThemeIcon className="h-3.5 w-3.5" />
@@ -572,7 +598,7 @@ export function Sidebar() {
               />
             </button>
 
-            <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center justify-between gap-1.5 px-0.5">
               <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--panel)] p-0.5">
                 {themeChoices.map((item) => {
                   const Icon = item.icon
@@ -581,7 +607,7 @@ export function Sidebar() {
                     <Tooltip key={item.id} content={item.label}>
                       <button
                         type="button"
-                        onClick={() => updateSettings({ theme: item.id })}
+                        onClick={() => void switchBaseTheme(item.id)}
                         className={cn(
                           'focus-ring flex h-6 w-7 items-center justify-center rounded transition-colors',
                           active
@@ -597,7 +623,23 @@ export function Sidebar() {
                 })}
               </div>
 
-              <span className="text-[11px] tabular-nums text-[var(--faint)]">v{version}</span>
+              <Tooltip content="打开主题设置与预览">
+                <button
+                  type="button"
+                  onClick={() => setActivePage('theme')}
+                  className={cn(
+                    'focus-ring flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
+                    themeActive
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                  )}
+                >
+                  <Palette className="h-3 w-3" />
+                  <span>主题</span>
+                </button>
+              </Tooltip>
+
+              <span className="text-[10.5px] tabular-nums text-[var(--faint)]">v{version}</span>
             </div>
           </div>
         </>
@@ -720,6 +762,24 @@ export function Sidebar() {
                 </button>
 
                 <div className="my-1 border-t border-[var(--border)]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActivePage('theme')
+                    setMenuOpen(false)
+                  }}
+                  className={cn(
+                    'focus-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                    themeActive
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--text-strong)]'
+                      : 'text-[var(--text)] hover:bg-[var(--panel-soft)]'
+                  )}
+                >
+                  <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                  <span className="min-w-0 flex-1">主题设置与预览</span>
+                </button>
 
                 <button
                   type="button"

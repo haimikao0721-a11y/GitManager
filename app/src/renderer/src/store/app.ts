@@ -29,7 +29,8 @@ import {
   DEFAULT_APPEARANCE,
   applyThemeAndAppearance,
   normalizeAppearance,
-  normalizeHex
+  normalizeHex,
+  resolveBaseThemeSwitch
 } from '@/lib/appearance'
 
 type LoadingKey =
@@ -58,14 +59,37 @@ const THEME_CHROME_COLORS: Record<Theme, { color: string; scheme: 'dark' | 'ligh
   sepia: { color: '#ebe4d5', scheme: 'light' }
 }
 
-let appearanceSaveTimer: number | null = null
-let appearanceRevision = 0
+let configSaveTimer: number | null = null
+let configRevision = 0
+let configSaveChain: Promise<void> = Promise.resolve()
 
-function cancelPendingAppearanceSave(): void {
-  if (appearanceSaveTimer !== null) {
-    window.clearTimeout(appearanceSaveTimer)
-    appearanceSaveTimer = null
+function cancelPendingConfigSave(): void {
+  if (configSaveTimer !== null) {
+    window.clearTimeout(configSaveTimer)
+    configSaveTimer = null
   }
+}
+
+function enqueueConfigSave(
+  rev: number,
+  getLatest: () => AppConfig | null,
+  onSynced: (saved: AppConfig) => void,
+  onFailed: (error: unknown) => void
+): Promise<void> {
+  const run = configSaveChain.then(async () => {
+    const latest = getLatest()
+    if (!latest) return
+    try {
+      const payload = await call<{ config: AppConfig }>('config.save', { config: latest })
+      if (rev === configRevision) {
+        onSynced(payload.config)
+      }
+    } catch (error) {
+      onFailed(error)
+    }
+  })
+  configSaveChain = run.catch(() => {})
+  return run
 }
 
 function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | null): void {
@@ -185,6 +209,7 @@ interface AppState {
   deleteAccount: (id: string) => Promise<void>
   setDefaultAccount: (id: string) => Promise<void>
   updateSettings: (patch: Partial<Settings>) => Promise<void>
+  switchBaseTheme: (theme: Theme) => Promise<void>
   updateAppearance: (
     patch: Partial<AppearanceSettings>,
     options?: { saveNow?: boolean }
@@ -503,25 +528,66 @@ export const useAppStore = create<AppState>()((set, get) => {
     updateSettings: async (patch) => {
       const config = get().config
       if (!config) return
-      cancelPendingAppearanceSave()
-      const rev = ++appearanceRevision
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const nextAppearance =
+        patch.theme !== undefined && patch.appearance === undefined
+          ? resolveBaseThemeSwitch(patch.theme, config.settings.appearance)
+          : patch.appearance !== undefined
+            ? normalizeAppearance(patch.appearance)
+            : config.settings.appearance
       const next: AppConfig = {
         ...config,
-        settings: { ...config.settings, ...patch }
+        settings: {
+          ...config.settings,
+          ...patch,
+          appearance: nextAppearance
+        }
       }
       set({ config: next })
       if (patch.theme !== undefined || patch.appearance !== undefined) {
         applyTheme(next.settings.theme, next.settings.appearance)
       }
-      try {
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        if (rev === appearanceRevision) {
-          set({ config: payload.config })
-          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+        },
+        (error) => fail(error, '保存设置失败')
+      )
+    },
+
+    switchBaseTheme: async (theme) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const prevPalette = Boolean(config.settings.appearance?.customPaletteEnabled)
+      const nextAppearance = resolveBaseThemeSwitch(theme, config.settings.appearance)
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme,
+          appearance: nextAppearance
         }
-      } catch (error) {
-        fail(error, '保存设置失败')
       }
+      set({ config: next })
+      applyTheme(theme, nextAppearance)
+      if (prevPalette) {
+        get().toast('info', '已切换为基础主题', '自定义色板已自动关闭以避免配色冲突')
+      }
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+        },
+        (error) => fail(error, '切换主题失败')
+      )
     },
 
     updateAppearance: async (patch, options) => {
@@ -538,39 +604,36 @@ export const useAppStore = create<AppState>()((set, get) => {
           appearance: nextAppearance
         }
       }
-      const rev = ++appearanceRevision
+      const rev = ++configRevision
       set({ config: next })
       applyTheme(next.settings.theme, nextAppearance)
 
-      const flush = async () => {
-        const latest = get().config
-        if (!latest) return
-        try {
-          const payload = await call<{ config: AppConfig }>('config.save', { config: latest })
-          if (rev === appearanceRevision) {
-            set({ config: payload.config })
-            applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-          }
-        } catch (error) {
-          fail(error, '保存外观设置失败')
-        }
-      }
+      const flush = () =>
+        enqueueConfigSave(
+          rev,
+          () => get().config,
+          (saved) => {
+            set({ config: saved })
+            applyTheme(saved.settings.theme, saved.settings.appearance)
+          },
+          (error) => fail(error, '保存外观设置失败')
+        )
 
-      cancelPendingAppearanceSave()
+      cancelPendingConfigSave()
       if (options?.saveNow) {
         await flush()
         return
       }
-      appearanceSaveTimer = window.setTimeout(() => {
-        appearanceSaveTimer = null
+      configSaveTimer = window.setTimeout(() => {
+        configSaveTimer = null
         void flush()
       }, 260)
     },
 
     setBackgroundFromPath: async (sourcePath) => {
       try {
-        cancelPendingAppearanceSave()
-        appearanceRevision++
+        cancelPendingConfigSave()
+        configRevision++
         const payload = await call<{ config: AppConfig }>('appearance.setBackground', {
           sourcePath,
           path: sourcePath
@@ -585,8 +648,8 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     uploadBackgroundFile: async (file) => {
       try {
-        cancelPendingAppearanceSave()
-        appearanceRevision++
+        cancelPendingConfigSave()
+        configRevision++
         const payload = await window.api.uploadBackground(file)
         const nextConfig = payload.config as AppConfig
         set({ config: nextConfig })
@@ -599,8 +662,8 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     clearBackground: async () => {
       try {
-        cancelPendingAppearanceSave()
-        appearanceRevision++
+        cancelPendingConfigSave()
+        configRevision++
         const payload = await call<{ config: AppConfig }>('appearance.clearBackground')
         set({ config: payload.config })
         applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
@@ -613,8 +676,8 @@ export const useAppStore = create<AppState>()((set, get) => {
     applyThemeScheme: async (theme, appearancePatch) => {
       const config = get().config
       if (!config) return
-      cancelPendingAppearanceSave()
-      const rev = ++appearanceRevision
+      cancelPendingConfigSave()
+      const rev = ++configRevision
       const nextAppearance = normalizeAppearance({
         ...DEFAULT_APPEARANCE,
         ...appearancePatch
@@ -629,23 +692,23 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ config: next })
       applyTheme(theme, nextAppearance)
-      try {
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        if (rev === appearanceRevision) {
-          set({ config: payload.config })
-          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        }
-        get().toast('success', '已应用主题方案')
-      } catch (error) {
-        fail(error, '应用主题方案失败')
-      }
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+          get().toast('success', '已应用主题方案')
+        },
+        (error) => fail(error, '应用主题方案失败')
+      )
     },
 
     resetAppearance: async () => {
       const config = get().config
       if (!config) return
-      cancelPendingAppearanceSave()
-      const rev = ++appearanceRevision
+      cancelPendingConfigSave()
+      const rev = ++configRevision
       const currentImg = config.settings.appearance?.backgroundImage ?? ''
       let baseConfig = config
       try {
@@ -662,29 +725,37 @@ export const useAppStore = create<AppState>()((set, get) => {
         }
         set({ config: next })
         applyTheme(next.settings.theme, next.settings.appearance)
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        if (rev === appearanceRevision) {
-          set({ config: payload.config })
-          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        }
-        get().toast('success', '已恢复默认外观')
+        await enqueueConfigSave(
+          rev,
+          () => get().config,
+          (saved) => {
+            set({ config: saved })
+            applyTheme(saved.settings.theme, saved.settings.appearance)
+            get().toast('success', '已恢复默认主题')
+          },
+          (error) => fail(error, '恢复默认主题失败')
+        )
       } catch (error) {
-        fail(error, '恢复默认外观失败')
+        fail(error, '恢复默认主题失败')
       }
     },
 
     updateScanRoots: async (roots) => {
       const config = get().config
       if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
       const next: AppConfig = { ...config, scanRoots: roots }
       set({ config: next })
-      try {
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        set({ config: payload.config })
-        await get().scanRepos(roots)
-      } catch (error) {
-        fail(error, '保存扫描目录失败')
-      }
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+        },
+        (error) => fail(error, '保存扫描目录失败')
+      )
+      await get().scanRepos(roots)
     },
 
     scanRepos: async (roots) => {

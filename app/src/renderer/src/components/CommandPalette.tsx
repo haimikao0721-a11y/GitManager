@@ -4,6 +4,7 @@ import {
   GitBranch,
   Leaf,
   Moon,
+  Palette,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -36,7 +37,7 @@ export function CommandPalette() {
   const scanRepos = useAppStore((state) => state.scanRepos)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const fetchRepo = useAppStore((state) => state.fetchRepo)
-  const updateSettings = useAppStore((state) => state.updateSettings)
+  const switchBaseTheme = useAppStore((state) => state.switchBaseTheme)
   const config = useAppStore((state) => state.config)
   const repos = useAppStore((state) => state.repos)
   const selectRepo = useAppStore((state) => state.selectRepo)
@@ -64,7 +65,8 @@ export function CommandPalette() {
       { id: 'repos', label: '仓库', icon: FolderGit2, run: navigate('repos') },
       { id: 'workspace', label: '工作区（提交、变更与历史）', icon: GitBranch, run: navigate('workspace') },
       { id: 'accounts', label: '账户管理', icon: Users, run: navigate('accounts') },
-      { id: 'settings', label: '设置', icon: Settings2, run: navigate('settings') },
+      { id: 'theme-page', label: '主题设置与预览', icon: Palette, run: navigate('theme') },
+      { id: 'settings', label: '系统设置', icon: Settings2, run: navigate('settings') },
       {
         id: 'toggle-sidebar',
         label: sidebarCollapsed ? '展开左侧栏' : '收起左侧栏',
@@ -118,7 +120,7 @@ export function CommandPalette() {
         label: `切换主题为${nextThemeLabel}`,
         icon: nextTheme === 'dark' ? Moon : nextTheme === 'light' ? Sun : Leaf,
         run: () => {
-          updateSettings({ theme: nextTheme })
+          void switchBaseTheme(nextTheme)
           setOpen(false)
         }
       }
@@ -147,9 +149,9 @@ export function CommandPalette() {
     setActivePage,
     sidebarCollapsed,
     setOpen,
+    switchBaseTheme,
     toggleInspector,
     toggleSidebar,
-    updateSettings,
     repos
   ])
 
