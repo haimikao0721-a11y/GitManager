@@ -3,6 +3,7 @@ import { applyLanguage, normalizeLanguage, tStatic } from '@/lib/i18n'
 import type {
   Account,
   AppConfig,
+  AppearanceSettings,
   Branch,
   Credential,
   GitHubRepo,
@@ -22,9 +23,17 @@ import type {
   SystemInfo,
   SystemProxyState,
   Theme,
+  ThemeCombo,
   ToastItem,
   WorkspaceTab
 } from '@/types/api'
+import {
+  DEFAULT_APPEARANCE,
+  applyThemeAndAppearance,
+  normalizeAppearance,
+  normalizeHex,
+  resolveBaseThemeSwitch
+} from '@/lib/appearance'
 
 type LoadingKey =
   | 'bootstrap'
@@ -52,14 +61,48 @@ const THEME_CHROME_COLORS: Record<Theme, { color: string; scheme: 'dark' | 'ligh
   sepia: { color: '#ebe4d5', scheme: 'light' }
 }
 
-function applyTheme(theme: Theme): void {
-  const { color, scheme } = THEME_CHROME_COLORS[theme] ?? THEME_CHROME_COLORS.dark
-  document.documentElement.classList.toggle('dark', theme === 'dark')
-  document.documentElement.classList.remove('sepia')
-  document.documentElement.dataset.theme = theme
-  document.documentElement.style.colorScheme = scheme
+let configSaveTimer: number | null = null
+let configRevision = 0
+let configSaveChain: Promise<void> = Promise.resolve()
+
+function cancelPendingConfigSave(): void {
+  if (configSaveTimer !== null) {
+    window.clearTimeout(configSaveTimer)
+    configSaveTimer = null
+  }
+}
+
+function enqueueConfigSave(
+  rev: number,
+  getLatest: () => AppConfig | null,
+  onSynced: (saved: AppConfig) => void,
+  onFailed: (error: unknown) => void
+): Promise<void> {
+  const run = configSaveChain.then(async () => {
+    const latest = getLatest()
+    if (!latest) return
+    try {
+      const payload = await call<{ config: AppConfig }>('config.save', { config: latest })
+      if (rev === configRevision) {
+        onSynced(payload.config)
+      }
+    } catch (error) {
+      onFailed(error)
+    }
+  })
+  configSaveChain = run.catch(() => {})
+  return run
+}
+
+function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | null): void {
+  const { color } = THEME_CHROME_COLORS[theme] ?? THEME_CHROME_COLORS.dark
+  applyThemeAndAppearance(theme, appearance)
+  const effectiveChrome =
+    appearance?.customPaletteEnabled && normalizeHex(appearance.bgColor)
+      ? normalizeHex(appearance.bgColor)
+      : color
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', color)
+  if (meta) meta.setAttribute('content', effectiveChrome)
   window.api.setTheme(theme)
 }
 
@@ -168,6 +211,23 @@ interface AppState {
   deleteAccount: (id: string) => Promise<void>
   setDefaultAccount: (id: string) => Promise<void>
   updateSettings: (patch: Partial<Settings>) => Promise<void>
+  switchBaseTheme: (theme: Theme) => Promise<void>
+  updateAppearance: (
+    patch: Partial<AppearanceSettings>,
+    options?: { saveNow?: boolean }
+  ) => Promise<void>
+  setBackgroundFromPath: (sourcePath: string) => Promise<void>
+  uploadBackgroundFile: (file: File) => Promise<void>
+  clearBackground: () => Promise<void>
+  applyThemeScheme: (
+    theme: Theme,
+    appearancePatch: Partial<AppearanceSettings>,
+    options?: { preserveBackground?: boolean }
+  ) => Promise<void>
+  saveThemeCombo: (name: string) => Promise<boolean>
+  applyThemeCombo: (combo: ThemeCombo) => Promise<void>
+  deleteThemeCombo: (id: string) => Promise<void>
+  resetAppearance: () => Promise<void>
   updateScanRoots: (roots: string[]) => Promise<void>
 
   scanRepos: (roots?: string[]) => Promise<void>
@@ -443,7 +503,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           version,
           bootError: ''
         })
-        applyTheme(normalizedConfig.settings.theme)
+        applyTheme(normalizedConfig.settings.theme, normalizedConfig.settings.appearance)
         applyLanguage(normalizedConfig.settings.language)
         const first = get().repos[0]
         if (!get().selectedRepoPath && first) set({ selectedRepoPath: first.path })
@@ -485,7 +545,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           }
         }
         set({ config: normalizedConfig })
-        applyTheme(normalizedConfig.settings.theme)
+        applyTheme(normalizedConfig.settings.theme, normalizedConfig.settings.appearance)
         applyLanguage(normalizedConfig.settings.language)
       } catch (error) {
         fail(error, tStatic('readConfigFailed'))
@@ -530,41 +590,326 @@ export const useAppStore = create<AppState>()((set, get) => {
     updateSettings: async (patch) => {
       const config = get().config
       if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const nextAppearance =
+        patch.theme !== undefined && patch.appearance === undefined
+          ? resolveBaseThemeSwitch(patch.theme, config.settings.appearance)
+          : patch.appearance !== undefined
+            ? normalizeAppearance(patch.appearance)
+            : config.settings.appearance
       const next: AppConfig = {
         ...config,
-        settings: { ...config.settings, ...patch }
+        settings: {
+          ...config.settings,
+          ...patch,
+          appearance: nextAppearance
+        }
       }
       set({ config: next })
-      if (patch.theme) applyTheme(patch.theme)
-      if (patch.language) applyLanguage(patch.language)
-      try {
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        set({
-          config: {
-            ...payload.config,
+      if (patch.theme !== undefined || patch.appearance !== undefined) {
+        applyTheme(next.settings.theme, next.settings.appearance)
+      }
+      if (patch.language) applyLanguage(normalizeLanguage(patch.language))
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          const normalizedSaved: AppConfig = {
+            ...saved,
             settings: {
-              ...payload.config.settings,
-              language: normalizeLanguage(payload.config.settings.language)
+              ...saved.settings,
+              language: normalizeLanguage(saved.settings.language)
             }
           }
+          set({ config: normalizedSaved })
+          applyTheme(normalizedSaved.settings.theme, normalizedSaved.settings.appearance)
+          applyLanguage(normalizedSaved.settings.language)
+        },
+        (error) => fail(error, tStatic('saveSettingsFailed'))
+      )
+    },
+
+    switchBaseTheme: async (theme) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const prevPalette = Boolean(config.settings.appearance?.customPaletteEnabled)
+      const nextAppearance = resolveBaseThemeSwitch(theme, config.settings.appearance)
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme,
+          appearance: nextAppearance
+        }
+      }
+      set({ config: next })
+      applyTheme(theme, nextAppearance)
+      if (prevPalette) {
+        get().toast('info', '已切换为基础主题', '自定义色板已自动关闭以避免配色冲突')
+      }
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+        },
+        (error) => fail(error, '切换主题失败')
+      )
+    },
+
+    updateAppearance: async (patch, options) => {
+      const config = get().config
+      if (!config) return
+      const nextAppearance = normalizeAppearance({
+        ...normalizeAppearance(config.settings.appearance),
+        ...patch
+      })
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          appearance: nextAppearance
+        }
+      }
+      const rev = ++configRevision
+      set({ config: next })
+      applyTheme(next.settings.theme, nextAppearance)
+
+      const flush = () =>
+        enqueueConfigSave(
+          rev,
+          () => get().config,
+          (saved) => {
+            set({ config: saved })
+            applyTheme(saved.settings.theme, saved.settings.appearance)
+          },
+          (error) => fail(error, '保存外观设置失败')
+        )
+
+      cancelPendingConfigSave()
+      if (options?.saveNow) {
+        await flush()
+        return
+      }
+      configSaveTimer = window.setTimeout(() => {
+        configSaveTimer = null
+        void flush()
+      }, 260)
+    },
+
+    setBackgroundFromPath: async (sourcePath) => {
+      try {
+        cancelPendingConfigSave()
+        configRevision++
+        const payload = await call<{ config: AppConfig }>('appearance.setBackground', {
+          sourcePath,
+          path: sourcePath
         })
+        set({ config: payload.config })
+        applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        get().toast('success', '背景底图已更新')
       } catch (error) {
-        fail(error, tStatic('saveSettingsFailed'))
+        fail(error, '设置背景底图失败')
+      }
+    },
+
+    uploadBackgroundFile: async (file) => {
+      try {
+        cancelPendingConfigSave()
+        configRevision++
+        const payload = await window.api.uploadBackground(file)
+        const nextConfig = payload.config as AppConfig
+        set({ config: nextConfig })
+        applyTheme(nextConfig.settings.theme, nextConfig.settings.appearance)
+        get().toast('success', '背景底图已上传')
+      } catch (error) {
+        fail(error, '上传背景底图失败')
+      }
+    },
+
+    clearBackground: async () => {
+      try {
+        cancelPendingConfigSave()
+        configRevision++
+        const payload = await call<{ config: AppConfig }>('appearance.clearBackground')
+        set({ config: payload.config })
+        applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        get().toast('success', '已清除背景底图')
+      } catch (error) {
+        fail(error, '清除背景底图失败')
+      }
+    },
+
+    applyThemeScheme: async (theme, appearancePatch, options) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const current = normalizeAppearance(config.settings.appearance)
+      const keepBg = Boolean(options?.preserveBackground && current.backgroundImage)
+      const nextAppearance = normalizeAppearance({
+        ...DEFAULT_APPEARANCE,
+        ...appearancePatch,
+        ...(keepBg
+          ? {
+              backgroundImage: current.backgroundImage,
+              backgroundFit: current.backgroundFit,
+              backgroundOpacity: current.backgroundOpacity,
+              backgroundBlur: current.backgroundBlur
+            }
+          : {})
+      })
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme,
+          appearance: nextAppearance
+        }
+      }
+      set({ config: next })
+      applyTheme(theme, nextAppearance)
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+          get().toast('success', keepBg ? '已应用配色到当前底图' : '已应用主题方案')
+        },
+        (error) => fail(error, '应用主题方案失败')
+      )
+    },
+
+    saveThemeCombo: async (name) => {
+      const config = get().config
+      if (!config) return false
+      const trimmed = name.trim()
+      if (!trimmed) {
+        get().toast('error', '请输入组合名称')
+        return false
+      }
+      try {
+        cancelPendingConfigSave()
+        const rev = ++configRevision
+        const payload = await call<{ combo: ThemeCombo; config: AppConfig }>(
+          'appearance.saveCombo',
+          {
+            name: trimmed,
+            theme: config.settings.theme,
+            appearance: normalizeAppearance(config.settings.appearance)
+          }
+        )
+        if (rev === configRevision) {
+          set({ config: payload.config })
+          applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
+        }
+        get().toast('success', `已收藏组合「${payload.combo.name}」`)
+        return true
+      } catch (error) {
+        fail(error, '保存主题组合失败')
+        return false
+      }
+    },
+
+    applyThemeCombo: async (combo) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const nextAppearance = normalizeAppearance(combo.appearance)
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          theme: combo.theme,
+          appearance: nextAppearance
+        }
+      }
+      set({ config: next })
+      applyTheme(combo.theme, nextAppearance)
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+          applyTheme(saved.settings.theme, saved.settings.appearance)
+          get().toast('success', `已切换到组合「${combo.name}」`)
+        },
+        (error) => fail(error, '应用主题组合失败')
+      )
+    },
+
+    deleteThemeCombo: async (id) => {
+      try {
+        cancelPendingConfigSave()
+        const rev = ++configRevision
+        const payload = await call<{ config: AppConfig }>('appearance.deleteCombo', { id })
+        if (rev === configRevision) {
+          set({ config: payload.config })
+        }
+        get().toast('success', '已删除组合')
+      } catch (error) {
+        fail(error, '删除主题组合失败')
+      }
+    },
+
+    resetAppearance: async () => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const currentImg = config.settings.appearance?.backgroundImage ?? ''
+      let baseConfig = config
+      try {
+        if (currentImg && !currentImg.startsWith('preset:')) {
+          const cleared = await call<{ config: AppConfig }>('appearance.clearBackground')
+          baseConfig = cleared.config
+        }
+        const next: AppConfig = {
+          ...baseConfig,
+          settings: {
+            ...baseConfig.settings,
+            appearance: { ...DEFAULT_APPEARANCE }
+          }
+        }
+        set({ config: next })
+        applyTheme(next.settings.theme, next.settings.appearance)
+        await enqueueConfigSave(
+          rev,
+          () => get().config,
+          (saved) => {
+            set({ config: saved })
+            applyTheme(saved.settings.theme, saved.settings.appearance)
+            get().toast('success', '已恢复默认主题')
+          },
+          (error) => fail(error, '恢复默认主题失败')
+        )
+      } catch (error) {
+        fail(error, '恢复默认主题失败')
       }
     },
 
     updateScanRoots: async (roots) => {
       const config = get().config
       if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
       const next: AppConfig = { ...config, scanRoots: roots }
       set({ config: next })
-      try {
-        const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        set({ config: payload.config })
-        await get().scanRepos(roots)
-      } catch (error) {
-        fail(error, tStatic('saveScanRootsFailed'))
-      }
+      await enqueueConfigSave(
+        rev,
+        () => get().config,
+        (saved) => {
+          set({ config: saved })
+        },
+        (error) => fail(error, tStatic('saveScanRootsFailed'))
+      )
+      await get().scanRepos(roots)
     },
 
     scanRepos: async (roots) => {

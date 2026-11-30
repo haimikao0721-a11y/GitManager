@@ -5,6 +5,7 @@ import {
   Languages,
   Leaf,
   Moon,
+  Palette,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -39,6 +40,7 @@ export function CommandPalette() {
   const scanRepos = useAppStore((state) => state.scanRepos)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const fetchRepo = useAppStore((state) => state.fetchRepo)
+  const switchBaseTheme = useAppStore((state) => state.switchBaseTheme)
   const updateSettings = useAppStore((state) => state.updateSettings)
   const config = useAppStore((state) => state.config)
   const repos = useAppStore((state) => state.repos)
@@ -70,6 +72,12 @@ export function CommandPalette() {
       { id: 'repos', label: t('palettePageRepos'), icon: FolderGit2, run: navigate('repos') },
       { id: 'workspace', label: t('palettePageWorkspace'), icon: GitBranch, run: navigate('workspace') },
       { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
+      {
+        id: 'theme-page',
+        label: language === 'en' ? 'Theme & Appearance' : '主题设置与预览',
+        icon: Palette,
+        run: navigate('theme')
+      },
       { id: 'settings', label: t('palettePageSettings'), icon: Settings2, run: navigate('settings') },
       {
         id: 'toggle-sidebar',
@@ -124,7 +132,7 @@ export function CommandPalette() {
         label: t('paletteSwitchTheme', { theme: nextThemeLabel }),
         icon: nextTheme === 'dark' ? Moon : nextTheme === 'light' ? Sun : Leaf,
         run: () => {
-          updateSettings({ theme: nextTheme })
+          void switchBaseTheme(nextTheme)
           setOpen(false)
         }
       },
@@ -163,6 +171,7 @@ export function CommandPalette() {
     setActivePage,
     sidebarCollapsed,
     setOpen,
+    switchBaseTheme,
     t,
     toggleInspector,
     toggleSidebar,

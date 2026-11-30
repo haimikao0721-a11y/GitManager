@@ -7,13 +7,11 @@ import {
   FolderPlus,
   Github,
   KeyRound,
-  Leaf,
   LogOut,
-  Moon,
+  Palette,
   Plus,
   RefreshCw,
   ShieldCheck,
-  Sun,
   Terminal,
   Trash2,
   Wifi,
@@ -45,17 +43,10 @@ interface ConfirmState {
   action: () => Promise<void> | void
 }
 
-const themeOptions = [
-  { id: 'dark', labelKey: 'themeDark', icon: Moon },
-  { id: 'light', labelKey: 'themeLight', icon: Sun },
-  { id: 'sepia', labelKey: 'themeSepia', icon: Leaf }
-] as const
-
 const languageOptions: Array<{ id: Language; labelKey: 'langZh' | 'langEn' }> = [
   { id: 'zh-CN', labelKey: 'langZh' },
   { id: 'en', labelKey: 'langEn' }
 ]
-
 export function SettingsPage() {
   const { language, t } = useI18n()
   const config = useAppStore((state) => state.config)
@@ -67,6 +58,7 @@ export function SettingsPage() {
   const systemProxy = useAppStore((state) => state.systemProxy)
   const loading = useAppStore((state) => state.loading)
   const updateSettings = useAppStore((state) => state.updateSettings)
+  const setActivePage = useAppStore((state) => state.setActivePage)
   const updateScanRoots = useAppStore((state) => state.updateScanRoots)
   const scanRepos = useAppStore((state) => state.scanRepos)
   const loadCredentials = useAppStore((state) => state.loadCredentials)
@@ -95,6 +87,16 @@ export function SettingsPage() {
   const [githubUser, setGithubUser] = useState<GitHubUser | null>(null)
   const [secretVisibility, setSecretVisibility] = useState<Record<string, boolean>>({})
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [editorDraft, setEditorDraft] = useState('code')
+  const [terminalDraft, setTerminalDraft] = useState('wt')
+
+  useEffect(() => {
+    setEditorDraft(settings?.editor ?? 'code')
+  }, [settings?.editor])
+
+  useEffect(() => {
+    setTerminalDraft(settings?.terminal ?? 'wt')
+  }, [settings?.terminal])
 
   const [tokenDialog, setTokenDialog] = useState(false)
   const [tokenTarget, setTokenTarget] = useState('GitAccountSwitcherV2:github')
@@ -173,32 +175,16 @@ export function SettingsPage() {
 
         <div className="space-y-4">
           <Card className="p-4">
-            <SectionTitle title={t('appearanceSection')} />
+            <SectionTitle
+              title={language === 'en' ? 'General' : '常规设置'}
+              action={
+                <Button size="sm" variant="ghost" onClick={() => setActivePage('theme')}>
+                  <Palette className="h-3.5 w-3.5" />{' '}
+                  {language === 'en' ? 'Theme & Appearance' : '主题与外观设置'}
+                </Button>
+              }
+            />
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              <Field label={t('themeLabel')}>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {themeOptions.map((theme) => {
-                    const Icon = theme.icon
-                    const active = settings?.theme === theme.id
-                    return (
-                      <button
-                        key={theme.id}
-                        onClick={() => updateSettings({ theme: theme.id })}
-                        className={cn(
-                          'focus-ring flex h-9 items-center justify-center gap-1.5 rounded-md border text-xs font-medium transition-colors',
-                          active
-                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
-                        )}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {t(theme.labelKey)}
-                      </button>
-                    )
-                  })}
-                </div>
-              </Field>
-
               <Field label={t('languageLabel')}>
                 <div className="grid grid-cols-2 gap-1.5">
                   {languageOptions.map((option) => {
@@ -225,7 +211,7 @@ export function SettingsPage() {
               <Field label={t('historyLimitLabel')}>
                 <Select
                   value={String(settings?.historyLimit ?? 2000)}
-                  onChange={(event) => updateSettings({ historyLimit: Number(event.target.value) })}
+                  onChange={(event) => void updateSettings({ historyLimit: Number(event.target.value) })}
                 >
                   <option value="500">{t('historyLimitOption', { count: 500 })}</option>
                   <option value="1000">{t('historyLimitOption', { count: 1000 })}</option>
@@ -237,16 +223,40 @@ export function SettingsPage() {
 
               <Field label={t('editorCmdLabel')}>
                 <Input
-                  value={settings?.editor ?? 'code'}
-                  onChange={(event) => updateSettings({ editor: event.target.value })}
+                  value={editorDraft}
+                  onChange={(event) => setEditorDraft(event.target.value)}
+                  onBlur={() => {
+                    const nextVal = editorDraft.trim() || 'code'
+                    setEditorDraft(nextVal)
+                    if (nextVal !== (settings?.editor ?? 'code')) {
+                      void updateSettings({ editor: nextVal })
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.currentTarget.blur()
+                    }
+                  }}
                   placeholder="code"
                   className="code-font"
                 />
               </Field>
               <Field label={t('terminalCmdLabel')}>
                 <Input
-                  value={settings?.terminal ?? 'wt'}
-                  onChange={(event) => updateSettings({ terminal: event.target.value })}
+                  value={terminalDraft}
+                  onChange={(event) => setTerminalDraft(event.target.value)}
+                  onBlur={() => {
+                    const nextVal = terminalDraft.trim() || 'wt'
+                    setTerminalDraft(nextVal)
+                    if (nextVal !== (settings?.terminal ?? 'wt')) {
+                      void updateSettings({ terminal: nextVal })
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.currentTarget.blur()
+                    }
+                  }}
                   placeholder="wt"
                   className="code-font"
                 />
@@ -258,7 +268,7 @@ export function SettingsPage() {
                 </span>
                 <Switch
                   checked={settings?.confirmDestructive ?? true}
-                  onCheckedChange={(checked) => updateSettings({ confirmDestructive: checked })}
+                  onCheckedChange={(checked) => void updateSettings({ confirmDestructive: checked })}
                 />
               </div>
             </div>

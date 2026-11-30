@@ -215,6 +215,91 @@ def main() -> int:
         )["config"]
         check(updated_invalid["settings"]["language"] == "zh-CN", "invalid settings language normalizes to zh-CN")
 
+        app_cfg = config["settings"]["appearance"]
+        check(app_cfg["backgroundOpacity"] == 45 and app_cfg["panelOpacity"] == 84, "appearance defaults")
+
+        modified_cfg = json.loads(json.dumps(config))
+        modified_cfg["settings"]["appearance"].update({
+            "backgroundOpacity": 150,
+            "backgroundBlur": 99,
+            "backgroundOverlayOpacity": -5,
+            "panelOpacity": -10,
+            "panelBlur": 80,
+            "backgroundFit": "invalid-fit",
+            "accentColor": "#3b82f6",
+            "customPaletteEnabled": True,
+            "bgColor": "#112233",
+        })
+        saved_cfg = core.rpc("config.save", {"config": modified_cfg})["config"]
+        saved_app = saved_cfg["settings"]["appearance"]
+        check(
+            saved_app["backgroundOpacity"] == 100
+            and saved_app["backgroundBlur"] == 32
+            and saved_app["backgroundOverlayOpacity"] == 0
+            and saved_app["panelOpacity"] == 0
+            and saved_app["panelBlur"] == 24
+            and saved_app["backgroundFit"] == "cover"
+            and saved_app["accentColor"] == "#3b82f6"
+            and saved_app["bgColor"] == "#112233",
+            "appearance clamping and palette persisted",
+        )
+
+        png_bytes = b"\x89PNG\r\n\x1a\nCUSTOM_BG_TEST"
+        upload_req = urllib.request.Request(
+            core.base + "/app/background",
+            data=png_bytes,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Image-Ext": ".png",
+                "X-GitCore-Token": core.token,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(upload_req, timeout=10) as resp:
+            upload_res = json.loads(resp.read().decode())
+        uploaded_name = upload_res["fileName"]
+        check(upload_res["ok"] and uploaded_name.startswith("bg_"), "upload background image")
+        with urllib.request.urlopen(core.base + f"/api/background?file={uploaded_name}", timeout=10) as resp:
+            check(resp.read() == png_bytes, "serve uploaded background image")
+
+        traversal_blocked = False
+        try:
+            urllib.request.urlopen(core.base + "/api/background?file=..%5Cconfig.json", timeout=10)
+        except urllib.error.HTTPError as err:
+            traversal_blocked = err.code == 400
+        check(traversal_blocked, "background path traversal rejected")
+
+        local_bg = work / "local-bg.png"
+        local_bg_bytes = b"\x89PNG\r\n\x1a\nLOCAL_FILE_BG"
+        local_bg.write_bytes(local_bg_bytes)
+        set_bg_res = core.rpc("appearance.setBackground", {"path": str(local_bg)})["config"]
+        local_bg_name = set_bg_res["settings"]["appearance"]["backgroundImage"]
+        check(bool(local_bg_name) and local_bg_name != uploaded_name, "appearance.setBackground updates image")
+        with urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10) as resp:
+            check(resp.read() == local_bg_bytes, "serve local copied background image")
+
+        combo_res = core.rpc("appearance.saveCombo", {"name": "二次元组合"})
+        combo_id = combo_res["combo"]["id"]
+        check(
+            any(c["id"] == combo_id and c["appearance"]["backgroundImage"] == local_bg_name for c in combo_res["config"]["settings"]["themeCombos"]),
+            "appearance.saveCombo saves background-theme combo",
+        )
+
+        cleared_res = core.rpc("appearance.clearBackground")["config"]
+        check(cleared_res["settings"]["appearance"]["backgroundImage"] == "", "appearance.clearBackground clears image")
+        with urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10) as resp:
+            check(resp.read() == local_bg_bytes, "saved combo preserves referenced background image")
+
+        del_combo_res = core.rpc("appearance.deleteCombo", {"id": combo_id})["config"]
+        check(all(c["id"] != combo_id for c in del_combo_res["settings"]["themeCombos"]), "appearance.deleteCombo removes combo")
+        combo_img_pruned = False
+        try:
+            urllib.request.urlopen(core.base + f"/api/background?file={local_bg_name}", timeout=10)
+        except urllib.error.HTTPError as err:
+            combo_img_pruned = err.code == 404
+        check(combo_img_pruned, "unused background pruned after deleting combo")
+        core.rpc("config.save", {"config": config})
+
         subprocess.run([sys.executable, str(FIXTURE), "--path", str(repo)], check=True)
         check((repo / ".git").exists(), "fixture repo created")
 

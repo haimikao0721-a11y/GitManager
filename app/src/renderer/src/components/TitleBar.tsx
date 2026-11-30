@@ -129,7 +129,7 @@ export function TitleBar() {
   }
 
   return (
-    <header className="titlebar-drag relative z-40 flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-3.5">
+    <header className="titlebar-drag glass-surface relative z-40 flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-3.5">
       <Tooltip content={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} side="bottom">
         <Button
           variant="ghost"

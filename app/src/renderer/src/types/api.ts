@@ -1,6 +1,30 @@
 export type Theme = 'dark' | 'light' | 'sepia'
 export type Language = 'zh-CN' | 'en'
-export type PageId = 'accounts' | 'repos' | 'workspace' | 'settings'
+export type BackgroundFit = 'cover' | 'contain' | 'fill' | 'tile'
+
+export interface AppearanceSettings {
+  backgroundImage: string
+  backgroundOpacity: number
+  backgroundBlur: number
+  backgroundFit: BackgroundFit
+  backgroundOverlayOpacity: number
+  panelOpacity: number
+  panelBlur: number
+  accentColor: string
+  customPaletteEnabled: boolean
+  bgColor: string
+  panelColor: string
+  textColor: string
+  borderColor: string
+}
+
+export interface ThemeCombo {
+  id: string
+  name: string
+  theme: Theme
+  appearance: AppearanceSettings
+}
+export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
@@ -28,6 +52,8 @@ export interface Settings {
   editor: string
   terminal: string
   historyLimit: number
+  appearance?: AppearanceSettings
+  themeCombos?: ThemeCombo[]
 }
 
 export interface AppConfig {

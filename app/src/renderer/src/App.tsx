@@ -9,13 +9,16 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { AccountsPage } from '@/pages/AccountsPage'
 import { ReposPage } from '@/pages/ReposPage'
 import { WorkspacePage } from '@/pages/WorkspacePage'
+import { ThemePage } from '@/pages/ThemePage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
+import { resolveBackgroundStyles } from '@/lib/appearance'
 
 const pages = {
   accounts: AccountsPage,
   repos: ReposPage,
   workspace: WorkspacePage,
+  theme: ThemePage,
   settings: SettingsPage
 }
 
@@ -154,9 +157,9 @@ export default function App() {
         setPaletteOpen(true)
       }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
-      if ((event.ctrlKey || event.metaKey) && /^[1-4]$/.test(event.key)) {
+      if ((event.ctrlKey || event.metaKey) && /^[1-5]$/.test(event.key)) {
         event.preventDefault()
-        const target = (['repos', 'workspace', 'accounts', 'settings'] as const)[Number(event.key) - 1]
+        const target = (['repos', 'workspace', 'accounts', 'theme', 'settings'] as const)[Number(event.key) - 1]
         setActivePage(target)
       }
     }
@@ -186,12 +189,24 @@ export default function App() {
   }
 
   const Page = pages[activePage] ?? AccountsPage
-  const selfScroll = activePage === 'settings' || activePage === 'workspace'
+  const selfScroll =
+    activePage === 'settings' || activePage === 'workspace' || activePage === 'theme'
+  const hasBackground = Boolean(
+    config &&
+      resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
+  )
 
   return (
-    <div className="flex h-full flex-col bg-[var(--bg)]">
+    <div
+      className={
+        hasBackground
+          ? 'relative flex h-full flex-col bg-transparent'
+          : 'relative flex h-full flex-col bg-[var(--bg)]'
+      }
+    >
+      {hasBackground ? <BackgroundLayer /> : null}
       <TitleBar />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative z-10 flex min-h-0 flex-1">
         <Sidebar />
         <main className="relative min-w-0 flex-1 overflow-hidden">
           <PageErrorBoundary pageKey={activePage}>
@@ -209,6 +224,25 @@ export default function App() {
       </div>
       <Toasts />
       <CommandPalette />
+    </div>
+  )
+}
+
+function BackgroundLayer() {
+  const config = useAppStore((state) => state.config)
+  if (!config) return null
+  const { active, imageStyle, overlayStyle } = resolveBackgroundStyles(
+    config.settings.theme,
+    config.settings.appearance
+  )
+  if (!active) return null
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg)]"
+    >
+      <div className="absolute inset-0" style={imageStyle} />
+      <div className="absolute inset-0" style={overlayStyle} />
     </div>
   )
 }
