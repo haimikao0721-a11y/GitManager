@@ -685,49 +685,49 @@ export function WorkspacePage() {
           </div>
         ) : null}
 
-        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[228px_minmax(0,1fr)]">
+        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[264px_minmax(0,1fr)]">
           <Card className="flex min-h-[260px] flex-col xl:min-h-0">
             <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border)] px-2">
-              <div className="inline-flex min-w-0 flex-1 items-center rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
+              <div className="inline-flex min-w-0 flex-1 items-center overflow-hidden rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setLeftTab('branches')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'branches'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>{t('tabBranches')}</span>
-                  <span className="text-[10px] tabular-nums text-[var(--faint)]">{localBranches.length}</span>
+                  <span className="truncate">{t('tabBranches')}</span>
+                  <span className="shrink-0 text-[10px] tabular-nums text-[var(--faint)]">{localBranches.length}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLeftTab('stashes')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'stashes'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>{t('tabStashes')}</span>
+                  <span className="truncate">{t('tabStashes')}</span>
                   {stashes.length > 0 ? (
-                    <span className="text-[10px] tabular-nums text-[var(--faint)]">{stashes.length}</span>
+                    <span className="shrink-0 text-[10px] tabular-nums text-[var(--faint)]">{stashes.length}</span>
                   ) : null}
                 </button>
                 <button
                   type="button"
                   onClick={() => setLeftTab('account')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'account'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  <span>{t('tabAccount')}</span>
+                  <span className="truncate">{t('tabAccount')}</span>
                   {repo.identityMismatch ? (
                     <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]" />
                   ) : null}
@@ -1000,7 +1000,7 @@ export function WorkspacePage() {
                     </div>
                   </div>
 
-                  <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--border)] md:grid-cols-[minmax(0,1fr)_248px] md:divide-x md:divide-y-0">
+                  <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-[var(--border)] md:grid-cols-[minmax(0,1fr)_276px] md:divide-x md:divide-y-0">
                     <div className="min-h-0 overflow-y-auto">
                       {files.length === 0 ? (
                         <EmptyState
@@ -1391,7 +1391,7 @@ function BranchNodesPanel({
   return (
     <Card
       style={{ boxShadow: 'var(--shadow-lg)' }}
-      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[240px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
+      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[276px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">

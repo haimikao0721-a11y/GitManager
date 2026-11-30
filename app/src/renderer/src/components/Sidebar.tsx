@@ -33,16 +33,25 @@ const themeChoices: Array<{ id: Theme; labelKey: 'themeDark' | 'themeLight' | 't
 interface DriveGroup {
   key: string
   label: string
+  pillLabel: string
   repos: RepoInfo[]
 }
 
-function getDriveKey(path: string, language: Language): { key: string; label: string } {
+function getDriveKey(path: string, language: Language): { key: string; label: string; pillLabel: string } {
   const match = path.match(/^([A-Za-z]):[\\/]/)
   if (match) {
     const letter = match[1].toUpperCase()
-    return { key: letter, label: translate(language, 'driveLabel', { letter }) }
+    return {
+      key: letter,
+      label: translate(language, 'driveLabel', { letter }),
+      pillLabel: translate(language, 'drivePillLabel', { letter })
+    }
   }
-  return { key: '_OTHER', label: translate(language, 'otherDirs') }
+  return {
+    key: '_OTHER',
+    label: translate(language, 'otherDirs'),
+    pillLabel: translate(language, 'otherDirsShort')
+  }
 }
 
 export function Sidebar() {
@@ -69,7 +78,7 @@ export function Sidebar() {
   const [menuPos, setMenuPos] = useState<{ left: number; bottom: number; width: number }>({
     left: 10,
     bottom: 60,
-    width: 204
+    width: 224
   })
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const accountTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -93,10 +102,10 @@ export function Sidebar() {
   const allDriveGroups = useMemo<DriveGroup[]>(() => {
     const map = new Map<string, DriveGroup>()
     for (const repo of repos) {
-      const { key, label } = getDriveKey(repo.path, language)
+      const { key, label, pillLabel } = getDriveKey(repo.path, language)
       let group = map.get(key)
       if (!group) {
-        group = { key, label, repos: [] }
+        group = { key, label, pillLabel, repos: [] }
         map.set(key, group)
       }
       group.repos.push(repo)
@@ -162,13 +171,13 @@ export function Sidebar() {
       setMenuPos({
         left: rect.right + 8,
         bottom: Math.max(10, window.innerHeight - rect.bottom),
-        width: 212
+        width: 232
       })
     } else {
       setMenuPos({
         left: rect.left,
         bottom: window.innerHeight - rect.top + 6,
-        width: Math.max(rect.width, 204)
+        width: Math.max(rect.width, 224)
       })
     }
   }
@@ -216,7 +225,7 @@ export function Sidebar() {
     <aside
       className={cn(
         'relative z-30 flex shrink-0 flex-col overflow-hidden border-r border-[var(--border)] bg-[var(--bg-elevated)] transition-[width] duration-150',
-        sidebarCollapsed ? 'w-[56px]' : 'w-[216px]'
+        sidebarCollapsed ? 'w-[56px]' : 'w-[232px]'
       )}
     >
       {sidebarCollapsed ? (
@@ -345,11 +354,13 @@ export function Sidebar() {
         <>
           <div className="shrink-0 space-y-1.5 px-2.5 pt-2.5 pb-2">
             <div className="flex items-center justify-between gap-1">
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-                <span className="text-xs font-semibold text-[var(--text-strong)]">{t('sidebarReposTitle')}</span>
+                <span className="truncate text-xs font-semibold text-[var(--text-strong)]">
+                  {t('sidebarReposTitle')}
+                </span>
                 {repos.length > 0 ? (
-                  <span className="text-[11px] tabular-nums text-[var(--faint)]">{repos.length}</span>
+                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--faint)]">{repos.length}</span>
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
@@ -427,12 +438,12 @@ export function Sidebar() {
             ) : null}
 
             {allDriveGroups.length > 1 ? (
-              <div className="flex items-center gap-0.5 rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
+              <div className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setDriveFilter('all')}
                   className={cn(
-                    'focus-ring flex-1 whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
+                    'focus-ring min-w-0 flex-1 whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
                     activeDriveFilter === 'all'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -444,15 +455,16 @@ export function Sidebar() {
                   <button
                     key={group.key}
                     type="button"
+                    title={group.label}
                     onClick={() => setDriveFilter(group.key)}
                     className={cn(
-                      'focus-ring flex-1 whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
+                      'focus-ring min-w-0 flex-1 whitespace-nowrap rounded px-1.5 py-0.5 font-medium transition-colors',
                       activeDriveFilter === group.key
                         ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                         : 'text-[var(--muted)] hover:text-[var(--text)]'
                     )}
                   >
-                    {group.label}
+                    {group.pillLabel}
                   </button>
                 ))}
               </div>

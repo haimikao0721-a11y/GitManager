@@ -41,7 +41,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       disabled={disabled || loading}
       className={cn(
-        'focus-ring inline-flex select-none items-center justify-center font-medium transition-colors duration-100 disabled:pointer-events-none disabled:opacity-45',
+        'focus-ring inline-flex select-none items-center justify-center whitespace-nowrap font-medium transition-colors duration-100 disabled:pointer-events-none disabled:opacity-45',
         buttonVariants[variant],
         buttonSizes[size],
         className

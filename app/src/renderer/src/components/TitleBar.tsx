@@ -84,7 +84,7 @@ export function TitleBar() {
     const trigger = pickerBtnRef.current
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
-    const width = 272
+    const width = 300
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))
     setPickerPos({ left, top: rect.bottom + 6 })
   }
@@ -185,7 +185,7 @@ export function TitleBar() {
                     }}
                     title={t('tabTitleHint', { name: item.name, branch: branchLabel, path: item.path })}
                     className={cn(
-                      'titlebar-no-drag focus-ring group relative flex h-7 max-w-[220px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
+                      'titlebar-no-drag focus-ring group relative flex h-7 max-w-[240px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
                       isWorkspaceTab
                         ? 'border-[var(--border-strong)] bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                         : isSelected
@@ -206,7 +206,7 @@ export function TitleBar() {
                       />
                     )}
                     <span className="min-w-0 truncate font-medium">{item.name}</span>
-                    <span className="max-w-[74px] shrink-0 truncate text-[10.5px] text-[var(--faint)]">
+                    <span className="max-w-[96px] shrink-0 truncate text-[10.5px] text-[var(--faint)]">
                       {branchLabel}
                     </span>
                     {ahead > 0 || behind > 0 ? (
@@ -299,7 +299,7 @@ export function TitleBar() {
             <div
               ref={pickerRef}
               style={{ left: pickerPos.left, top: pickerPos.top, boxShadow: 'var(--shadow-lg)' }}
-              className="fixed z-[110] flex w-[272px] flex-col rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-1.5"
+              className="fixed z-[110] flex w-[300px] flex-col rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-1.5"
             >
               <div className="relative mb-1.5 flex items-center">
                 <Search className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--faint)]" />

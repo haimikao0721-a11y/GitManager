@@ -86,8 +86,8 @@ export function HistoryView() {
     `${graphWidth}px`,
     'minmax(0,1fr)',
     ...(showTagsCol ? [`${tagsWidth}px`] : []),
-    ...(showAuthor ? ['88px'] : []),
-    ...(showDateCol ? ['74px'] : [])
+    ...(showAuthor ? ['96px'] : []),
+    ...(showDateCol ? ['82px'] : [])
   ].join(' ')
   const tagMax = containerWidth >= 780 ? 2 : 1
 
@@ -111,7 +111,7 @@ export function HistoryView() {
       <Card className="flex min-h-[260px] flex-1 flex-col xl:min-h-0">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
           <div className="flex items-center gap-3">
-            <div className="w-[168px]">
+            <div className="w-[216px]">
               <Select value={historyFilter} onChange={(event) => selectFilter(event.target.value)} className="h-8 text-xs">
                 <option value="all">{t('allBranchesAndTags')}</option>
                 <option value="current">{t('currentBranchWithUpstream')}</option>
