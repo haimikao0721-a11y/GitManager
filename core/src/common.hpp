@@ -4,9 +4,11 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <sddl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdint>
@@ -253,10 +255,15 @@ inline bool WriteFileUtf8(const fs::path& path, const std::string& content) {
 }
 
 inline bool WriteFileAtomic(const fs::path& path, const std::string& content) {
+    static std::atomic<uint64_t> tempSeq{0};
     if (path.has_parent_path()) EnsureDirectory(path.parent_path());
+    uint64_t seq = tempSeq.fetch_add(1, std::memory_order_relaxed);
     fs::path temp = path;
-    temp += L".tmp";
-    if (!WriteFileUtf8(temp, content)) return false;
+    temp += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(seq);
+    if (!WriteFileUtf8(temp, content)) {
+        DeleteFileW(temp.c_str());
+        return false;
+    }
 
     if (MoveFileExW(temp.c_str(), path.c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
@@ -289,15 +296,25 @@ inline std::string IsoNow() {
     return buffer;
 }
 
-inline std::string RandomId() {
-    static std::mutex mutex;
-    static std::mt19937_64 rng(static_cast<uint64_t>(
-        std::chrono::high_resolution_clock::now().time_since_epoch().count()));
-    std::lock_guard<std::mutex> lock(mutex);
-    uint64_t value = rng();
+inline std::string RandomHexToken(size_t bytes = 16) {
+    std::vector<unsigned char> buf(bytes);
+    if (BCryptGenRandom(nullptr, buf.data(), static_cast<ULONG>(buf.size()),
+                        BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        std::random_device rd;
+        for (size_t i = 0; i < bytes; ++i) {
+            buf[i] = static_cast<unsigned char>(rd() & 0xFF);
+        }
+    }
     std::ostringstream ss;
-    ss << std::hex << std::setw(16) << std::setfill('0') << value;
+    ss << std::hex << std::setfill('0');
+    for (unsigned char b : buf) {
+        ss << std::setw(2) << static_cast<unsigned int>(b);
+    }
     return ss.str();
+}
+
+inline std::string RandomId() {
+    return RandomHexToken(8);
 }
 
 inline std::string GetGitHubLoginFromEmail(const std::string& email) {

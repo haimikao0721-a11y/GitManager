@@ -412,7 +412,7 @@ export function SettingsPage() {
                     onClick={() =>
                       setConfirm({
                         title: '清除 GitHub 凭据',
-                        description: '确定删除所有 GitHub 相关凭据吗？',
+                        description: '确定删除所有 GitHub（github.com）相关凭据吗？不会影响 GitLab / Gitee 等其他托管平台凭据。',
                         danger: true,
                         confirmLabel: '清除',
                         action: clearGithubCredentials
