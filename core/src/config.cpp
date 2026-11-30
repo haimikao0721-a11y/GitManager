@@ -201,7 +201,7 @@ void AppearanceSettings::Normalize() {
         backgroundFit = "cover";
     }
     backgroundOverlayOpacity = ClampInt(backgroundOverlayOpacity, 0, 90);
-    panelOpacity = ClampInt(panelOpacity, 35, 100);
+    panelOpacity = ClampInt(panelOpacity, 0, 100);
     panelBlur = ClampInt(panelBlur, 0, 24);
     accentColor = NormalizeHexColor(accentColor);
     bgColor = NormalizeHexColor(bgColor);

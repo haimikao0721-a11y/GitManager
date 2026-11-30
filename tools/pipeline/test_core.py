@@ -184,7 +184,7 @@ def main() -> int:
             "backgroundOpacity": 150,
             "backgroundBlur": 99,
             "backgroundOverlayOpacity": -5,
-            "panelOpacity": 10,
+            "panelOpacity": -10,
             "panelBlur": 80,
             "backgroundFit": "invalid-fit",
             "accentColor": "#3b82f6",
@@ -197,7 +197,7 @@ def main() -> int:
             saved_app["backgroundOpacity"] == 100
             and saved_app["backgroundBlur"] == 32
             and saved_app["backgroundOverlayOpacity"] == 0
-            and saved_app["panelOpacity"] == 35
+            and saved_app["panelOpacity"] == 0
             and saved_app["panelBlur"] == 24
             and saved_app["backgroundFit"] == "cover"
             and saved_app["accentColor"] == "#3b82f6"

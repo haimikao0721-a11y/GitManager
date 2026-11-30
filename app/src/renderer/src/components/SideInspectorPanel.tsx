@@ -303,7 +303,7 @@ export function SideInspectorPanel({
   return (
     <aside
       style={{ width: `min(${inspectorWidth}px, 46vw)` }}
-      className="relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--panel-solid)]"
+      className="glass-surface relative flex h-full min-w-0 shrink-0 flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--bg-elevated)]"
     >
       <div
         role="separator"
@@ -1236,7 +1236,7 @@ function TreeTab({
             二进制文件无法作为文本预览（{formatBytes(preview.size ?? 0)}）。
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-[var(--border)] bg-[var(--panel-solid)]">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-[var(--border)] bg-[var(--panel)]">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1.5 text-[11px]">
               <span className="code-font min-w-0 flex-1 truncate text-[var(--text-strong)]" title={selectedFile}>
                 {selectedFile}

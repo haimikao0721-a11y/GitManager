@@ -506,7 +506,7 @@ export function ThemePage() {
                     label="面板不透明度"
                     hint={!hasAnyBackground ? '需先启用底图' : undefined}
                     value={appearance.panelOpacity}
-                    min={35}
+                    min={0}
                     max={100}
                     unit="%"
                     disabled={!hasAnyBackground}
@@ -522,6 +522,37 @@ export function ThemePage() {
                     disabled={!hasAnyBackground}
                     onChange={(val) => void updateAppearance({ panelBlur: val })}
                   />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] text-[var(--muted)]">面板通透度快捷调节：</span>
+                  {[
+                    { label: '极透 20%', value: 20 },
+                    { label: '通透 45%', value: 45 },
+                    { label: '均衡 72%', value: 72 },
+                    { label: '高可读 88%', value: 88 },
+                    { label: '实底 100%', value: 100 }
+                  ].map((item) => {
+                    const active = appearance.panelOpacity === item.value
+                    return (
+                      <button
+                        key={item.value}
+                        type="button"
+                        disabled={!hasAnyBackground}
+                        onClick={() =>
+                          void updateAppearance({ panelOpacity: item.value }, { saveNow: true })
+                        }
+                        className={cn(
+                          'focus-ring rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-45',
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                        )}
+                      >
+                        {item.label}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
             </Card>
@@ -797,6 +828,19 @@ export function ThemePage() {
                         </div>
                       )}
                     </div>
+
+                    {/* Mini Right Inspector */}
+                    {previewScene === 'workspace' ? (
+                      <div className="glass-surface flex w-[84px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-elevated)] p-2">
+                        <div className="text-[10px] font-semibold text-[var(--text-strong)]">详情</div>
+                        <div className="mt-1.5 space-y-1 text-[9.5px] text-[var(--muted)]">
+                          <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-1">
+                            提交 3abd
+                          </div>
+                          <div className="truncate text-[var(--faint)]">文件树 265</div>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>

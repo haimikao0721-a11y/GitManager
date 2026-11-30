@@ -330,7 +330,7 @@ export function normalizeAppearance(raw?: Partial<AppearanceSettings> | null): A
       0,
       90
     ),
-    panelOpacity: clamp(Math.round(raw?.panelOpacity ?? DEFAULT_APPEARANCE.panelOpacity), 35, 100),
+    panelOpacity: clamp(Math.round(raw?.panelOpacity ?? DEFAULT_APPEARANCE.panelOpacity), 0, 100),
     panelBlur: clamp(Math.round(raw?.panelBlur ?? DEFAULT_APPEARANCE.panelBlur), 0, 24),
     accentColor: normalizeHex(raw?.accentColor),
     customPaletteEnabled: Boolean(raw?.customPaletteEnabled),
@@ -470,7 +470,23 @@ export function applyThemeAndAppearance(
   if (themeMeta) themeMeta.setAttribute('content', effectiveBg)
 
   const panelAlpha = hasBackground ? appearance.panelOpacity / 100 : 1
-  const solidAlpha = hasBackground ? Math.max(0.92, panelAlpha) : 1
+  const elevatedAlpha = panelAlpha
+  const softAlpha = hasBackground
+    ? panelAlpha === 0
+      ? 0
+      : Math.min(1, panelAlpha * 0.85 + 0.05)
+    : 1
+  const hoverAlpha = hasBackground
+    ? panelAlpha === 0
+      ? 0.08
+      : Math.min(1, panelAlpha * 0.85 + 0.12)
+    : 1
+  const inputAlpha = hasBackground
+    ? panelAlpha === 0
+      ? 0.05
+      : Math.min(1, panelAlpha * 0.9 + 0.06)
+    : 1
+  const solidAlpha = hasBackground ? Math.max(0.94, panelAlpha) : 1
   const blurActive = hasBackground && appearance.panelBlur > 0 && panelAlpha < 0.99
 
   root.style.setProperty('--panel-blur', blurActive ? `blur(${appearance.panelBlur}px)` : 'none')
@@ -494,12 +510,12 @@ export function applyThemeAndAppearance(
         : base.inputBg
 
     root.style.setProperty('--bg', effectiveBg)
-    root.style.setProperty('--bg-elevated', rgbaString(elevatedHex, Math.min(1, panelAlpha + 0.04)))
+    root.style.setProperty('--bg-elevated', rgbaString(elevatedHex, elevatedAlpha))
     root.style.setProperty('--panel', rgbaString(effectivePanel, panelAlpha))
     root.style.setProperty('--panel-solid', rgbaString(effectivePanel, solidAlpha))
-    root.style.setProperty('--panel-soft', rgbaString(softHex, Math.min(1, panelAlpha + 0.03)))
-    root.style.setProperty('--panel-hover', rgbaString(hoverHex, Math.min(1, panelAlpha + 0.07)))
-    root.style.setProperty('--input-bg', rgbaString(inputHex, Math.min(1, panelAlpha + 0.08)))
+    root.style.setProperty('--panel-soft', rgbaString(softHex, softAlpha))
+    root.style.setProperty('--panel-hover', rgbaString(hoverHex, hoverAlpha))
+    root.style.setProperty('--input-bg', rgbaString(inputHex, inputAlpha))
   }
 
   if (paletteActive && appearance.textColor) {
