@@ -19,14 +19,15 @@ import {
   X
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
-import type { RepoInfo, Theme } from '@/types/api'
+import { translate, useI18n } from '@/lib/i18n'
+import type { Language, RepoInfo, Theme } from '@/types/api'
 import { cn, initials } from '@/lib/utils'
 import { Tooltip } from '@/components/ui'
 
-const themeChoices: Array<{ id: Theme; label: string; icon: typeof Moon }> = [
-  { id: 'dark', label: '深色', icon: Moon },
-  { id: 'light', label: '浅色', icon: Sun },
-  { id: 'sepia', label: '护眼', icon: Leaf }
+const themeChoices: Array<{ id: Theme; labelKey: 'themeDark' | 'themeLight' | 'themeSepia'; icon: typeof Moon }> = [
+  { id: 'dark', labelKey: 'themeDark', icon: Moon },
+  { id: 'light', labelKey: 'themeLight', icon: Sun },
+  { id: 'sepia', labelKey: 'themeSepia', icon: Leaf }
 ]
 
 interface DriveGroup {
@@ -35,16 +36,17 @@ interface DriveGroup {
   repos: RepoInfo[]
 }
 
-function getDriveKey(path: string): { key: string; label: string } {
+function getDriveKey(path: string, language: Language): { key: string; label: string } {
   const match = path.match(/^([A-Za-z]):[\\/]/)
   if (match) {
     const letter = match[1].toUpperCase()
-    return { key: letter, label: `${letter} 盘` }
+    return { key: letter, label: translate(language, 'driveLabel', { letter }) }
   }
-  return { key: '_OTHER', label: '其他目录' }
+  return { key: '_OTHER', label: translate(language, 'otherDirs') }
 }
 
 export function Sidebar() {
+  const { language, t } = useI18n()
   const activePage = useAppStore((state) => state.activePage)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const sidebarCollapsed = useAppStore((state) => state.sidebarCollapsed)
@@ -77,6 +79,11 @@ export function Sidebar() {
   const themeIndex = Math.max(0, themeChoices.findIndex((item) => item.id === theme))
   const currentThemeChoice = themeChoices[themeIndex] ?? themeChoices[0]
   const nextThemeChoice = themeChoices[(themeIndex + 1) % themeChoices.length]
+  const currentThemeLabel = t(currentThemeChoice.labelKey)
+  const nextThemeLabel = t(nextThemeChoice.labelKey)
+  const nextLanguage: Language = language === 'en' ? 'zh-CN' : 'en'
+  const currentLangLabel = language === 'en' ? t('langEn') : t('langZh')
+  const nextLangLabel = nextLanguage === 'en' ? t('langEn') : t('langZh')
   const ThemeIcon = currentThemeChoice.icon
   const defaultAccount = config?.accounts.find((account) => account.isDefault) ?? config?.accounts[0]
   const accountsActive = activePage === 'accounts'
@@ -86,7 +93,7 @@ export function Sidebar() {
   const allDriveGroups = useMemo<DriveGroup[]>(() => {
     const map = new Map<string, DriveGroup>()
     for (const repo of repos) {
-      const { key, label } = getDriveKey(repo.path)
+      const { key, label } = getDriveKey(repo.path, language)
       let group = map.get(key)
       if (!group) {
         group = { key, label, repos: [] }
@@ -99,7 +106,7 @@ export function Sidebar() {
       if (b.key === '_OTHER') return -1
       return a.key.localeCompare(b.key)
     })
-  }, [repos])
+  }, [language, repos])
 
   const activeDriveFilter =
     driveFilter !== 'all' && allDriveGroups.some((group) => group.key === driveFilter)
@@ -216,12 +223,12 @@ export function Sidebar() {
         <>
           <nav className="space-y-0.5 px-1.5 pt-2.5">
             <Tooltip
-              content={selectedRepo ? `工作区 · ${selectedRepo.name}` : '工作区'}
+              content={selectedRepo ? t('navWorkspaceWithRepo', { name: selectedRepo.name }) : t('navWorkspace')}
               side="right"
             >
               <button
                 type="button"
-                aria-label="工作区"
+                aria-label={t('navWorkspace')}
                 onClick={() => setActivePage('workspace')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -243,12 +250,12 @@ export function Sidebar() {
             </Tooltip>
 
             <Tooltip
-              content={repos.length > 0 ? `仓库管理 (${repos.length})` : '仓库管理'}
+              content={repos.length > 0 ? t('navReposWithCount', { count: repos.length }) : t('navRepos')}
               side="right"
             >
               <button
                 type="button"
-                aria-label="仓库管理"
+                aria-label={t('navRepos')}
                 onClick={() => setActivePage('repos')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -272,13 +279,17 @@ export function Sidebar() {
 
           <div className="mt-auto flex flex-col items-center gap-1.5 border-t border-[var(--border)] px-1.5 py-2.5">
             <Tooltip
-              content={defaultAccount ? `${defaultAccount.name} · 账户与设置` : '账户与设置'}
+              content={
+                defaultAccount
+                  ? t('accountsAndSettingsWithName', { name: defaultAccount.name })
+                  : t('accountsAndSettings')
+              }
               side="right"
             >
               <button
                 ref={accountTriggerRef}
                 type="button"
-                aria-label="账户与设置菜单"
+                aria-label={t('accountsAndSettingsMenuAria')}
                 aria-expanded={menuOpen}
                 onClick={toggleMenu}
                 className={cn(
@@ -301,14 +312,31 @@ export function Sidebar() {
               </button>
             </Tooltip>
 
-            <Tooltip content={`主题：${currentThemeChoice.label}（点击切换为${nextThemeChoice.label}）`} side="right">
+            <Tooltip
+              content={t('themeTooltip', { current: currentThemeLabel, next: nextThemeLabel })}
+              side="right"
+            >
               <button
                 type="button"
-                aria-label={`切换主题：${currentThemeChoice.label}`}
+                aria-label={t('switchThemeAria', { current: currentThemeLabel })}
                 onClick={() => updateSettings({ theme: nextThemeChoice.id })}
                 className="focus-ring flex h-8 w-full items-center justify-center rounded-md border border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
               >
                 <ThemeIcon className="h-3.5 w-3.5" />
+              </button>
+            </Tooltip>
+
+            <Tooltip
+              content={t('switchLanguageTooltip', { current: currentLangLabel, next: nextLangLabel })}
+              side="right"
+            >
+              <button
+                type="button"
+                aria-label={t('switchLanguageAria', { current: currentLangLabel })}
+                onClick={() => updateSettings({ language: nextLanguage })}
+                className="focus-ring flex h-7 w-full items-center justify-center rounded-md border border-[var(--border)] bg-[var(--panel)] text-[10px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
+              >
+                {language === 'en' ? 'EN' : '中'}
               </button>
             </Tooltip>
           </div>
@@ -319,16 +347,16 @@ export function Sidebar() {
             <div className="flex items-center justify-between gap-1">
               <div className="flex min-w-0 items-center gap-1.5">
                 <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-                <span className="text-xs font-semibold text-[var(--text-strong)]">仓库</span>
+                <span className="text-xs font-semibold text-[var(--text-strong)]">{t('sidebarReposTitle')}</span>
                 {repos.length > 0 ? (
                   <span className="text-[11px] tabular-nums text-[var(--faint)]">{repos.length}</span>
                 ) : null}
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                <Tooltip content="筛选仓库">
+                <Tooltip content={t('filterRepos')}>
                   <button
                     type="button"
-                    aria-label="筛选仓库"
+                    aria-label={t('filterRepos')}
                     onClick={toggleSearch}
                     className={cn(
                       'focus-ring flex h-6 w-6 items-center justify-center rounded transition-colors',
@@ -340,10 +368,10 @@ export function Sidebar() {
                     <Search className="h-3.5 w-3.5" />
                   </button>
                 </Tooltip>
-                <Tooltip content="重新扫描">
+                <Tooltip content={t('rescan')}>
                   <button
                     type="button"
-                    aria-label="重新扫描"
+                    aria-label={t('rescan')}
                     disabled={loading.scan}
                     onClick={() => void scanRepos()}
                     className="focus-ring flex h-6 w-6 items-center justify-center rounded text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)] disabled:opacity-50"
@@ -351,10 +379,10 @@ export function Sidebar() {
                     <RefreshCw className={cn('h-3.5 w-3.5', loading.scan && 'animate-spin')} />
                   </button>
                 </Tooltip>
-                <Tooltip content="仓库总览与批量管理">
+                <Tooltip content={t('reposOverview')}>
                   <button
                     type="button"
-                    aria-label="仓库管理"
+                    aria-label={t('navRepos')}
                     onClick={() => setActivePage('repos')}
                     className={cn(
                       'focus-ring flex h-6 w-6 items-center justify-center rounded transition-colors',
@@ -382,13 +410,13 @@ export function Sidebar() {
                       setSearchOpen(false)
                     }
                   }}
-                  placeholder="搜索仓库或分支…"
+                  placeholder={t('searchRepoOrBranchPlaceholder')}
                   className="focus-ring h-7 w-full rounded-md border border-[var(--border)] bg-[var(--input-bg)] pl-6 pr-6 text-[11.5px] text-[var(--text)] placeholder:text-[var(--faint)]"
                 />
                 {query ? (
                   <button
                     type="button"
-                    aria-label="清空搜索"
+                    aria-label={t('clearSearchAria')}
                     onClick={() => setQuery('')}
                     className="absolute right-1.5 text-[var(--faint)] hover:text-[var(--text)]"
                   >
@@ -410,7 +438,7 @@ export function Sidebar() {
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
                   )}
                 >
-                  全部
+                  {t('all')}
                 </button>
                 {allDriveGroups.map((group) => (
                   <button
@@ -435,19 +463,19 @@ export function Sidebar() {
             {repos.length === 0 ? (
               <div className="px-2 py-6 text-center">
                 <div className="text-xs text-[var(--muted)]">
-                  {loading.scan ? '正在扫描仓库…' : '暂无已扫描仓库'}
+                  {loading.scan ? t('scanningRepos') : t('noScannedRepos')}
                 </div>
                 <button
                   type="button"
                   onClick={() => setActivePage('settings')}
                   className="mt-1.5 text-[11px] text-[var(--accent)] hover:underline"
                 >
-                  去配置扫描目录
+                  {t('goConfigScanRoots')}
                 </button>
               </div>
             ) : visibleDriveGroups.length === 0 ? (
               <div className="px-2 py-6 text-center text-xs text-[var(--faint)]">
-                没有匹配的仓库
+                {t('noMatchingRepos')}
               </div>
             ) : (
               <div className="space-y-2">
@@ -477,13 +505,13 @@ export function Sidebar() {
                           {group.repos.map((repo) => {
                             const isSelected = repo.path === selectedRepoPath
                             const isWorkspaceActive = isSelected && activePage === 'workspace'
-                            const branchName = repo.detached ? '游离 HEAD' : repo.branch || '无分支'
+                            const branchName = repo.detached ? t('detachedHead') : repo.branch || t('noBranch')
                             return (
                               <button
                                 key={repo.path}
                                 type="button"
                                 onClick={() => handleSelectRepo(repo.path)}
-                                title={`${repo.name}\n分支：${branchName}\n路径：${repo.path}`}
+                                title={t('sidebarRepoTitle', { name: repo.name, branch: branchName, path: repo.path })}
                                 className={cn(
                                   'focus-ring relative flex h-8 w-full items-center gap-2 rounded-md px-2 text-left transition-colors',
                                   isWorkspaceActive
@@ -510,12 +538,12 @@ export function Sidebar() {
                                 {repo.hasConflicts ? (
                                   <span
                                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--danger)]"
-                                    aria-label="存在冲突"
+                                    aria-label={t('conflictDotAria')}
                                   />
                                 ) : repo.dirty || repo.identityMismatch ? (
                                   <span
                                     className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--warning)]"
-                                    aria-label="有未提交改动或身份不一致"
+                                    aria-label={t('dirtyDotAria')}
                                   />
                                 ) : null}
                               </button>
@@ -556,12 +584,12 @@ export function Sidebar() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="truncate text-xs font-medium text-[var(--text-strong)]">
-                  {defaultAccount ? defaultAccount.name : '账户与设置'}
+                  {defaultAccount ? defaultAccount.name : t('accountsAndSettings')}
                 </div>
                 <div className="truncate text-[11px] text-[var(--faint)]">
                   {defaultAccount
-                    ? `${defaultAccount.authType === 'ssh' ? 'SSH' : 'HTTPS'} · 菜单与设置`
-                    : '点击打开常用选项'}
+                    ? `${defaultAccount.authType === 'ssh' ? 'SSH' : 'HTTPS'}${t('menuAndSettingsSuffix')}`
+                    : t('clickOpenCommonOptions')}
                 </div>
               </div>
               <ChevronUp
@@ -572,29 +600,43 @@ export function Sidebar() {
               />
             </button>
 
-            <div className="flex items-center justify-between gap-2 px-0.5">
-              <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--panel)] p-0.5">
-                {themeChoices.map((item) => {
-                  const Icon = item.icon
-                  const active = theme === item.id
-                  return (
-                    <Tooltip key={item.id} content={item.label}>
-                      <button
-                        type="button"
-                        onClick={() => updateSettings({ theme: item.id })}
-                        className={cn(
-                          'focus-ring flex h-6 w-7 items-center justify-center rounded transition-colors',
-                          active
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'text-[var(--faint)] hover:text-[var(--text)]'
-                        )}
-                        aria-label={item.label}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </button>
-                    </Tooltip>
-                  )
-                })}
+            <div className="flex items-center justify-between gap-1.5 px-0.5">
+              <div className="flex items-center gap-1">
+                <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--panel)] p-0.5">
+                  {themeChoices.map((item) => {
+                    const Icon = item.icon
+                    const active = theme === item.id
+                    const label = t(item.labelKey)
+                    return (
+                      <Tooltip key={item.id} content={label}>
+                        <button
+                          type="button"
+                          onClick={() => updateSettings({ theme: item.id })}
+                          className={cn(
+                            'focus-ring flex h-6 w-7 items-center justify-center rounded transition-colors',
+                            active
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                              : 'text-[var(--faint)] hover:text-[var(--text)]'
+                          )}
+                          aria-label={label}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                    )
+                  })}
+                </div>
+
+                <Tooltip content={t('switchLanguageTooltip', { current: currentLangLabel, next: nextLangLabel })}>
+                  <button
+                    type="button"
+                    aria-label={t('switchLanguageAria', { current: currentLangLabel })}
+                    onClick={() => updateSettings({ language: nextLanguage })}
+                    className="focus-ring flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 text-[10.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
+                  >
+                    {language === 'en' ? 'EN' : '中文'}
+                  </button>
+                </Tooltip>
               </div>
 
               <span className="text-[11px] tabular-nums text-[var(--faint)]">v{version}</span>
@@ -619,7 +661,7 @@ export function Sidebar() {
               {accounts.length > 0 ? (
                 <div className="mb-1 border-b border-[var(--border)] pb-1">
                   <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
-                    默认账户
+                    {t('defaultAccountSection')}
                   </div>
                   <div className="max-h-36 space-y-0.5 overflow-y-auto">
                     {accounts.map((account) => {
@@ -668,7 +710,7 @@ export function Sidebar() {
                   )}
                 >
                   <Users className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">账户管理</span>
+                  <span className="min-w-0 flex-1">{t('accountManagement')}</span>
                 </button>
 
                 <button
@@ -686,7 +728,7 @@ export function Sidebar() {
                   )}
                 >
                   <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">仓库管理与批量切换</span>
+                  <span className="min-w-0 flex-1">{t('reposBatchManagement')}</span>
                   {repos.length > 0 ? (
                     <span className="text-[11px] tabular-nums text-[var(--faint)]">{repos.length}</span>
                   ) : null}
@@ -702,7 +744,7 @@ export function Sidebar() {
                   className="focus-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--text)] transition-colors hover:bg-[var(--panel-soft)]"
                 >
                   <RefreshCw className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">扫描仓库</span>
+                  <span className="min-w-0 flex-1">{t('scanRepos')}</span>
                 </button>
 
                 <button
@@ -715,7 +757,7 @@ export function Sidebar() {
                   className="focus-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-[var(--text)] transition-colors hover:bg-[var(--panel-soft)]"
                 >
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">快速跳转</span>
+                  <span className="min-w-0 flex-1">{t('quickJump')}</span>
                   <span className="text-[10px] text-[var(--faint)]">Ctrl+K</span>
                 </button>
 
@@ -736,7 +778,7 @@ export function Sidebar() {
                   )}
                 >
                   <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">设置</span>
+                  <span className="min-w-0 flex-1">{t('settings')}</span>
                   <span className="text-[11px] tabular-nums text-[var(--faint)]">v{version}</span>
                 </button>
               </div>

@@ -20,7 +20,8 @@ import {
   WifiOff
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
-import type { Credential, GitHubUser } from '@/types/api'
+import { formatCredentialTypeLabel, useI18n } from '@/lib/i18n'
+import type { Credential, GitHubUser, Language } from '@/types/api'
 import {
   Badge,
   Button,
@@ -45,12 +46,18 @@ interface ConfirmState {
 }
 
 const themeOptions = [
-  { id: 'dark', label: '深色', icon: Moon },
-  { id: 'light', label: '浅色', icon: Sun },
-  { id: 'sepia', label: '护眼', icon: Leaf }
+  { id: 'dark', labelKey: 'themeDark', icon: Moon },
+  { id: 'light', labelKey: 'themeLight', icon: Sun },
+  { id: 'sepia', labelKey: 'themeSepia', icon: Leaf }
 ] as const
 
+const languageOptions: Array<{ id: Language; labelKey: 'langZh' | 'langEn' }> = [
+  { id: 'zh-CN', labelKey: 'langZh' },
+  { id: 'en', labelKey: 'langEn' }
+]
+
 export function SettingsPage() {
+  const { language, t } = useI18n()
   const config = useAppStore((state) => state.config)
   const system = useAppStore((state) => state.system)
   const version = useAppStore((state) => state.version)
@@ -158,15 +165,17 @@ export function SettingsPage() {
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1100px] px-6 py-6">
         <div className="mb-5 flex items-baseline justify-between">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">设置</h1>
+          <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">
+            {t('settingsPageTitle')}
+          </h1>
           <span className="text-xs text-[var(--faint)]">v{version}</span>
         </div>
 
         <div className="space-y-4">
           <Card className="p-4">
-            <SectionTitle title="外观与常规" />
+            <SectionTitle title={t('appearanceSection')} />
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-              <Field label="主题">
+              <Field label={t('themeLabel')}>
                 <div className="grid grid-cols-3 gap-1.5">
                   {themeOptions.map((theme) => {
                     const Icon = theme.icon
@@ -183,27 +192,50 @@ export function SettingsPage() {
                         )}
                       >
                         <Icon className="h-3.5 w-3.5" />
-                        {theme.label}
+                        {t(theme.labelKey)}
                       </button>
                     )
                   })}
                 </div>
               </Field>
 
-              <Field label="提交历史上限">
+              <Field label={t('languageLabel')}>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {languageOptions.map((option) => {
+                    const active = language === option.id
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => updateSettings({ language: option.id })}
+                        className={cn(
+                          'focus-ring flex h-9 items-center justify-center rounded-md border text-xs font-medium transition-colors',
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                        )}
+                      >
+                        {t(option.labelKey)}
+                      </button>
+                    )
+                  })}
+                </div>
+              </Field>
+
+              <Field label={t('historyLimitLabel')}>
                 <Select
                   value={String(settings?.historyLimit ?? 2000)}
                   onChange={(event) => updateSettings({ historyLimit: Number(event.target.value) })}
                 >
-                  <option value="500">500 条</option>
-                  <option value="1000">1000 条</option>
-                  <option value="2000">2000 条</option>
-                  <option value="5000">5000 条</option>
-                  <option value="10000">10000 条</option>
+                  <option value="500">{t('historyLimitOption', { count: 500 })}</option>
+                  <option value="1000">{t('historyLimitOption', { count: 1000 })}</option>
+                  <option value="2000">{t('historyLimitOption', { count: 2000 })}</option>
+                  <option value="5000">{t('historyLimitOption', { count: 5000 })}</option>
+                  <option value="10000">{t('historyLimitOption', { count: 10000 })}</option>
                 </Select>
               </Field>
 
-              <Field label="编辑器命令">
+              <Field label={t('editorCmdLabel')}>
                 <Input
                   value={settings?.editor ?? 'code'}
                   onChange={(event) => updateSettings({ editor: event.target.value })}
@@ -211,7 +243,7 @@ export function SettingsPage() {
                   className="code-font"
                 />
               </Field>
-              <Field label="终端命令">
+              <Field label={t('terminalCmdLabel')}>
                 <Input
                   value={settings?.terminal ?? 'wt'}
                   onChange={(event) => updateSettings({ terminal: event.target.value })}
@@ -220,8 +252,10 @@ export function SettingsPage() {
                 />
               </Field>
 
-              <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5 md:col-span-2">
-                <span className="text-xs font-medium text-[var(--text)]">破坏性操作前确认</span>
+              <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+                <span className="text-xs font-medium text-[var(--text)]">
+                  {t('confirmDestructiveLabel')}
+                </span>
                 <Switch
                   checked={settings?.confirmDestructive ?? true}
                   onCheckedChange={(checked) => updateSettings({ confirmDestructive: checked })}
@@ -232,21 +266,21 @@ export function SettingsPage() {
 
           <Card className="p-4">
             <SectionTitle
-              title="扫描目录"
+              title={t('scanRootsSection')}
               action={
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="secondary" onClick={addRoot}>
-                    <FolderPlus className="h-3.5 w-3.5" /> 添加
+                    <FolderPlus className="h-3.5 w-3.5" /> {t('add')}
                   </Button>
                   <Button size="sm" variant="ghost" loading={loading.scan} onClick={() => scanRepos()}>
-                    <RefreshCw className="h-3.5 w-3.5" /> 扫描
+                    <RefreshCw className="h-3.5 w-3.5" /> {t('scan')}
                   </Button>
                 </div>
               }
             />
             <div className="space-y-1.5">
               {(config?.scanRoots ?? []).length === 0 ? (
-                <EmptyState icon={<FolderOpen className="h-5 w-5" />} title="没有扫描目录" className="py-6" />
+                <EmptyState icon={<FolderOpen className="h-5 w-5" />} title={t('noScanRoots')} className="py-6" />
               ) : (
                 (config?.scanRoots ?? []).map((root) => (
                   <div
@@ -262,7 +296,7 @@ export function SettingsPage() {
                       variant="ghost"
                       className="h-6 w-6 text-[var(--faint)] hover:text-[var(--danger)]"
                       onClick={() => removeRoot(root)}
-                      title="移除"
+                      title={t('removeTooltip')}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </Button>
@@ -274,7 +308,7 @@ export function SettingsPage() {
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             <Card className="p-4">
-              <SectionTitle title="Git 代理" />
+              <SectionTitle title={t('gitProxySection')} />
               <div className="flex items-center gap-2">
                 <div className="flex-1">
                   <Input
@@ -285,24 +319,24 @@ export function SettingsPage() {
                   />
                 </div>
                 <Button size="sm" variant="secondary" onClick={() => setGitProxy(gitProxyUrl)}>
-                  保存
+                  {t('save')}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={clearGitProxy}>
-                  清除
+                  {t('clear')}
                 </Button>
               </div>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
-                <ProxyValue label="HTTP 代理 (http.proxy)" value={gitProxy.http} />
-                <ProxyValue label="HTTPS 代理 (https.proxy)" value={gitProxy.https} />
+                <ProxyValue label={t('httpProxyLabel')} value={gitProxy.http} />
+                <ProxyValue label={t('httpsProxyLabel')} value={gitProxy.https} />
               </div>
             </Card>
 
             <Card className="p-4">
               <SectionTitle
-                title="系统代理"
+                title={t('systemProxySection')}
                 action={
                   <Badge variant={systemProxy.enabled ? 'success' : 'muted'} dot>
-                    {systemProxy.enabled ? '已启用' : '未启用'}
+                    {systemProxy.enabled ? t('enabledBadge') : t('disabledBadge')}
                   </Badge>
                 }
               />
@@ -323,10 +357,10 @@ export function SettingsPage() {
                     setSystemEnabled(true)
                   }}
                 >
-                  应用
+                  {t('apply')}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={clearSystemProxy}>
-                  关闭
+                  {t('close')}
                 </Button>
               </div>
               <div className="mt-2.5 flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2 text-xs text-[var(--muted)]">
@@ -336,16 +370,18 @@ export function SettingsPage() {
                   ) : (
                     <WifiOff className="h-3.5 w-3.5 text-[var(--faint)]" />
                   )}
-                  {systemProxy.server || '未设置'}
+                  {systemProxy.server || t('notSet')}
                 </span>
-                {systemProxy.autoConfig ? <span className="truncate">自动配置：{systemProxy.autoConfig}</span> : null}
+                {systemProxy.autoConfig ? (
+                  <span className="truncate">{t('autoConfigPrefix', { value: systemProxy.autoConfig })}</span>
+                ) : null}
               </div>
             </Card>
           </div>
 
           <Card className="p-4">
             <SectionTitle
-              title="GitHub 令牌测试"
+              title={t('githubTokenTestSection')}
               action={githubUser ? <Badge variant="success" dot>{githubUser.login}</Badge> : null}
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -354,7 +390,7 @@ export function SettingsPage() {
                   type="password"
                   value={githubToken}
                   onChange={(event) => setGithubToken(event.target.value)}
-                  placeholder="ghp_… 或 github_pat_…"
+                  placeholder="ghp_… / github_pat_…"
                   className="code-font"
                 />
               </div>
@@ -367,7 +403,7 @@ export function SettingsPage() {
                   if (user) setGithubUser(user)
                 }}
               >
-                <Github className="h-3.5 w-3.5" /> 测试
+                <Github className="h-3.5 w-3.5" /> {t('test')}
               </Button>
               <Button
                 variant="ghost"
@@ -377,7 +413,7 @@ export function SettingsPage() {
                   await storeCredential('GitAccountSwitcherV2:github', githubUser.login, githubToken.trim())
                 }}
               >
-                保存为凭据
+                {t('saveAsCredential')}
               </Button>
             </div>
             {githubUser ? (
@@ -390,7 +426,11 @@ export function SettingsPage() {
                     {githubUser.name || githubUser.login}
                   </div>
                   <div className="text-[11px] text-[var(--muted)]">
-                    @{githubUser.login} · {githubUser.publicRepos} 公开 / {githubUser.totalPrivateRepos} 私有
+                    {t('publicPrivateStats', {
+                      login: githubUser.login,
+                      pub: githubUser.publicRepos,
+                      priv: githubUser.totalPrivateRepos
+                    })}
                   </div>
                 </div>
               </div>
@@ -399,11 +439,11 @@ export function SettingsPage() {
 
           <Card className="p-4">
             <SectionTitle
-              title="Git 凭据"
+              title={t('gitCredentialsSection')}
               action={
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="secondary" onClick={() => setTokenDialog(true)}>
-                    <Plus className="h-3.5 w-3.5" /> 添加
+                    <Plus className="h-3.5 w-3.5" /> {t('add')}
                   </Button>
                   <Button
                     size="sm"
@@ -411,15 +451,15 @@ export function SettingsPage() {
                     className="text-[var(--muted)] hover:text-[var(--danger)]"
                     onClick={() =>
                       setConfirm({
-                        title: '清除 GitHub 凭据',
-                        description: '确定删除所有 GitHub 相关凭据吗？',
+                        title: t('clearGithubTitle'),
+                        description: t('clearGithubDesc'),
                         danger: true,
-                        confirmLabel: '清除',
+                        confirmLabel: t('clear'),
                         action: clearGithubCredentials
                       })
                     }
                   >
-                    <Trash2 className="h-3.5 w-3.5" /> 清除 GitHub
+                    <Trash2 className="h-3.5 w-3.5" /> {t('clearGithubBtn')}
                   </Button>
                 </div>
               }
@@ -427,7 +467,7 @@ export function SettingsPage() {
             {gitCredentials.length === 0 ? (
               <EmptyState
                 icon={<KeyRound className="h-5 w-5" />}
-                title={loading.credentials ? '读取中…' : '暂无 Git 凭据'}
+                title={loading.credentials ? t('loadingText') : t('noCredentials')}
                 className="py-6"
               />
             ) : (
@@ -453,10 +493,10 @@ export function SettingsPage() {
                     }}
                     onDelete={() =>
                       setConfirm({
-                        title: '删除凭据',
-                        description: `确定删除「${credential.target}」吗？`,
+                        title: t('deleteCredentialTitle'),
+                        description: t('deleteCredentialDesc', { target: credential.target }),
                         danger: true,
-                        confirmLabel: '删除',
+                        confirmLabel: t('delete'),
                         action: () => deleteCredential(credential.target)
                       })
                     }
@@ -468,21 +508,21 @@ export function SettingsPage() {
 
           <Card className="p-4">
             <SectionTitle
-              title="SSH 密钥"
+              title={t('sshKeySection')}
               action={
                 <div className="flex gap-1.5">
                   <Button size="sm" variant="secondary" onClick={startGenerateKey}>
-                    <Plus className="h-3.5 w-3.5" /> 生成密钥
+                    <Plus className="h-3.5 w-3.5" /> {t('generateKeyBtn')}
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => startSshConfig()}>
-                    <Terminal className="h-3.5 w-3.5" /> 写配置
+                    <Terminal className="h-3.5 w-3.5" /> {t('writeConfigBtn')}
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => testSsh(defaultAccount?.sshHost || 'github.com')}
                   >
-                    <ShieldCheck className="h-3.5 w-3.5" /> 测试
+                    <ShieldCheck className="h-3.5 w-3.5" /> {t('test')}
                   </Button>
                 </div>
               }
@@ -490,7 +530,7 @@ export function SettingsPage() {
             <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
               {(ssh?.keys ?? []).length === 0 ? (
                 <div className="rounded-md border border-dashed border-[var(--border)] px-4 py-6 text-center text-xs text-[var(--faint)] lg:col-span-2">
-                  暂无公钥
+                  {t('noPublicKeys')}
                 </div>
               ) : (
                 (ssh?.keys ?? []).map((key) => (
@@ -506,7 +546,7 @@ export function SettingsPage() {
                         </span>
                         <Badge variant="outline">{key.type}</Badge>
                       </div>
-                      <Tooltip content="复制公钥">
+                      <Tooltip content={t('copyPublicKey')}>
                         <Button
                           size="icon"
                           variant="ghost"
@@ -531,40 +571,37 @@ export function SettingsPage() {
               <div className="mt-2.5 flex items-center gap-2 text-xs text-[var(--faint)]">
                 <span className="code-font truncate">{ssh.configPath}</span>
                 <span>·</span>
-                <span>{ssh.privateKeys.length} 个私钥</span>
+                <span>{t('privateKeysCount', { count: ssh.privateKeys.length })}</span>
               </div>
             ) : null}
           </Card>
 
           <Card className="p-4">
-            <SectionTitle title="本机重置" />
+            <SectionTitle title={t('localResetSection')} />
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--danger-border)] bg-[var(--danger-soft)] px-3.5 py-3">
-              <div className="text-xs text-[var(--text)]">
-                清除本机 Git 全局身份、GitHub 凭据与全局 Git 代理（会先备份到数据目录）。
-              </div>
+              <div className="text-xs text-[var(--text)]">{t('localResetDesc')}</div>
               <Button
                 variant="danger"
                 size="sm"
                 loading={loading.credentials}
                 onClick={() =>
                   setConfirm({
-                    title: '清除本机 Git 绑定',
-                    description:
-                      '将清除 GitHub 凭据、.git-credentials 中的 GitHub 记录、全局 user.name/user.email 与 Git 代理。',
+                    title: t('clearBindingTitle'),
+                    description: t('clearBindingDesc'),
                     danger: true,
-                    confirmLabel: '全部清除',
+                    confirmLabel: t('clearAllConfirm'),
                     action: clearBinding
                   })
                 }
               >
-                <Trash2 className="h-3.5 w-3.5" /> 清除本机绑定
+                <Trash2 className="h-3.5 w-3.5" /> {t('clearBindingBtn')}
               </Button>
             </div>
           </Card>
 
           <Card className="p-4">
             <SectionTitle
-              title="环境信息"
+              title={t('envInfoSection')}
               action={
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -572,7 +609,7 @@ export function SettingsPage() {
                     variant="secondary"
                     onClick={() => system?.dataDir && window.api.openPath(system.dataDir)}
                   >
-                    <FolderOpen className="h-3.5 w-3.5" /> 数据目录
+                    <FolderOpen className="h-3.5 w-3.5" /> {t('dataDirBtn')}
                   </Button>
                   <Button
                     size="sm"
@@ -580,16 +617,16 @@ export function SettingsPage() {
                     className="text-[var(--muted)] hover:text-[var(--danger)]"
                     onClick={() => window.api.quit()}
                   >
-                    <LogOut className="h-3.5 w-3.5" /> 退出
+                    <LogOut className="h-3.5 w-3.5" /> {t('quit')}
                   </Button>
                 </div>
               }
             />
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              <AboutRow label="Git 版本" value={system?.git.version || '未检测到'} />
-              <AboutRow label="Git 路径" value={system?.git.path || '-'} mono />
-              <AboutRow label="配置文件" value={system?.configPath || '-'} mono />
-              <AboutRow label="数据目录" value={system?.dataDir || '-'} mono />
+              <AboutRow label={t('gitVersionLabel')} value={system?.git.version || t('notDetected')} />
+              <AboutRow label={t('gitPathLabel')} value={system?.git.path || '-'} mono />
+              <AboutRow label={t('configFileLabel')} value={system?.configPath || '-'} mono />
+              <AboutRow label={t('dataDirLabel')} value={system?.dataDir || '-'} mono />
             </div>
           </Card>
         </div>
@@ -598,18 +635,18 @@ export function SettingsPage() {
       <Dialog
         open={tokenDialog}
         onOpenChange={setTokenDialog}
-        title="添加凭据"
+        title={t('addCredentialTitle')}
         width="max-w-md"
         footer={
           <>
             <Button variant="ghost" onClick={() => setTokenDialog(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
               onClick={async () => {
                 if (!tokenTarget.trim() || !tokenSecret.trim()) {
-                  useAppStore.getState().toast('error', '目标标识和令牌不能为空')
+                  useAppStore.getState().toast('error', t('credRequiredErr'))
                   return
                 }
                 await storeCredential(tokenTarget.trim(), tokenUser.trim(), tokenSecret.trim())
@@ -617,23 +654,23 @@ export function SettingsPage() {
                 setTokenDialog(false)
               }}
             >
-              保存
+              {t('save')}
             </Button>
           </>
         }
       >
-        <Field label="目标标识">
+        <Field label={t('credTargetLabel')}>
           <Input value={tokenTarget} onChange={(event) => setTokenTarget(event.target.value)} className="code-font" />
         </Field>
-        <Field label="用户名（可选）">
-          <Input value={tokenUser} onChange={(event) => setTokenUser(event.target.value)} placeholder="GitHub 用户名" />
+        <Field label={t('credUserOptionalLabel')}>
+          <Input value={tokenUser} onChange={(event) => setTokenUser(event.target.value)} placeholder={t('credUserPlaceholder')} />
         </Field>
-        <Field label="访问令牌">
+        <Field label={t('credTokenLabel')}>
           <Input
             type="password"
             value={tokenSecret}
             onChange={(event) => setTokenSecret(event.target.value)}
-            placeholder="ghp_… 或 github_pat_…"
+            placeholder="ghp_… / github_pat_…"
             className="code-font"
           />
         </Field>
@@ -642,12 +679,12 @@ export function SettingsPage() {
       <Dialog
         open={sshDialog}
         onOpenChange={setSshDialog}
-        title="生成 SSH 密钥"
+        title={t('generateSshKeyTitle')}
         width="max-w-md"
         footer={
           <>
             <Button variant="ghost" onClick={() => setSshDialog(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
@@ -657,22 +694,22 @@ export function SettingsPage() {
                 if (result) {
                   await copyText(result.publicKey)
                   setSshDialog(false)
-                  useAppStore.getState().toast('success', '公钥已复制到剪贴板')
+                  useAppStore.getState().toast('success', t('pubKeyCopiedToast'))
                 }
               }}
             >
-              生成
+              {t('create')}
             </Button>
           </>
         }
       >
-        <Field label="私钥路径">
+        <Field label={t('privateKeyPathLabel')}>
           <div className="flex gap-2">
             <Input value={keyPath} onChange={(event) => setKeyPath(event.target.value)} className="code-font" />
             <Button
               variant="secondary"
               onClick={async () => {
-                const file = await window.api.pickFile([{ name: '所有文件', extensions: ['*'] }])
+                const file = await window.api.pickFile([{ name: t('allFilesFilter'), extensions: ['*'] }])
                 if (file) setKeyPath(file)
               }}
             >
@@ -680,11 +717,11 @@ export function SettingsPage() {
             </Button>
           </div>
         </Field>
-        <Field label="注释 / 邮箱">
+        <Field label={t('commentEmailLabel')}>
           <Input value={keyComment} onChange={(event) => setKeyComment(event.target.value)} />
         </Field>
         <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
-          <span className="text-xs font-medium text-[var(--text)]">覆盖已有密钥</span>
+          <span className="text-xs font-medium text-[var(--text)]">{t('overwriteKeyLabel')}</span>
           <Switch checked={keyOverwrite} onCheckedChange={setKeyOverwrite} />
         </div>
       </Dialog>
@@ -692,12 +729,12 @@ export function SettingsPage() {
       <Dialog
         open={configDialog}
         onOpenChange={setConfigDialog}
-        title="写入 ~/.ssh/config"
+        title={t('writeSshConfigTitle')}
         width="max-w-lg"
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfigDialog(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
@@ -706,22 +743,22 @@ export function SettingsPage() {
                 if (ok) setConfigDialog(false)
               }}
             >
-              写入
+              {t('write')}
             </Button>
           </>
         }
       >
         <div className="grid grid-cols-2 gap-3">
-          <Field label="主机别名 (Host)">
+          <Field label={t('sshAliasLabel')}>
             <Input value={sshHost} onChange={(event) => setSshHost(event.target.value)} className="code-font" />
           </Field>
-          <Field label="主机地址 (HostName)">
+          <Field label={t('sshHostNameLabel')}>
             <Input value={sshHostName} onChange={(event) => setSshHostName(event.target.value)} className="code-font" />
           </Field>
-          <Field label="登录用户 (User)">
+          <Field label={t('sshUserLabel')}>
             <Input value={sshUser} onChange={(event) => setSshUser(event.target.value)} className="code-font" />
           </Field>
-          <Field label="私钥路径 (IdentityFile)">
+          <Field label={t('sshIdentityLabel')}>
             <Input value={sshIdentity} onChange={(event) => setSshIdentity(event.target.value)} className="code-font" />
           </Field>
         </div>
@@ -743,7 +780,7 @@ export function SettingsPage() {
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfirm(null)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant={confirm?.danger ? 'danger' : 'primary'}
@@ -753,7 +790,7 @@ export function SettingsPage() {
                 if (action) await action()
               }}
             >
-              {confirm?.confirmLabel ?? '确定'}
+              {confirm?.confirmLabel ?? t('confirm')}
             </Button>
           </>
         }
@@ -762,21 +799,6 @@ export function SettingsPage() {
       </Dialog>
     </div>
   )
-}
-
-function credentialTypeLabel(type: string): string {
-  switch (type) {
-    case 'generic':
-      return '通用凭据'
-    case 'domain-password':
-      return '域密码'
-    case 'domain-certificate':
-      return '域证书'
-    case 'domain-visible-password':
-      return '域明文密码'
-    default:
-      return '未知类型'
-  }
 }
 
 function isGitCredential(credential: Credential): boolean {
@@ -793,6 +815,7 @@ function isGitCredential(credential: Credential): boolean {
 }
 
 function ProxyValue({ label, value }: { label: string; value: string }) {
+  const { t } = useI18n()
   return (
     <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1.5">
       <div className="text-[11px] text-[var(--faint)]">{label}</div>
@@ -803,7 +826,7 @@ function ProxyValue({ label, value }: { label: string; value: string }) {
             : 'mt-0.5 text-xs text-[var(--faint)]'
         }
       >
-        {value || '未设置'}
+        {value || t('notSet')}
       </div>
     </div>
   )
@@ -822,6 +845,7 @@ function CredentialRow({
   onCopy: () => void
   onDelete: () => void
 }) {
+  const { language, t } = useI18n()
   const secret = credential.secret ?? ''
   return (
     <div className="flex flex-wrap items-center gap-2.5 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2">
@@ -832,10 +856,10 @@ function CredentialRow({
             {credential.target}
           </span>
           {credential.isGitHub ? <Badge variant="accent">GitHub</Badge> : null}
-          <Badge variant="outline">{credentialTypeLabel(credential.type)}</Badge>
+          <Badge variant="outline">{formatCredentialTypeLabel(credential.type, language)}</Badge>
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--faint)]">
-          <span>{credential.userName || '无用户名'}</span>
+          <span>{credential.userName || t('noUserName')}</span>
           {credential.lastWritten ? (
             <>
               <span>·</span>
@@ -844,23 +868,23 @@ function CredentialRow({
           ) : null}
           {visible ? (
             <span className="code-font max-w-[360px] truncate text-[var(--warning)]" title={secret}>
-              {secret || '无法读取'}
+              {secret || t('cannotReadSecret')}
             </span>
           ) : null}
         </div>
       </div>
       <div className="flex items-center gap-0.5">
-        <Tooltip content={visible ? '隐藏' : '显示'}>
+        <Tooltip content={visible ? t('hide') : t('show')}>
           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onToggleVisibility}>
             {visible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
           </Button>
         </Tooltip>
-        <Tooltip content="复制">
+        <Tooltip content={t('copy')}>
           <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onCopy}>
             <Copy className="h-3.5 w-3.5" />
           </Button>
         </Tooltip>
-        <Tooltip content="删除">
+        <Tooltip content={t('delete')}>
           <Button
             size="icon"
             variant="ghost"

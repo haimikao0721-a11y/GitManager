@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   FolderGit2,
   GitBranch,
+  Languages,
   Leaf,
   Moon,
   PanelLeft,
@@ -13,6 +14,7 @@ import {
   Users
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import { Dialog, Input, Kbd } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { PageId } from '@/types/api'
@@ -26,6 +28,7 @@ interface Command {
 }
 
 export function CommandPalette() {
+  const { language, t } = useI18n()
   const open = useAppStore((state) => state.paletteOpen)
   const setOpen = useAppStore((state) => state.setPaletteOpen)
   const setActivePage = useAppStore((state) => state.setActivePage)
@@ -58,16 +61,19 @@ export function CommandPalette() {
     }
     const theme = config?.settings.theme ?? 'dark'
     const nextTheme = theme === 'dark' ? 'light' : theme === 'light' ? 'sepia' : 'dark'
-    const nextThemeLabel = nextTheme === 'dark' ? '深色' : nextTheme === 'light' ? '浅色' : '护眼'
+    const nextThemeLabel =
+      nextTheme === 'dark' ? t('themeDark') : nextTheme === 'light' ? t('themeLight') : t('themeSepia')
+    const nextLanguage = language === 'en' ? 'zh-CN' : 'en'
+    const nextLanguageLabel = nextLanguage === 'en' ? t('langEn') : t('langZh')
 
     const base: Command[] = [
-      { id: 'repos', label: '仓库', icon: FolderGit2, run: navigate('repos') },
-      { id: 'workspace', label: '工作区（提交、变更与历史）', icon: GitBranch, run: navigate('workspace') },
-      { id: 'accounts', label: '账户管理', icon: Users, run: navigate('accounts') },
-      { id: 'settings', label: '设置', icon: Settings2, run: navigate('settings') },
+      { id: 'repos', label: t('palettePageRepos'), icon: FolderGit2, run: navigate('repos') },
+      { id: 'workspace', label: t('palettePageWorkspace'), icon: GitBranch, run: navigate('workspace') },
+      { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
+      { id: 'settings', label: t('palettePageSettings'), icon: Settings2, run: navigate('settings') },
       {
         id: 'toggle-sidebar',
-        label: sidebarCollapsed ? '展开左侧栏' : '收起左侧栏',
+        label: sidebarCollapsed ? t('paletteExpandSidebar') : t('paletteCollapseSidebar'),
         meta: 'Ctrl+B',
         icon: PanelLeft,
         run: () => {
@@ -77,7 +83,7 @@ export function CommandPalette() {
       },
       {
         id: 'toggle-inspector',
-        label: inspectorOpen ? '收起右侧详情栏' : '展开右侧详情栏',
+        label: inspectorOpen ? t('paletteCloseInspector') : t('paletteOpenInspector'),
         meta: 'Ctrl+Shift+B',
         icon: PanelRight,
         run: () => {
@@ -88,7 +94,7 @@ export function CommandPalette() {
       },
       {
         id: 'scan',
-        label: '扫描仓库',
+        label: t('scanRepos'),
         icon: RefreshCw,
         run: () => {
           scanRepos()
@@ -97,7 +103,7 @@ export function CommandPalette() {
       },
       {
         id: 'refresh',
-        label: '刷新当前数据',
+        label: t('paletteRefreshData'),
         icon: RefreshCw,
         run: () => {
           refreshRepo({ history: activePage === 'workspace' })
@@ -106,7 +112,7 @@ export function CommandPalette() {
       },
       {
         id: 'fetch',
-        label: '获取远程分支',
+        label: t('paletteFetchRemote'),
         icon: GitBranch,
         run: () => {
           fetchRepo()
@@ -115,10 +121,19 @@ export function CommandPalette() {
       },
       {
         id: 'theme',
-        label: `切换主题为${nextThemeLabel}`,
+        label: t('paletteSwitchTheme', { theme: nextThemeLabel }),
         icon: nextTheme === 'dark' ? Moon : nextTheme === 'light' ? Sun : Leaf,
         run: () => {
           updateSettings({ theme: nextTheme })
+          setOpen(false)
+        }
+      },
+      {
+        id: 'language',
+        label: t('paletteSwitchLanguage', { language: nextLanguageLabel }),
+        icon: Languages,
+        run: () => {
+          updateSettings({ language: nextLanguage })
           setOpen(false)
         }
       }
@@ -141,12 +156,14 @@ export function CommandPalette() {
     config?.settings.theme,
     fetchRepo,
     inspectorOpen,
+    language,
     refreshRepo,
     scanRepos,
     selectRepo,
     setActivePage,
     sidebarCollapsed,
     setOpen,
+    t,
     toggleInspector,
     toggleSidebar,
     updateSettings,
@@ -167,7 +184,7 @@ export function CommandPalette() {
   }, [query])
 
   return (
-    <Dialog open={open} onOpenChange={setOpen} title="快速跳转" width="max-w-lg">
+    <Dialog open={open} onOpenChange={setOpen} title={t('paletteTitle')} width="max-w-lg">
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--faint)]" />
         <Input
@@ -186,7 +203,7 @@ export function CommandPalette() {
               filtered[activeIndex].run()
             }
           }}
-          placeholder="搜索页面、命令或仓库…"
+          placeholder={t('paletteSearchPlaceholder')}
           className="h-10 pl-9 pr-12"
         />
         <Kbd className="absolute right-3 top-1/2 -translate-y-1/2">Esc</Kbd>
@@ -194,7 +211,7 @@ export function CommandPalette() {
 
       <div className="max-h-[340px] space-y-0.5 overflow-y-auto">
         {filtered.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--muted)]">没有匹配项</div>
+          <div className="py-10 text-center text-xs text-[var(--muted)]">{t('paletteNoMatches')}</div>
         ) : (
           filtered.map((command, index) => {
             const Icon = command.icon

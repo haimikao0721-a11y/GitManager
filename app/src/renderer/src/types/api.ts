@@ -1,4 +1,5 @@
 export type Theme = 'dark' | 'light' | 'sepia'
+export type Language = 'zh-CN' | 'en'
 export type PageId = 'accounts' | 'repos' | 'workspace' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
@@ -22,6 +23,7 @@ export interface Account {
 
 export interface Settings {
   theme: Theme
+  language: Language
   confirmDestructive: boolean
   editor: string
   terminal: string

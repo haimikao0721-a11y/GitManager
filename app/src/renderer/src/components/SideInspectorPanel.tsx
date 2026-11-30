@@ -20,6 +20,7 @@ import {
   X
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { formatCommitFileLabel, formatStatusFileLabel, useI18n } from '@/lib/i18n'
 import type {
   CommitDetailsResult,
   CommitFileChange,
@@ -123,6 +124,7 @@ export function SideInspectorPanel({
   onCreateBranchFromCommit,
   onOpenFileModal
 }: SideInspectorPanelProps) {
+  const { language, t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const inspectorFocus = useAppStore((state) => state.inspectorFocus)
@@ -308,7 +310,7 @@ export function SideInspectorPanel({
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="调整右侧栏宽度"
+        aria-label={t('resizeInspectorAria')}
         onMouseDown={(event) => {
           event.preventDefault()
           dragRef.current = { startX: event.clientX, startWidth: inspectorWidth }
@@ -333,7 +335,9 @@ export function SideInspectorPanel({
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               )}
             >
-              工作区{workingFiles.length > 0 ? ` (${workingFiles.length})` : ''}
+              {workingFiles.length > 0
+                ? t('workingAreaCount', { count: workingFiles.length })
+                : t('workingArea')}
             </button>
             <button
               type="button"
@@ -345,7 +349,7 @@ export function SideInspectorPanel({
                   : 'text-[var(--muted)] hover:text-[var(--text)]'
               )}
             >
-              提交 {selectedHistoryRow?.hash || ''}
+              {t('commitPrefix', { hash: selectedHistoryRow?.hash || '' })}
             </button>
           </div>
           {isHistoryMode ? (
@@ -354,13 +358,13 @@ export function SideInspectorPanel({
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
                   <span className="inline-flex items-center gap-1 font-medium text-[var(--text-strong)]">
                     <UserRound className="h-3 w-3 text-[var(--faint)]" />
-                    {headerAuthor || '未知作者'}
+                    {headerAuthor || t('unknownAuthor')}
                   </span>
                   <button
                     type="button"
                     onClick={() => void copyHash(details?.hash || headerHash)}
                     className="code-font inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--panel)] px-1.5 py-0.5 text-[10px] text-[var(--text)] hover:border-[var(--border-strong)]"
-                    title="复制提交哈希"
+                    title={t('copyCommitHash')}
                   >
                     {headerHash}
                     {copiedHash ? (
@@ -372,27 +376,29 @@ export function SideInspectorPanel({
                   <span className="tabular-nums text-[var(--faint)]">{headerDate}</span>
                 </div>
                 <div className="mt-1 truncate text-xs font-semibold text-[var(--text-strong)]" title={headerSubject}>
-                  {headerSubject || '(无提交说明)'}
+                  {headerSubject || t('noCommitSubject')}
                 </div>
               </>
             ) : (
-              <div className="text-xs text-[var(--faint)]">在左侧提交历史中选择一个提交节点</div>
+              <div className="text-xs text-[var(--faint)]">{t('selectNodeHint')}</div>
             )
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--muted)]">
                 <span className="inline-flex items-center gap-1 font-medium text-[var(--text-strong)]">
                   <GitBranch className="h-3 w-3 text-[var(--accent)]" />
-                  {status?.branch || repo.branch || '游离 HEAD'}
+                  {status?.branch || repo.branch || t('detachedHead')}
                 </span>
                 <span>·</span>
                 <span className="tabular-nums">
-                  {workingFiles.length > 0 ? `${workingFiles.length} 个未提交变更` : '工作区干净'}
+                  {workingFiles.length > 0
+                    ? t('workingDirtyCount', { count: workingFiles.length })
+                    : t('workingClean')}
                 </span>
                 {stashes.length > 0 ? (
                   <>
                     <span>·</span>
-                    <span className="tabular-nums">{stashes.length} 条储藏</span>
+                    <span className="tabular-nums">{t('stashCount', { count: stashes.length })}</span>
                   </>
                 ) : null}
               </div>
@@ -404,7 +410,7 @@ export function SideInspectorPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          <Tooltip content={isExpanded ? '恢复默认宽度' : '加宽扩展区域'}>
+          <Tooltip content={isExpanded ? t('restoreInspectorWidth') : t('expandInspectorWidth')}>
             <Button
               variant="ghost"
               size="icon"
@@ -414,7 +420,7 @@ export function SideInspectorPanel({
               {isExpanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
             </Button>
           </Tooltip>
-          <Tooltip content="收起右侧面板 (Ctrl+Shift+B)">
+          <Tooltip content={t('collapseInspectorTooltip')}>
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setInspectorOpen(false)}>
               <X className="h-3.5 w-3.5" />
             </Button>
@@ -425,18 +431,18 @@ export function SideInspectorPanel({
       <div className="flex shrink-0 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel)] px-3 pt-1.5">
         <InspectorTabButton
           active={inspectorTab === 'commit'}
-          label="提交"
+          label={t('inspectorTabCommit')}
           onClick={() => setInspectorTab('commit')}
         />
         <InspectorTabButton
           active={inspectorTab === 'changes'}
-          label="变更"
+          label={t('inspectorTabChanges')}
           count={changesCount}
           onClick={() => setInspectorTab('changes')}
         />
         <InspectorTabButton
           active={inspectorTab === 'tree'}
-          label="文件树"
+          label={t('inspectorTabTree')}
           count={treeCount}
           onClick={() => setInspectorTab('tree')}
         />
@@ -555,6 +561,7 @@ function CommitTab({
   onGoChanges: () => void
   onGoTree: () => void
 }) {
+  const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const webUrl = useMemo(() => repoWebBaseUrl(repo.url), [repo.url])
   const decorations = parseDecorations(row?.decorations ?? '')
@@ -573,8 +580,8 @@ function CommitTab({
     return (
       <EmptyState
         icon={<GitCommitHorizontal className="h-5 w-5" />}
-        title="未选择提交"
-        description="点击左侧提交记录后即可在这里查看提交详情、文件变更和完整文件树。"
+        title={t('noCommitSelected')}
+        description={t('noCommitSelectedDesc')}
         className="h-full"
       />
     )
@@ -592,26 +599,26 @@ function CommitTab({
       {!isHistoryMode ? (
         <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[var(--text-strong)]">当前工作区概览</span>
+            <span className="text-xs font-semibold text-[var(--text-strong)]">{t('workingOverview')}</span>
             <Badge variant={statusFiles.length > 0 ? 'warning' : 'success'}>
-              {statusFiles.length > 0 ? `${statusFiles.length} 个文件待处理` : '干净'}
+              {statusFiles.length > 0 ? t('filesPending', { count: statusFiles.length }) : t('clean')}
             </Badge>
           </div>
           <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
             <div className="rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-1.5">
-              <div className="text-[10px] text-[var(--faint)]">已暂存</div>
+              <div className="text-[10px] text-[var(--faint)]">{t('staged')}</div>
               <div className="mt-0.5 font-semibold tabular-nums text-[var(--success)]">
                 {statusFiles.filter((file) => file.staged && !file.conflicted).length}
               </div>
             </div>
             <div className="rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-1.5">
-              <div className="text-[10px] text-[var(--faint)]">未暂存</div>
+              <div className="text-[10px] text-[var(--faint)]">{t('unstaged')}</div>
               <div className="mt-0.5 font-semibold tabular-nums text-[var(--warning)]">
                 {statusFiles.filter((file) => (file.unstaged || file.untracked) && !file.conflicted).length}
               </div>
             </div>
             <div className="rounded border border-[var(--border)] bg-[var(--panel)] px-2 py-1.5">
-              <div className="text-[10px] text-[var(--faint)]">冲突</div>
+              <div className="text-[10px] text-[var(--faint)]">{t('conflicted')}</div>
               <div className="mt-0.5 font-semibold tabular-nums text-[var(--danger)]">
                 {statusFiles.filter((file) => file.conflicted).length}
               </div>
@@ -619,10 +626,10 @@ function CommitTab({
           </div>
           <div className="mt-2.5 flex flex-wrap gap-2">
             <Button size="sm" variant="secondary" onClick={onGoChanges}>
-              查看工作区变更 ({statusFiles.length})
+              {t('viewWorkingChanges', { count: statusFiles.length })}
             </Button>
             <Button size="sm" variant="ghost" onClick={onGoTree}>
-              浏览文件树
+              {t('browseTree')}
             </Button>
           </div>
         </div>
@@ -630,16 +637,16 @@ function CommitTab({
 
       {details?.empty ? (
         <div className="rounded-md border border-dashed border-[var(--border)] p-4 text-center text-xs text-[var(--faint)]">
-          当前仓库尚无提交记录
+          {t('noCommitsInRepo')}
         </div>
       ) : (
         <>
           <div>
             <div className="mb-1 text-[11px] font-medium text-[var(--muted)]">
-              {isHistoryMode ? '提交说明' : '最新 HEAD 提交'}
+              {isHistoryMode ? t('commitMessageLabel') : t('latestHeadCommit')}
             </div>
             <div className="break-words text-[13px] font-semibold leading-6 text-[var(--text-strong)]">
-              {details?.subject || row?.subject || '(无提交说明)'}
+              {details?.subject || row?.subject || t('noCommitSubject')}
             </div>
             {details?.body ? (
               <pre className="mt-2 whitespace-pre-wrap rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5 font-sans text-xs leading-5 text-[var(--text)]">
@@ -650,12 +657,12 @@ function CommitTab({
 
           {commitHash ? (
             <div>
-              <div className="mb-1 text-[11px] font-medium text-[var(--muted)]">提交哈希</div>
+              <div className="mb-1 text-[11px] font-medium text-[var(--muted)]">{t('commitHashLabel')}</div>
               <div className="flex items-center gap-1.5">
                 <code className="code-font min-w-0 flex-1 truncate rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1.5 text-xs text-[var(--text)]">
                   {commitHash}
                 </code>
-                <Tooltip content={copied ? '已复制' : '复制'}>
+                <Tooltip content={copied ? t('copied') : t('copy')}>
                   <Button size="icon" variant="ghost" onClick={() => void copy()}>
                     {copied ? (
                       <Check className="h-3.5 w-3.5 text-[var(--success)]" />
@@ -665,7 +672,7 @@ function CommitTab({
                   </Button>
                 </Tooltip>
                 {webUrl ? (
-                  <Tooltip content="在 GitHub 打开">
+                  <Tooltip content={t('openOnGithub')}>
                     <Button
                       size="icon"
                       variant="ghost"
@@ -681,7 +688,7 @@ function CommitTab({
 
           <div className="grid grid-cols-2 gap-2.5">
             <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2">
-              <div className="text-[11px] text-[var(--faint)]">作者</div>
+              <div className="text-[11px] text-[var(--faint)]">{t('colAuthor')}</div>
               <div className="mt-0.5 truncate text-xs font-medium text-[var(--text-strong)]">
                 {details?.author || row?.author || '-'}
               </div>
@@ -690,20 +697,23 @@ function CommitTab({
               ) : null}
             </div>
             <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2">
-              <div className="text-[11px] text-[var(--faint)]">日期</div>
+              <div className="text-[11px] text-[var(--faint)]">{t('colDate')}</div>
               <div className="mt-0.5 truncate text-xs font-medium tabular-nums text-[var(--text-strong)]">
                 {details?.date || row?.date || '-'}
               </div>
               <div className="mt-0.5 text-[10px] tabular-nums text-[var(--faint)]">
-                变更 {details?.fileCount ?? 0} 个文件 (+{details?.totalAdditions ?? 0} / -
-                {details?.totalDeletions ?? 0})
+                {t('changedFilesSummary', {
+                  count: details?.fileCount ?? 0,
+                  additions: details?.totalAdditions ?? 0,
+                  deletions: details?.totalDeletions ?? 0
+                })}
               </div>
             </div>
           </div>
 
           {decorations.length > 0 ? (
             <div>
-              <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">分支 / 标签</div>
+              <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">{t('colRefs')}</div>
               <div className="flex flex-wrap gap-1">
                 {decorations.map((chip, index) => (
                   <span
@@ -730,11 +740,11 @@ function CommitTab({
             <>
               <div>
                 <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
-                  父提交 ({row.parents.length})
+                  {t('parentsCount', { count: row.parents.length })}
                 </div>
                 {row.parents.length === 0 ? (
                   <div className="rounded-md border border-dashed border-[var(--border)] px-3 py-2 text-xs text-[var(--faint)]">
-                    根提交
+                    {t('rootCommit')}
                   </div>
                 ) : (
                   <div className="space-y-1">
@@ -756,20 +766,20 @@ function CommitTab({
               <div className="flex flex-wrap gap-2 pt-1">
                 <Button size="sm" variant="secondary" onClick={onGoChanges}>
                   <FileDiff className="h-3.5 w-3.5" />
-                  查看变更 ({details?.fileCount ?? 0})
+                  {t('viewChangesCount', { count: details?.fileCount ?? 0 })}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={onGoTree}>
-                  查看文件树
+                  {t('viewTree')}
                 </Button>
                 {shortHash ? (
                   <>
                     <Button size="sm" variant="ghost" onClick={() => onCheckout(shortHash)}>
                       <RotateCcw className="h-3.5 w-3.5" />
-                      签出到此节点
+                      {t('checkoutNode', { hash: '' }).replace(/\s*\(\)\s*$/, '')}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => onCreateBranch(shortHash)}>
                       <GitBranchPlus className="h-3.5 w-3.5" />
-                      新建分支
+                      {t('newBranch')}
                     </Button>
                   </>
                 ) : null}
@@ -809,13 +819,14 @@ function ChangesTab({
   onOpenFileModal: (file: StatusFile, mode: 'unstaged' | 'staged') => void
   onWorkChanged: () => Promise<void>
 }) {
+  const { language, t } = useI18n()
   if (isHistoryMode) {
     if (!row) {
       return (
         <EmptyState
           icon={<FileDiff className="h-5 w-5" />}
-          title="未选择提交"
-          description="选择左侧提交后查看变更文件与详细差异。"
+          title={t('noCommitSelected')}
+          description={t('selectCommitForChangesDesc')}
           className="h-full"
         />
       )
@@ -835,7 +846,7 @@ function ChangesTab({
         <div className="shrink-0 border-b border-[var(--border)] bg-[var(--panel-soft)]/50 px-3 py-2">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="font-medium text-[var(--muted)]">
-              变更文件 ({commitFiles.length})
+              {t('changedFilesCount', { count: commitFiles.length })}
             </span>
             <span className="tabular-nums text-[var(--faint)]">
               <span className="text-[var(--success)]">+{details?.totalAdditions ?? 0}</span>
@@ -856,8 +867,10 @@ function ChangesTab({
                 : 'text-[var(--muted)] hover:bg-[var(--panel-soft)]'
             )}
           >
-            <span>全部改动（合并视图）</span>
-            <span className="text-[10px] tabular-nums text-[var(--faint)]">{commitFiles.length} 个文件</span>
+            <span>{t('allChangesMerged')}</span>
+            <span className="text-[10px] tabular-nums text-[var(--faint)]">
+              {t('filesCount', { count: commitFiles.length })}
+            </span>
           </button>
           {commitFiles.map((file) => {
             const active = selectedCommitFile === file.path
@@ -874,7 +887,7 @@ function ChangesTab({
                 )}
               >
                 <Badge variant={statusBadgeVariant(file.status)} className="shrink-0">
-                  {file.label}
+                  {formatCommitFileLabel(file, language)}
                 </Badge>
                 <span className="min-w-0 flex-1 truncate code-font text-[11px]" title={file.path}>
                   {file.path}
@@ -885,13 +898,13 @@ function ChangesTab({
                     <span className="text-[var(--danger)]">-{file.deletions}</span>
                   </span>
                 ) : (
-                  <span className="shrink-0 text-[10px] text-[var(--faint)]">二进制</span>
+                  <span className="shrink-0 text-[10px] text-[var(--faint)]">{t('binary')}</span>
                 )}
               </button>
             )
           })}
           {commitFiles.length === 0 ? (
-            <div className="px-3 py-3 text-center text-xs text-[var(--faint)]">该提交无文件改动</div>
+            <div className="px-3 py-3 text-center text-xs text-[var(--faint)]">{t('noFileChangesInCommit')}</div>
           ) : null}
         </div>
 
@@ -926,8 +939,8 @@ function ChangesTab({
     return (
       <EmptyState
         icon={<Check className="h-5 w-5" />}
-        title="工作区没有变更"
-        description="修改、新增或暂存文件后，这里会实时列出并支持在侧栏直接预览差异。"
+        title={t('noWorkingChanges')}
+        description={t('noWorkingChangesDesc')}
         className="h-full"
       />
     )
@@ -936,7 +949,9 @@ function ChangesTab({
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--panel-soft)]/50 px-3 py-2 text-[11px]">
-        <span className="font-medium text-[var(--muted)]">工作区变更 ({workingFiles.length})</span>
+        <span className="font-medium text-[var(--muted)]">
+          {t('workingChangesCount', { count: workingFiles.length })}
+        </span>
         {activeFileObj && activeWork ? (
           <Button
             size="sm"
@@ -944,7 +959,7 @@ function ChangesTab({
             className="h-6 px-2 text-[10px]"
             onClick={() => onOpenFileModal(activeFileObj, activeWork.mode)}
           >
-            大窗对比
+            {t('openLargeDiff')}
           </Button>
         ) : null}
       </div>
@@ -983,7 +998,7 @@ function ChangesTab({
                         : 'warning'
                 }
               >
-                {file.label}
+                {formatStatusFileLabel(file, language)}
               </Badge>
             </button>
           )
@@ -1030,6 +1045,7 @@ function TreeTab({
   error?: string
   workingFiles: StatusFile[]
 }) {
+  const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() => new Set())
   const [selectedFile, setSelectedFile] = useState('')
@@ -1178,11 +1194,13 @@ function TreeTab({
       <div className="shrink-0 space-y-2 border-b border-[var(--border)] bg-[var(--panel-soft)]/50 p-3">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--muted)]">
           <span>
-            共 <strong className="tabular-nums text-[var(--text-strong)]">{fileCount}</strong> 个文件
+            {t('totalFilesPrefix')}
+            <strong className="tabular-nums text-[var(--text-strong)]">{fileCount}</strong>
+            {t('totalFilesSuffix')}
             {totalSize > 0 ? ` · ${formatBytes(totalSize)}` : ''}
           </span>
           <span className="code-font text-[10px] text-[var(--faint)]">
-            {isHistoryMode ? targetRef : '工作区'}
+            {isHistoryMode ? targetRef : t('workingArea')}
           </span>
         </div>
         <div className="relative">
@@ -1190,12 +1208,12 @@ function TreeTab({
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="过滤文件树路径…"
+            placeholder={t('filterTreePlaceholder')}
             className="h-8 pl-8 text-xs"
           />
         </div>
         {truncated ? (
-          <div className="text-[10px] text-[var(--warning)]">文件数量过多，当前展示前 15,000 个条目。</div>
+          <div className="text-[10px] text-[var(--warning)]">{t('treeTruncated')}</div>
         ) : null}
       </div>
 
@@ -1208,7 +1226,7 @@ function TreeTab({
           <div className="px-3 py-4 text-xs text-[var(--danger)]">{error}</div>
         ) : treeNodes.length === 0 ? (
           <div className="px-3 py-6 text-center text-xs text-[var(--faint)]">
-            {query ? '没有匹配的文件' : '暂无可显示的文件树'}
+            {query ? t('noMatchingFiles') : t('noTreeData')}
           </div>
         ) : (
           renderNodes(treeNodes, 0)
@@ -1219,8 +1237,8 @@ function TreeTab({
         {!selectedFile ? (
           <EmptyState
             icon={<FileText className="h-5 w-5" />}
-            title="选择文件查看内容"
-            description="点击上方文件树中的任意文件，在此预览对应版本内容。"
+            title={t('selectFileToPreview')}
+            description={t('selectFileToPreviewDesc')}
             className="flex-1"
           />
         ) : previewLoading ? (
@@ -1233,7 +1251,7 @@ function TreeTab({
           </div>
         ) : preview?.binary ? (
           <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3 text-xs text-[var(--muted)]">
-            二进制文件无法作为文本预览（{formatBytes(preview.size ?? 0)}）。
+            {t('binaryFilePreview', { size: formatBytes(preview.size ?? 0) })}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-[var(--border)] bg-[var(--panel-solid)]">
@@ -1243,7 +1261,7 @@ function TreeTab({
               </span>
               <span className="shrink-0 tabular-nums text-[var(--faint)]">
                 {formatBytes(preview?.size ?? 0)}
-                {preview?.truncated ? ' · 仅前 256 KB' : ''}
+                {preview?.truncated ? t('first256Kb') : ''}
               </span>
             </div>
             <pre className="code-font min-h-0 flex-1 overflow-auto whitespace-pre p-3 text-[11px] leading-5 text-[var(--text)]">

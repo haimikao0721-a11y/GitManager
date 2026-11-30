@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import type { RepoInfo } from '@/types/api'
 import { Button, Kbd, Tooltip } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -22,6 +23,7 @@ function driveTag(path: string): string {
 }
 
 export function TitleBar() {
+  const { t } = useI18n()
   const activePage = useAppStore((state) => state.activePage)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
@@ -128,11 +130,11 @@ export function TitleBar() {
 
   return (
     <header className="titlebar-drag relative z-40 flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-3.5">
-      <Tooltip content={sidebarCollapsed ? '展开左侧栏 (Ctrl+B)' : '收起左侧栏 (Ctrl+B)'} side="bottom">
+      <Tooltip content={sidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')} side="bottom">
         <Button
           variant="ghost"
           size="icon"
-          aria-label={sidebarCollapsed ? '展开左侧栏' : '收起左侧栏'}
+          aria-label={sidebarCollapsed ? t('expandSidebarAria') : t('collapseSidebarAria')}
           className="titlebar-no-drag h-7 w-7 shrink-0 text-[var(--muted)] hover:text-[var(--text-strong)]"
           onClick={toggleSidebar}
         >
@@ -159,10 +161,10 @@ export function TitleBar() {
                 const isWorkspaceTab = isSelected && activePage === 'workspace'
                 const branchLabel =
                   isSelected && status
-                    ? status.branch || '游离 HEAD'
+                    ? status.branch || t('detachedHead')
                     : item.detached
-                      ? '游离 HEAD'
-                      : item.branch || '游离 HEAD'
+                      ? t('detachedHead')
+                      : item.branch || t('detachedHead')
                 const hasConflicts = isSelected && status ? status.hasConflicts : item.hasConflicts
                 const dirty = isSelected && status ? status.files.length > 0 : item.dirty
                 const ahead = isSelected && status ? status.ahead : item.ahead
@@ -181,7 +183,7 @@ export function TitleBar() {
                         void closeRepoTab(item.path)
                       }
                     }}
-                    title={`${item.name} (${branchLabel})\n${item.path}\n快捷键：Alt+[ / Alt+] 切换视窗`}
+                    title={t('tabTitleHint', { name: item.name, branch: branchLabel, path: item.path })}
                     className={cn(
                       'titlebar-no-drag focus-ring group relative flex h-7 max-w-[220px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors',
                       isWorkspaceTab
@@ -216,7 +218,7 @@ export function TitleBar() {
                     {canClose ? (
                       <span
                         role="button"
-                        aria-label={`关闭 ${item.name}`}
+                        aria-label={t('closeTabAria', { name: item.name })}
                         onClick={(event) => {
                           event.stopPropagation()
                           void closeRepoTab(item.path)
@@ -234,12 +236,12 @@ export function TitleBar() {
               })}
             </div>
 
-            <Tooltip content="打开或切换其他仓库视窗" side="bottom">
+            <Tooltip content={t('openOtherRepoTooltip')} side="bottom">
               <Button
                 ref={pickerBtnRef}
                 variant="ghost"
                 size="icon"
-                aria-label="打开其他仓库视窗"
+                aria-label={t('openOtherRepoAria')}
                 aria-expanded={pickerOpen}
                 className={cn(
                   'titlebar-no-drag h-7 w-7 shrink-0 text-[var(--muted)] hover:text-[var(--text-strong)]',
@@ -253,7 +255,7 @@ export function TitleBar() {
           </>
         ) : (
           <span className="text-xs text-[var(--faint)]">
-            {loading.scan ? '正在扫描仓库…' : '未发现仓库'}
+            {loading.scan ? t('scanningRepos') : t('noReposFound')}
           </span>
         )}
       </div>
@@ -266,10 +268,10 @@ export function TitleBar() {
           onClick={() => setPaletteOpen(true)}
         >
           <Search className="h-3.5 w-3.5" />
-          <span>快速跳转</span>
+          <span>{t('quickJump')}</span>
           <Kbd>Ctrl+K</Kbd>
         </Button>
-        <Tooltip content="扫描仓库">
+        <Tooltip content={t('scanRepos')}>
           <Button
             variant="ghost"
             size="icon"
@@ -280,7 +282,7 @@ export function TitleBar() {
             {!loading.scan ? <RefreshCw className="h-3.5 w-3.5" /> : null}
           </Button>
         </Tooltip>
-        <Tooltip content="退出">
+        <Tooltip content={t('quit')}>
           <Button
             variant="ghost"
             size="icon"
@@ -305,13 +307,13 @@ export function TitleBar() {
                   ref={pickerInputRef}
                   value={pickerQuery}
                   onChange={(event) => setPickerQuery(event.target.value)}
-                  placeholder="搜索并打开仓库视窗…"
+                  placeholder={t('searchRepoWindowPlaceholder')}
                   className="focus-ring h-7 w-full rounded-md border border-[var(--border)] bg-[var(--input-bg)] pl-6 pr-6 text-xs text-[var(--text)] placeholder:text-[var(--faint)]"
                 />
                 {pickerQuery ? (
                   <button
                     type="button"
-                    aria-label="清空"
+                    aria-label={t('clearInput')}
                     onClick={() => setPickerQuery('')}
                     className="absolute right-1.5 text-[var(--faint)] hover:text-[var(--text)]"
                   >
@@ -322,7 +324,7 @@ export function TitleBar() {
 
               <div className="max-h-[280px] space-y-0.5 overflow-y-auto">
                 {filteredPickerRepos.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-[var(--faint)]">没有匹配的仓库</div>
+                  <div className="py-5 text-center text-xs text-[var(--faint)]">{t('noMatchingRepos')}</div>
                 ) : (
                   filteredPickerRepos.map((item) => {
                     const isOpen = openTabRepos.some((tab) => tab.path === item.path)
@@ -357,7 +359,7 @@ export function TitleBar() {
                             ) : null}
                           </div>
                           <div className="truncate text-[10.5px] text-[var(--faint)]">
-                            {item.detached ? '游离 HEAD' : item.branch || '无分支'}
+                            {item.detached ? t('detachedHead') : item.branch || t('noBranch')}
                           </div>
                         </div>
                         {isOpen ? (

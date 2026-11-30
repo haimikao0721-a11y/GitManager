@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, FileDiff } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n } from '@/lib/i18n'
 import type { DiffResult } from '@/types/api'
 import { Button, EmptyState, Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -81,6 +82,7 @@ export function DiffView({
   className,
   onChanged
 }: DiffViewProps) {
+  const { t } = useI18n()
   const toast = useAppStore((state) => state.toast)
   const [mode, setMode] = useState<DiffMode>(
     initialMode ?? (unstagedAvailable ? 'unstaged' : 'staged')
@@ -146,13 +148,13 @@ export function DiffView({
         cached: true,
         reverse: mode === 'staged'
       })
-      toast('success', mode === 'staged' ? '已取消暂存此段' : '已暂存此段')
+      toast('success', t(mode === 'staged' ? 'unstageHunkSuccess' : 'stageHunkSuccess'))
       await load()
       await onChanged?.()
     } catch (cause) {
       toast(
         'error',
-        mode === 'staged' ? '取消暂存失败' : '暂存失败',
+        t(mode === 'staged' ? 'unstageHunkFail' : 'stageHunkFail'),
         cause instanceof Error ? cause.message : String(cause)
       )
     } finally {
@@ -173,7 +175,11 @@ export function DiffView({
             className="code-font truncate text-xs text-[var(--text)]"
             title={commitFile || file || commit || (stash !== undefined ? `stash@{${stash}}` : '')}
           >
-            {commitFile || file || (stash !== undefined ? `stash@{${stash}}` : `提交 ${commit?.slice(0, 12)}`)}
+            {commitFile ||
+              file ||
+              (stash !== undefined
+                ? `stash@{${stash}}`
+                : t('commitPrefix', { hash: commit?.slice(0, 12) ?? '' }))}
           </span>
           {!commit && stash === undefined ? (
             <div className="inline-flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-0.5">
@@ -189,7 +195,7 @@ export function DiffView({
                   !unstagedAvailable && 'cursor-not-allowed opacity-40'
                 )}
               >
-                未暂存
+                {t('unstaged')}
               </button>
               <button
                 type="button"
@@ -203,15 +209,15 @@ export function DiffView({
                   !stagedAvailable && 'cursor-not-allowed opacity-40'
                 )}
               >
-                已暂存
+                {t('staged')}
               </button>
             </div>
           ) : null}
         </div>
         <div className="flex items-center gap-2 text-[11px] text-[var(--faint)]">
-          {diff ? <span className="tabular-nums">{lines} 行</span> : null}
+          {diff ? <span className="tabular-nums">{t('linesCount', { count: lines })}</span> : null}
           <Button size="sm" variant="ghost" onClick={() => void load()} loading={loading}>
-            重新加载
+            {t('reload')}
           </Button>
         </div>
       </div>
@@ -230,27 +236,23 @@ export function DiffView({
           icon={<FileDiff className="h-5 w-5" />}
           title={
             stash !== undefined
-              ? '该储藏没有可显示的代码差异'
+              ? t('stashNoDiffTitle')
               : mode === 'staged'
-                ? '暂无已暂存改动'
-                : '暂无未暂存改动'
+                ? t('noStagedChangesTitle')
+                : t('noUnstagedChangesTitle')
           }
-          description={
-            stash !== undefined
-              ? '可能只包含未跟踪文件，或暂存内容已与当前工作区一致。'
-              : '如果这是未跟踪文件，请先暂存后再查看差异。'
-          }
+          description={stash !== undefined ? t('stashNoDiffDesc') : t('untrackedHintDesc')}
           className="flex-1"
         />
       ) : binary ? (
         <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-3 text-xs text-[var(--muted)]">
-          二进制文件差异无法以文本显示。
+          {t('binaryDiffUnsupported')}
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto rounded-md border border-[var(--border)] bg-[var(--panel-solid)]">
           {tooLarge ? (
             <div className="border-b border-[var(--border)] bg-[var(--warning-soft)] px-3 py-2 text-[11px] text-[var(--warning)]">
-              差异较大，已显示前 5000 行。
+              {t('diffTruncated')}
             </div>
           ) : null}
           <div className="code-font min-w-max text-[11px] leading-5">
@@ -272,12 +274,12 @@ export function DiffView({
                         {canPatch ? (
                           <button
                             type="button"
-                            title={mode === 'staged' ? '取消暂存此段' : '只暂存此段'}
+                            title={t(mode === 'staged' ? 'unstageHunkTitle' : 'stageHunkTitle')}
                             disabled={Boolean(busyHunk)}
                             onClick={() => void stageHunk(section, hunk)}
                             className="focus-ring h-6 shrink-0 rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 text-[10px] font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] disabled:opacity-50"
                           >
-                            {busyHunk ? '处理中…' : mode === 'staged' ? '取消暂存' : '暂存此段'}
+                            {busyHunk ? t('processing') : t(mode === 'staged' ? 'unstage' : 'stageHunk')}
                           </button>
                         ) : null}
                       </div>
@@ -288,7 +290,7 @@ export function DiffView({
               </div>
             ))}
             {sections.length > 240 ? (
-              <div className="px-3 py-2 text-[var(--faint)]">仅显示前 240 个文件。</div>
+              <div className="px-3 py-2 text-[var(--faint)]">{t('filesTruncated')}</div>
             ) : null}
           </div>
         </div>

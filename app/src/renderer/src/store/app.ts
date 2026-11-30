@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { applyLanguage, normalizeLanguage, tStatic } from '@/lib/i18n'
 import type {
   Account,
   AppConfig,
@@ -246,7 +247,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     set((state) => ({ loading: { ...state.loading, [key]: value } }))
   }
 
-  const fail = (error: unknown, title = '操作失败'): void => {
+  const fail = (error: unknown, title = tStatic('opFailed')): void => {
     get().toast('error', title, errorMessage(error))
   }
 
@@ -259,7 +260,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   const requireRepo = (): string | null => {
     const path = get().selectedRepoPath
     if (!path) {
-      get().toast('info', '先选择一个仓库')
+      get().toast('info', tStatic('selectRepoFirst'))
       return null
     }
     return path
@@ -285,7 +286,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     const path = requireRepo()
     if (!path) return false
     if (get().loading.mutation) {
-      get().toast('info', '上一个 Git 操作还在进行，请稍候')
+      get().toast('info', tStatic('gitOpBusy'))
       return false
     }
     setLoading('mutation', true)
@@ -311,7 +312,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           // Keep the original Git error if lock diagnostics fail.
         }
       }
-      fail(error, successTitle + '失败')
+      fail(error, tStatic('opFailedSuffix', { title: successTitle }))
       return false
     } finally {
       setLoading('mutation', false)
@@ -392,18 +393,26 @@ export const useAppStore = create<AppState>()((set, get) => {
           call<{ config: AppConfig }>('config.get'),
           window.api.getVersion()
         ])
+        const normalizedConfig: AppConfig = {
+          ...configPayload.config,
+          settings: {
+            ...configPayload.config.settings,
+            language: normalizeLanguage(configPayload.config.settings.language)
+          }
+        }
         set({
           system,
-          config: configPayload.config,
+          config: normalizedConfig,
           version,
           bootError: ''
         })
-        applyTheme(configPayload.config.settings.theme)
+        applyTheme(normalizedConfig.settings.theme)
+        applyLanguage(normalizedConfig.settings.language)
         const first = get().repos[0]
         if (!get().selectedRepoPath && first) set({ selectedRepoPath: first.path })
       } catch (error) {
         set({ bootError: errorMessage(error) })
-        fail(error, '初始化失败')
+        fail(error, tStatic('initFailed'))
       } finally {
         setLoading('bootstrap', false)
       }
@@ -431,10 +440,18 @@ export const useAppStore = create<AppState>()((set, get) => {
     refreshConfig: async () => {
       try {
         const payload = await call<{ config: AppConfig }>('config.get')
-        set({ config: payload.config })
-        applyTheme(payload.config.settings.theme)
+        const normalizedConfig: AppConfig = {
+          ...payload.config,
+          settings: {
+            ...payload.config.settings,
+            language: normalizeLanguage(payload.config.settings.language)
+          }
+        }
+        set({ config: normalizedConfig })
+        applyTheme(normalizedConfig.settings.theme)
+        applyLanguage(normalizedConfig.settings.language)
       } catch (error) {
-        fail(error, '读取配置失败')
+        fail(error, tStatic('readConfigFailed'))
       }
     },
 
@@ -445,10 +462,10 @@ export const useAppStore = create<AppState>()((set, get) => {
           makeDefault
         })
         set({ config: payload.config })
-        get().toast('success', account.id ? '账号已更新' : '账号已创建')
+        get().toast('success', tStatic(account.id ? 'accountUpdated' : 'accountCreated'))
         return true
       } catch (error) {
-        fail(error, '保存账号失败')
+        fail(error, tStatic('saveAccountFailed'))
         return false
       }
     },
@@ -457,9 +474,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const payload = await call<{ config: AppConfig }>('accounts.delete', { id })
         set({ config: payload.config })
-        get().toast('success', '账号已删除')
+        get().toast('success', tStatic('accountDeleted'))
       } catch (error) {
-        fail(error, '删除账号失败')
+        fail(error, tStatic('deleteAccountFailed'))
       }
     },
 
@@ -467,9 +484,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const payload = await call<{ config: AppConfig }>('accounts.setDefault', { id })
         set({ config: payload.config })
-        get().toast('success', '默认账号已切换')
+        get().toast('success', tStatic('defaultAccountSwitched'))
       } catch (error) {
-        fail(error, '设置默认账号失败')
+        fail(error, tStatic('setDefaultAccountFailed'))
       }
     },
 
@@ -482,11 +499,20 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       set({ config: next })
       if (patch.theme) applyTheme(patch.theme)
+      if (patch.language) applyLanguage(patch.language)
       try {
         const payload = await call<{ config: AppConfig }>('config.save', { config: next })
-        set({ config: payload.config })
+        set({
+          config: {
+            ...payload.config,
+            settings: {
+              ...payload.config.settings,
+              language: normalizeLanguage(payload.config.settings.language)
+            }
+          }
+        })
       } catch (error) {
-        fail(error, '保存设置失败')
+        fail(error, tStatic('saveSettingsFailed'))
       }
     },
 
@@ -500,7 +526,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         set({ config: payload.config })
         await get().scanRepos(roots)
       } catch (error) {
-        fail(error, '保存扫描目录失败')
+        fail(error, tStatic('saveScanRootsFailed'))
       }
     },
 
@@ -526,9 +552,9 @@ export const useAppStore = create<AppState>()((set, get) => {
             selectedRepoPath: nextSelected
           }
         })
-        get().toast('success', `扫描完成，找到 ${result.count} 个仓库`)
+        get().toast('success', tStatic('scanDone', { count: result.count }))
       } catch (error) {
-        fail(error, '扫描仓库失败')
+        fail(error, tStatic('scanFailed'))
       } finally {
         setLoading('scan', false)
       }
@@ -651,7 +677,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         })
         if (options.history) await get().refreshHistory()
       } catch (error) {
-        if (get().selectedRepoPath === path) fail(error, '读取仓库状态失败')
+        if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
       } finally {
         if (get().selectedRepoPath === path) setLoading('repo', false)
       }
@@ -677,7 +703,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             nextFilter === 'current' && !history.current ? 'all' : nextFilter
         })
       } catch (error) {
-        if (get().selectedRepoPath === path) fail(error, '读取提交历史失败')
+        if (get().selectedRepoPath === path) fail(error, tStatic('readHistoryFailed'))
       } finally {
         if (get().selectedRepoPath === path) setLoading('history', false)
       }
@@ -699,7 +725,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         await get().refreshRepo({ history: pending.options.history })
         if (pending.options.refreshInfo !== false) await refreshSelectedInfo()
       } catch (error) {
-        fail(error, '清理锁后重试失败')
+        fail(error, tStatic('clearLockRetryFailed'))
         try {
           const lock = await call<RepoLockStatus>('repo.lockStatus', { path: pending.path })
           if (lock.exists || !lock.writable) {
@@ -721,12 +747,12 @@ export const useAppStore = create<AppState>()((set, get) => {
       setLoading('mutation', true)
       try {
         await call('repo.switchAccount', { path, accountId, protocol })
-        get().toast('success', '账户已切换')
+        get().toast('success', tStatic('accountSwitched'))
         await refreshSelectedInfo()
         await get().refreshRepo()
         return true
       } catch (error) {
-        fail(error, '切换账户失败')
+        fail(error, tStatic('switchAccountFailed'))
         return false
       } finally {
         setLoading('mutation', false)
@@ -735,7 +761,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     switchAccounts: async (paths, accountId, protocol) => {
       if (paths.length === 0) {
-        get().toast('info', '先选择要切换的仓库')
+        get().toast('info', tStatic('selectReposToSwitch'))
         return { success: 0, failed: 0 }
       }
       setLoading('mutation', true)
@@ -751,10 +777,10 @@ export const useAppStore = create<AppState>()((set, get) => {
         }
       }
       if (success > 0) {
-        get().toast('success', `已切换 ${success} 个仓库的账户`)
+        get().toast('success', tStatic('batchSwitchSuccess', { count: success }))
       }
       if (failures.length > 0) {
-        get().toast('error', `${failures.length} 个仓库切换失败`, failures.join('\n'))
+        get().toast('error', tStatic('batchSwitchFailed', { count: failures.length }), failures.join('\n'))
       }
       if (paths.includes(get().selectedRepoPath)) {
         await refreshSelectedInfo()
@@ -770,94 +796,100 @@ export const useAppStore = create<AppState>()((set, get) => {
       setLoading('mutation', true)
       try {
         await call('repo.fetch', { path })
-        get().toast('success', '远程分支已更新')
+        get().toast('success', tStatic('fetchDone'))
         await get().refreshRepo()
         if (get().activePage === 'workspace') {
           await get().refreshHistory()
         }
       } catch (error) {
-        fail(error, '获取远程失败')
+        fail(error, tStatic('fetchFailed'))
       } finally {
         setLoading('mutation', false)
       }
     },
 
     pullRepo: async () => {
-      await runRepoMutation('repo.pull', {}, '拉取完成', { history: true })
+      await runRepoMutation('repo.pull', {}, tStatic('pullDone'), { history: true })
     },
 
     pushRepo: async () => {
-      await runRepoMutation('repo.push', {}, '推送完成', {
+      await runRepoMutation('repo.push', {}, tStatic('pushDone'), {
         history: get().activePage === 'workspace'
       })
     },
 
     stageFiles: async (paths) => {
-      await runRepoMutation('repo.stage', { paths: paths ?? [] }, '已暂存')
+      await runRepoMutation('repo.stage', { paths: paths ?? [] }, tStatic('stageDone'))
     },
 
     unstageFiles: async (paths) => {
-      await runRepoMutation('repo.unstage', { paths: paths ?? [] }, '已取消暂存')
+      await runRepoMutation('repo.unstage', { paths: paths ?? [] }, tStatic('unstageDone'))
     },
 
     discardFiles: async (files) => {
-      await runRepoMutation('repo.discard', { files }, '已丢弃修改')
+      await runRepoMutation('repo.discard', { files }, tStatic('discardDone'))
     },
 
     commit: async (message, amend = false) => {
-      return runRepoMutation('repo.commit', { message, amend }, '提交成功', {
+      return runRepoMutation('repo.commit', { message, amend }, tStatic('commitDone'), {
         history: get().activePage === 'workspace'
       })
     },
 
     stashPush: async (message, includeUntracked) => {
-      await runRepoMutation('repo.stash.push', { message, includeUntracked }, '已保存储藏')
+      await runRepoMutation('repo.stash.push', { message, includeUntracked }, tStatic('stashPushDone'))
     },
 
     stashAction: async (action, index) => {
-      const actionLabel =
-        action === 'apply' ? '应用储藏完成' : action === 'pop' ? '弹出储藏完成' : '删除储藏完成'
-      await runRepoMutation(`repo.stash.${action}`, { index }, actionLabel)
+      const actionKey =
+        action === 'apply' ? 'stashApplyDone' : action === 'pop' ? 'stashPopDone' : 'stashDropDone'
+      await runRepoMutation(`repo.stash.${action}`, { index }, tStatic(actionKey))
     },
 
     createBranch: async (name, base, switchTo) => {
-      return runRepoMutation('repo.branch.create', { name, base, switch: switchTo }, '分支已创建', {
-        history: get().activePage === 'workspace'
-      })
+      return runRepoMutation(
+        'repo.branch.create',
+        { name, base, switch: switchTo },
+        tStatic('branchCreated'),
+        { history: get().activePage === 'workspace' }
+      )
     },
 
     switchBranch: async (name) => {
-      return runRepoMutation('repo.branch.switch', { name }, '分支已切换', {
+      return runRepoMutation('repo.branch.switch', { name }, tStatic('branchSwitched'), {
         history: get().activePage === 'workspace'
       })
     },
 
     deleteBranch: async (name, force) => {
-      return runRepoMutation('repo.branch.delete', { name, force }, '分支已删除', {
+      return runRepoMutation('repo.branch.delete', { name, force }, tStatic('branchDeleted'), {
         history: get().activePage === 'workspace'
       })
     },
 
     checkoutTarget: async (target) => {
-      return runRepoMutation('repo.checkout', { target }, `已签出到 ${target}`, {
-        history: get().activePage === 'workspace'
-      })
+      return runRepoMutation(
+        'repo.checkout',
+        { target },
+        tStatic('checkedOutTarget', { target }),
+        { history: get().activePage === 'workspace' }
+      )
     },
 
     resolveConflict: async (file, side) => {
-      await runRepoMutation('repo.conflict.resolve', { file, side }, '冲突已标记为已解决')
+      await runRepoMutation('repo.conflict.resolve', { file, side }, tStatic('conflictResolved'))
     },
 
     initRepo: async (path, remoteUrl) => {
       setLoading('mutation', true)
       try {
         const repo = await call<RepoInfo>('repo.init', { path, remoteUrl })
-        get().toast('success', '仓库已初始化')
+        get().toast('success', tStatic('repoInited'))
         await get().scanRepos()
         await get().selectRepo(repo.path)
         return true
       } catch (error) {
-        fail(error, '初始化仓库失败')
+        fail(error, tStatic('repoInitFailed'))
         return false
       } finally {
         setLoading('mutation', false)
@@ -870,7 +902,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         const result = await call<{ credentials: Credential[] }>('credentials.list')
         set({ credentials: result.credentials })
       } catch (error) {
-        fail(error, '读取凭据失败')
+        fail(error, tStatic('readCredsFailed'))
       } finally {
         setLoading('credentials', false)
       }
@@ -885,17 +917,17 @@ export const useAppStore = create<AppState>()((set, get) => {
           )
         }))
       } catch (error) {
-        fail(error, '读取凭据内容失败')
+        fail(error, tStatic('readCredSecretFailed'))
       }
     },
 
     deleteCredential: async (target) => {
       try {
         await call('credentials.delete', { target })
-        get().toast('success', '凭据已删除')
+        get().toast('success', tStatic('credDeleted'))
         await get().loadCredentials()
       } catch (error) {
-        fail(error, '删除凭据失败')
+        fail(error, tStatic('deleteCredFailed'))
       }
     },
 
@@ -903,9 +935,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const result = await call<{ credentials: Credential[] }>('credentials.clearGithub')
         set({ credentials: result.credentials })
-        get().toast('success', 'GitHub 凭据已清除')
+        get().toast('success', tStatic('clearGithubDone'))
       } catch (error) {
-        fail(error, '清除 GitHub 凭据失败')
+        fail(error, tStatic('clearGithubFailed'))
       }
     },
 
@@ -913,11 +945,11 @@ export const useAppStore = create<AppState>()((set, get) => {
       setLoading('credentials', true)
       try {
         await call('system.clearBinding')
-        get().toast('success', '本机 Git 绑定已清除')
+        get().toast('success', tStatic('clearBindingDone'))
         await get().loadCredentials()
         await get().loadProxies()
       } catch (error) {
-        fail(error, '清除本机绑定失败')
+        fail(error, tStatic('clearBindingFailed'))
       } finally {
         setLoading('credentials', false)
       }
@@ -926,10 +958,10 @@ export const useAppStore = create<AppState>()((set, get) => {
     storeCredential: async (target, userName, secret) => {
       try {
         await call('credentials.store', { target, userName, secret })
-        get().toast('success', '凭据已保存')
+        get().toast('success', tStatic('credSaved'))
         await get().loadCredentials()
       } catch (error) {
-        fail(error, '保存凭据失败')
+        fail(error, tStatic('saveCredFailed'))
       }
     },
 
@@ -942,7 +974,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         ])
         set({ gitProxy: git, systemProxy: system })
       } catch (error) {
-        fail(error, '读取代理设置失败')
+        fail(error, tStatic('readProxiesFailed'))
       } finally {
         setLoading('proxies', false)
       }
@@ -952,9 +984,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const result = await call<GitProxyState>('proxy.git.set', { url })
         set({ gitProxy: result })
-        get().toast('success', 'Git 代理已保存')
+        get().toast('success', tStatic('gitProxySaved'))
       } catch (error) {
-        fail(error, '设置 Git 代理失败')
+        fail(error, tStatic('setGitProxyFailed'))
       }
     },
 
@@ -962,9 +994,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const result = await call<GitProxyState>('proxy.git.clear')
         set({ gitProxy: result })
-        get().toast('success', 'Git 代理已清除')
+        get().toast('success', tStatic('gitProxyCleared'))
       } catch (error) {
-        fail(error, '清除 Git 代理失败')
+        fail(error, tStatic('clearGitProxyFailed'))
       }
     },
 
@@ -972,9 +1004,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const result = await call<SystemProxyState>('proxy.system.set', { server })
         set({ systemProxy: result })
-        get().toast('success', '系统代理已保存')
+        get().toast('success', tStatic('systemProxySaved'))
       } catch (error) {
-        fail(error, '设置系统代理失败')
+        fail(error, tStatic('setSystemProxyFailed'))
       }
     },
 
@@ -982,9 +1014,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       try {
         const result = await call<SystemProxyState>('proxy.system.clear')
         set({ systemProxy: result })
-        get().toast('success', '系统代理已清除')
+        get().toast('success', tStatic('systemProxyCleared'))
       } catch (error) {
-        fail(error, '清除系统代理失败')
+        fail(error, tStatic('clearSystemProxyFailed'))
       }
     },
 
@@ -994,7 +1026,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         const ssh = await call<SshInfo>('ssh.list')
         set({ ssh })
       } catch (error) {
-        fail(error, '读取 SSH 信息失败')
+        fail(error, tStatic('readSshFailed'))
       } finally {
         setLoading('ssh', false)
       }
@@ -1008,11 +1040,11 @@ export const useAppStore = create<AppState>()((set, get) => {
           comment,
           overwrite
         })
-        get().toast('success', 'SSH 密钥已生成')
+        get().toast('success', tStatic('sshKeyGenerated'))
         await get().loadSsh()
         return result
       } catch (error) {
-        fail(error, '生成 SSH 密钥失败')
+        fail(error, tStatic('sshKeyGenFailed'))
         return null
       } finally {
         setLoading('ssh', false)
@@ -1022,11 +1054,11 @@ export const useAppStore = create<AppState>()((set, get) => {
     saveSshConfig: async (host, hostName, user, identityFile) => {
       try {
         await call('ssh.config.upsert', { host, hostName, user, identityFile })
-        get().toast('success', 'SSH 配置已写入')
+        get().toast('success', tStatic('sshConfigSaved'))
         await get().loadSsh()
         return true
       } catch (error) {
-        fail(error, '写入 SSH 配置失败')
+        fail(error, tStatic('sshConfigSaveFailed'))
         return false
       }
     },
@@ -1036,12 +1068,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         const result = await call<{ success: boolean; output: string }>('ssh.test', { host })
         get().toast(
           result.success ? 'success' : 'error',
-          result.success ? 'SSH 连接成功' : 'SSH 连接失败',
+          tStatic(result.success ? 'sshConnected' : 'sshConnectFailed'),
           result.output
         )
         return result
       } catch (error) {
-        fail(error, 'SSH 连接测试失败')
+        fail(error, tStatic('sshTestFailed'))
         return null
       }
     },
@@ -1050,10 +1082,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       setLoading('github', true)
       try {
         const user = await call<GitHubUser>('github.test', { token })
-        get().toast('success', `GitHub 已连接：${user.login}`)
+        get().toast('success', tStatic('githubConnected', { login: user.login }))
         return user
       } catch (error) {
-        fail(error, 'GitHub 连接失败')
+        fail(error, tStatic('githubConnectFailed'))
         return null
       } finally {
         setLoading('github', false)
@@ -1066,7 +1098,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         const result = await call<{ repos: GitHubRepo[] }>('github.listRepos', { token })
         return result.repos
       } catch (error) {
-        fail(error, '读取 GitHub 仓库失败')
+        fail(error, tStatic('listGithubReposFailed'))
         return []
       } finally {
         setLoading('github', false)
@@ -1077,10 +1109,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       setLoading('github', true)
       try {
         const repo = await call<GitHubRepo>('github.createRepo', params)
-        get().toast('success', `GitHub 仓库已创建：${repo.fullName}`)
+        get().toast('success', tStatic('githubRepoCreated', { name: repo.fullName }))
         return repo
       } catch (error) {
-        fail(error, '创建 GitHub 仓库失败')
+        fail(error, tStatic('createGithubRepoFailed'))
         return null
       } finally {
         setLoading('github', false)
