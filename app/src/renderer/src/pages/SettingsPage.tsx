@@ -34,6 +34,7 @@ import {
   Tooltip
 } from '@/components/ui'
 import { cn, copyText, shortPath } from '@/lib/utils'
+import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 
 interface ConfirmState {
   title: string
@@ -288,6 +289,8 @@ export function SettingsPage() {
               </div>
             </div>
           </Card>
+
+          <TerminalAppearanceSettings />
 
           <Card className="p-4">
             <SectionTitle

@@ -4,6 +4,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { TerminalPane } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
+import { resolveOpaqueTerminalChrome } from '@/lib/appearance'
 import { cn, shortPath } from '@/lib/utils'
 
 const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalAutoShell' }> = [
@@ -30,6 +31,14 @@ export function TerminalPage({ active }: { active: boolean }) {
   const [shell, setShell] = useState('auto')
   const autoCreatedRepos = useRef<Set<string>>(new Set())
   const cleanupDone = useRef(false)
+  const terminalChrome = useMemo(
+    () =>
+      resolveOpaqueTerminalChrome(
+        config?.settings.theme ?? 'dark',
+        config?.settings.appearance
+      ),
+    [config?.settings.appearance, config?.settings.theme]
+  )
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const repoTabs = useMemo(
@@ -67,7 +76,10 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   if (!repo) {
     return (
-      <div className="flex h-full items-center justify-center">
+      <div
+        className="flex h-full items-center justify-center bg-[var(--panel-solid)]"
+        style={terminalChrome}
+      >
         <EmptyState
           icon={<TerminalIcon className="h-5 w-5" />}
           title={t('terminalNoRepoTitle')}
@@ -83,7 +95,10 @@ export function TerminalPage({ active }: { active: boolean }) {
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-[var(--panel-solid)]">
+    <div
+      className="flex h-full min-w-0 flex-col overflow-hidden bg-[var(--panel-solid)]"
+      style={terminalChrome}
+    >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">

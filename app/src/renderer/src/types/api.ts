@@ -45,6 +45,16 @@ export interface Account {
   isDefault: boolean
 }
 
+export interface TerminalAppearanceSettings {
+  fontFamily: string
+  fontSize: number
+  lineHeight: number
+  foreground: string
+  background: string
+  cursor: string
+  selectionBackground: string
+}
+
 export interface Settings {
   theme: Theme
   language: Language
@@ -53,6 +63,7 @@ export interface Settings {
   terminal: string
   terminalLimit: number
   historyLimit: number
+  terminalAppearance?: TerminalAppearanceSettings
   appearance?: AppearanceSettings
   themeCombos?: ThemeCombo[]
 }

@@ -1,0 +1,81 @@
+import type { ITheme } from '@xterm/xterm'
+import type { TerminalAppearanceSettings, Theme } from '@/types/api'
+import { normalizeHex } from '@/lib/appearance'
+import { terminalTheme } from '@/lib/terminalTheme'
+
+export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
+  fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
+  fontSize: 13,
+  lineHeight: 1.2,
+  foreground: '',
+  background: '',
+  cursor: '',
+  selectionBackground: ''
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min
+  return Math.max(min, Math.min(max, value))
+}
+
+function isLightColor(hex: string): boolean {
+  const normalized = normalizeHex(hex)
+  if (!normalized) return false
+  const r = parseInt(normalized.slice(1, 3), 16) / 255
+  const g = parseInt(normalized.slice(3, 5), 16) / 255
+  const b = parseInt(normalized.slice(5, 7), 16) / 255
+  const channel = (value: number) =>
+    value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b) > 0.42
+}
+
+export function normalizeTerminalAppearance(
+  raw?: Partial<TerminalAppearanceSettings> | null
+): TerminalAppearanceSettings {
+  const fontFamily = (raw?.fontFamily ?? '').trim() || DEFAULT_TERMINAL_APPEARANCE.fontFamily
+  return {
+    fontFamily,
+    fontSize: clamp(
+      Math.round(raw?.fontSize ?? DEFAULT_TERMINAL_APPEARANCE.fontSize),
+      8,
+      32
+    ),
+    lineHeight:
+      Math.round(
+        clamp(raw?.lineHeight ?? DEFAULT_TERMINAL_APPEARANCE.lineHeight, 1, 2) * 100
+      ) / 100,
+    foreground: normalizeHex(raw?.foreground),
+    background: normalizeHex(raw?.background),
+    cursor: normalizeHex(raw?.cursor),
+    selectionBackground: normalizeHex(raw?.selectionBackground)
+  }
+}
+
+export function terminalAppearanceIsDefault(
+  appearance?: Partial<TerminalAppearanceSettings> | null
+): boolean {
+  const normalized = normalizeTerminalAppearance(appearance)
+  return (Object.keys(DEFAULT_TERMINAL_APPEARANCE) as Array<keyof TerminalAppearanceSettings>).every(
+    (key) => normalized[key] === DEFAULT_TERMINAL_APPEARANCE[key]
+  )
+}
+
+export function resolveTerminalTheme(
+  appearance: TerminalAppearanceSettings,
+  theme: Theme
+): ITheme {
+  const base = terminalTheme(theme)
+  const background = appearance.background || base.background || '#0f1013'
+  const palette = appearance.background
+    ? terminalTheme(isLightColor(background) ? 'light' : 'dark')
+    : base
+  return {
+    ...palette,
+    background,
+    foreground: appearance.foreground || palette.foreground || '#d4d7dd',
+    cursor: appearance.cursor || palette.cursor || '#ffffff',
+    cursorAccent: background,
+    selectionBackground:
+      appearance.selectionBackground || palette.selectionBackground || '#3e424d'
+  }
+}
