@@ -195,9 +195,21 @@ AppearanceSettings AppearanceSettings::FromJson(const json& value) {
 
 void AppearanceSettings::Normalize() {
     backgroundImage = Trim(backgroundImage);
-    if (backgroundImage.find("..") != std::string::npos ||
-        backgroundImage.find('/') != std::string::npos ||
-        backgroundImage.find('\\') != std::string::npos) {
+    const std::string lowerBackground = ToLower(backgroundImage);
+    const bool remote =
+        lowerBackground.rfind("http://", 0) == 0 || lowerBackground.rfind("https://", 0) == 0;
+    if (remote) {
+        bool invalid = backgroundImage.size() > 2048;
+        for (char ch : backgroundImage) {
+            if (static_cast<unsigned char>(ch) < 0x20) {
+                invalid = true;
+                break;
+            }
+        }
+        if (invalid) backgroundImage.clear();
+    } else if (backgroundImage.find("..") != std::string::npos ||
+               backgroundImage.find('/') != std::string::npos ||
+               backgroundImage.find('\\') != std::string::npos) {
         if (backgroundImage.rfind("preset:", 0) != 0) backgroundImage.clear();
     }
     backgroundOpacity = ClampInt(backgroundOpacity, 0, 100);

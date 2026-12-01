@@ -625,32 +625,91 @@ export function resolveOpaqueTerminalChrome(
   }
 }
 
+export type BackgroundKind = 'image' | 'video' | 'web'
+
+export interface ResolvedBackground {
+  active: boolean
+  kind: BackgroundKind
+  url: string
+  imageStyle: CSSProperties
+  mediaStyle: CSSProperties
+  overlayStyle: CSSProperties
+}
+
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.ogv', '.ogg'])
+const IMAGE_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.bmp',
+  '.svg',
+  '.avif'
+])
+
+export function isRemoteBackground(source: string): boolean {
+  const lower = source.toLowerCase()
+  return lower.startsWith('http://') || lower.startsWith('https://')
+}
+
+export function backgroundKind(source: string): BackgroundKind {
+  if (!source || source.startsWith('preset:')) return 'image'
+  let path = source
+  if (isRemoteBackground(source)) {
+    try {
+      path = new URL(source).pathname
+    } catch {
+      return 'web'
+    }
+  }
+  const dot = path.lastIndexOf('.')
+  const ext = dot >= 0 ? path.slice(dot).toLowerCase() : ''
+  if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+  if (IMAGE_EXTENSIONS.has(ext)) return 'image'
+  return isRemoteBackground(source) ? 'web' : 'image'
+}
+
+export function backgroundMediaUrl(source: string): string {
+  if (!source || source.startsWith('preset:')) return ''
+  if (isRemoteBackground(source)) return source
+  return `/api/background?file=${encodeURIComponent(source)}`
+}
+
+function cssUrl(url: string): string {
+  return `url("${url.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}")`
+}
+
 export function resolveBackgroundStyles(
   theme: Theme,
   rawAppearance?: Partial<AppearanceSettings> | null
-): {
-  active: boolean
-  imageStyle: CSSProperties
-  overlayStyle: CSSProperties
-} {
+): ResolvedBackground {
   const appearance = normalizeAppearance(rawAppearance)
   const source = appearance.backgroundImage
-  if (!source) {
-    return { active: false, imageStyle: {}, overlayStyle: {} }
+  const inactive: ResolvedBackground = {
+    active: false,
+    kind: 'image',
+    url: '',
+    imageStyle: {},
+    mediaStyle: {},
+    overlayStyle: {}
   }
+  if (!source) return inactive
 
   const preset = BACKGROUND_PRESETS.find((item) => item.id === source)
+  const kind = backgroundKind(source)
+  const url = backgroundMediaUrl(source)
   let backgroundImage = ''
   let defaultSize = 'cover'
   if (preset && preset.id) {
     backgroundImage = preset.backgroundImage
     defaultSize = preset.backgroundSize ?? 'cover'
-  } else if (!source.startsWith('preset:')) {
-    backgroundImage = `url("/api/background?file=${encodeURIComponent(source)}")`
+  } else if (kind === 'image') {
+    backgroundImage = url ? cssUrl(url) : ''
   }
 
-  if (!backgroundImage) {
-    return { active: false, imageStyle: {}, overlayStyle: {} }
+  if ((kind === 'image' && !backgroundImage) || (kind !== 'image' && !url)) {
+    return inactive
   }
 
   let backgroundSize = defaultSize
@@ -671,22 +730,58 @@ export function resolveBackgroundStyles(
   const base = BASE_THEME_TOKENS[theme] ?? BASE_THEME_TOKENS.dark
   const bgBase = appearance.customPaletteEnabled && appearance.bgColor ? appearance.bgColor : base.bg
   const blur = appearance.backgroundBlur
+  const opacity = appearance.backgroundOpacity / 100
+  const filter = blur > 0 ? `blur(${blur}px)` : undefined
+  const transform = blur > 0 ? 'scale(1.06)' : undefined
 
-  const imageStyle: CSSProperties = {
-    backgroundImage,
-    backgroundSize,
-    backgroundPosition: 'center center',
-    backgroundRepeat,
-    opacity: appearance.backgroundOpacity / 100,
-    filter: blur > 0 ? `blur(${blur}px)` : undefined,
-    transform: blur > 0 ? 'scale(1.06)' : undefined
+  const imageStyle: CSSProperties =
+    kind === 'image'
+      ? {
+          backgroundImage,
+          backgroundSize,
+          backgroundPosition: 'center center',
+          backgroundRepeat,
+          opacity,
+          filter,
+          transform
+        }
+      : {}
+
+  const mediaStyle: CSSProperties = {
+    width: '100%',
+    height: '100%',
+    objectFit:
+      appearance.backgroundFit === 'contain'
+        ? 'contain'
+        : appearance.backgroundFit === 'fill'
+          ? 'fill'
+          : 'cover',
+    opacity,
+    filter,
+    transform,
+    transformOrigin: 'center center'
   }
 
   const overlayStyle: CSSProperties = {
     backgroundColor: rgbaString(bgBase, appearance.backgroundOverlayOpacity / 100)
   }
 
-  return { active: true, imageStyle, overlayStyle }
+  return { active: true, kind, url, imageStyle, mediaStyle, overlayStyle }
+}
+
+export function backgroundThumbnailStyle(source: string, theme: Theme): CSSProperties {
+  if (!source) return { background: 'var(--panel-soft)' }
+  const resolved = resolveBackgroundStyles(theme, {
+    ...DEFAULT_APPEARANCE,
+    backgroundImage: source,
+    backgroundOpacity: 100,
+    backgroundBlur: 0,
+    backgroundOverlayOpacity: 0,
+    backgroundFit: 'cover'
+  })
+  if (!resolved.active) return { background: 'var(--panel-soft)' }
+  if (resolved.kind === 'image') return resolved.imageStyle
+  return { background: 'linear-gradient(135deg, #111827, #334155)' }
 }
 
 export interface ImageThemeSuggestion {
@@ -746,6 +841,9 @@ export async function extractThemeSuggestionFromBackground(
       panelBlur: 10
     }
   }
+  if (backgroundKind(source) !== 'image') return null
+  const imageUrl = backgroundMediaUrl(source)
+  if (!imageUrl) return null
 
   return new Promise((resolve) => {
     const img = new Image()
@@ -806,6 +904,6 @@ export async function extractThemeSuggestionFromBackground(
       }
     }
     img.onerror = () => resolve(null)
-    img.src = `/api/background?file=${encodeURIComponent(source)}`
+    img.src = imageUrl
   })
 }

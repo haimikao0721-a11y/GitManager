@@ -43,7 +43,7 @@ Content-Type: application/json
 
 配置 `settings.theme` 取值：`dark`（深色）、`light`（浅色）、`sepia`（护眼暖纸）。
 
-`settings.terminalAppearance` 为全局终端外观，字段如下；颜色为空字符串表示跟随当前主题，终端页始终使用不透明表面，不继承 `settings.appearance` 的透明度、模糊和底图：
+`settings.terminalAppearance` 为全局终端外观，字段如下；颜色为空字符串表示跟随当前主题。终端内容透明度由 `opacity` 单独控制，不继承 `settings.appearance` 的面板透明度、模糊或底图：
 
 ```json
 {
@@ -59,6 +59,8 @@ Content-Type: application/json
 ```
 
 `fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0，`opacity` 范围为 0-100；空颜色表示跟随当前主题。
+
+`settings.appearance.backgroundImage` 支持内置 `preset:*`、本地背景文件名（图片/GIF/MP4/WebM/OGV）或 http(s) 远程 URL。远程 URL 带媒体扩展名时按图片/视频处理，否则按可嵌入网页壁纸处理；本地视频上限 100 MB，图片上限 25 MB，`/api/background` 对视频提供 Range 流式读取。
 
 账号字段：
 
