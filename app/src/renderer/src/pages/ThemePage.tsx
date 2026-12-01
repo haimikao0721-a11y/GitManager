@@ -191,6 +191,7 @@ export function ThemePage() {
   const savedCombos = config?.settings.themeCombos ?? []
   const bgPreview = resolveBackgroundStyles(theme, appearance)
   const currentBackgroundKind = backgroundKind(appearance.backgroundImage)
+  const hasVideoBackground = currentBackgroundKind === 'video'
   const hasCustomBackground = Boolean(
     appearance.backgroundImage && !appearance.backgroundImage.startsWith('preset:')
   )
@@ -812,6 +813,39 @@ export function ThemePage() {
                   </div>
                 </div>
 
+                <div className="space-y-2">
+                  <div className="text-[11px] font-medium text-[var(--muted)]">背景大小与位置</div>
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+                    <SliderRow
+                      label="背景缩放"
+                      value={appearance.backgroundScale}
+                      min={50}
+                      max={200}
+                      unit="%"
+                      disabled={!hasAnyBackground}
+                      onChange={(val) => void updateAppearance({ backgroundScale: val })}
+                    />
+                    <SliderRow
+                      label="水平位置"
+                      value={appearance.backgroundPositionX}
+                      min={0}
+                      max={100}
+                      unit="%"
+                      disabled={!hasAnyBackground}
+                      onChange={(val) => void updateAppearance({ backgroundPositionX: val })}
+                    />
+                    <SliderRow
+                      label="垂直位置"
+                      value={appearance.backgroundPositionY}
+                      min={0}
+                      max={100}
+                      unit="%"
+                      disabled={!hasAnyBackground}
+                      onChange={(val) => void updateAppearance({ backgroundPositionY: val })}
+                    />
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                   <SliderRow
                     label="背景不透明度"
@@ -860,6 +894,41 @@ export function ThemePage() {
                     disabled={!hasAnyBackground}
                     onChange={(val) => void updateAppearance({ panelBlur: val })}
                   />
+                </div>
+
+                <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text)]">背景声音</div>
+                      <div className="text-[11px] text-[var(--muted)]">
+                        仅对本地/远程视频背景生效；网页播放器声音由平台控制。
+                      </div>
+                    </div>
+                    <Switch
+                      checked={!appearance.backgroundMuted}
+                      disabled={!hasVideoBackground}
+                      onCheckedChange={(checked) =>
+                        void updateAppearance({ backgroundMuted: !checked })
+                      }
+                    />
+                  </div>
+                  <div className="mt-3">
+                    <SliderRow
+                      label="音量"
+                      value={appearance.backgroundVolume}
+                      min={0}
+                      max={100}
+                      unit="%"
+                      disabled={
+                        appearance.backgroundMuted ||
+                        !hasVideoBackground ||
+                        !hasAnyBackground
+                      }
+                      onChange={(val) =>
+                        void updateAppearance({ backgroundVolume: val })
+                      }
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1056,7 +1125,7 @@ export function ThemePage() {
               {/* 模拟完整窗口微缩图 */}
               <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
                 {bgPreview.active ? (
-                  <BackgroundMedia theme={theme} appearance={appearance} />
+                  <BackgroundMedia theme={theme} appearance={appearance} silent />
                 ) : null}
 
                 <div className="relative z-10 flex h-[286px] flex-col">

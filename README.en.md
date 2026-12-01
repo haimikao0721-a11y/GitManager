@@ -4,7 +4,7 @@
 
 > A Windows multi-repository Git workbench with account switching, commits and diffs, branch graphs, embedded terminals, and customizable appearance.
 
-Current version: **v0.1.0 Beta 1** · Windows 10/11 x64 · MIT License
+Current version: **v0.1.0 Beta 2** · Windows 10/11 x64 · MIT License
 
 Git Manager is a local-first Windows desktop Git tool. It brings multiple Git accounts, repository scanning, a commit workbench, branch history, diff/conflict resolution, and embedded terminals into one window. It is built for developers who frequently switch between repositories and identities.
 
@@ -49,7 +49,8 @@ The app combines a C++ local core with a React/TypeScript UI. The core listens o
 - Custom accent colors, palettes, panel opacity, and glass blur.
 - Backgrounds can be images, animated GIF/WebP, or local MP4/WebM/OGV short videos.
 - Remote video/GIF URLs, automatic X/Twitter post media resolution, and embeddable web wallpapers are supported.
-- Background fit, opacity, blur, and overlay are adjustable.
+- Background fit, scale (50–200%), horizontal/vertical position, opacity, blur, and overlay are adjustable.
+- Video backgrounds have independent mute and volume controls; the preview is always muted to avoid double audio.
 
 Supported links:
 
@@ -68,7 +69,7 @@ Supported links:
 
 ## Download and Launch
 
-1. Download and extract `GitCore-v0.1.0-beta.1-win-x64.zip`.
+1. Download and extract `GitCore-v0.1.0-beta.2-win-x64.zip`.
 2. Double-click **`GitManager.cmd`** in the extracted folder.
 3. The launcher starts the local core and opens a standalone Edge `Git管理器` window.
 
@@ -173,7 +174,7 @@ Background media lives in its `appearance\` directory. If that location is not w
 
 ## Beta Notes
 
-- This is `0.1.0-beta.1`. Verify commit and conflict workflows on important repositories first.
+- This is `0.1.0-beta.2`. Verify commit and conflict workflows on important repositories first.
 - Dynamic web wallpapers require the target site to allow iframe embedding.
 - Video playback depends on browser codec support; MP4 (H.264) or WebM are recommended.
 - Windows only for now. Custom shortcuts, stability, and large-repository performance will continue to improve.

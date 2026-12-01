@@ -79,7 +79,7 @@ class Core:
                 raise RuntimeError(f"core exited early with code {self.process.returncode}")
             try:
                 with urllib.request.urlopen(self.base + "/api/version", timeout=1) as response:
-                    if json.loads(response.read().decode())["version"] == "0.1.0-beta.1":
+                    if json.loads(response.read().decode())["version"] == "0.1.0-beta.2":
                         with urllib.request.urlopen(self.base + "/", timeout=1) as index_res:
                             html = index_res.read().decode("utf-8", errors="ignore")
                             match = re.search(
@@ -220,7 +220,7 @@ def main() -> int:
         check(True, "core HTTP started")
 
         info = core.rpc("system.info")
-        check(info["version"] == "0.1.0-beta.1", "system.version")
+        check(info["version"] == "0.1.0-beta.2", "system.version")
         check(info["git"]["installed"] is True, "git installed")
 
         config = core.rpc("config.get")["config"]
@@ -249,7 +249,13 @@ def main() -> int:
         check(updated_invalid["settings"]["language"] == "zh-CN", "invalid settings language normalizes to zh-CN")
 
         app_cfg = config["settings"]["appearance"]
-        check(app_cfg["backgroundOpacity"] == 45 and app_cfg["panelOpacity"] == 84, "appearance defaults")
+        check(
+            app_cfg["backgroundOpacity"] == 45
+            and app_cfg["panelOpacity"] == 84
+            and app_cfg.get("backgroundScale") == 100
+            and app_cfg.get("backgroundMuted") is True,
+            "appearance defaults",
+        )
 
         modified_cfg = json.loads(json.dumps(config))
         modified_cfg["settings"]["appearance"].update({
@@ -259,6 +265,11 @@ def main() -> int:
             "panelOpacity": -10,
             "panelBlur": 80,
             "backgroundFit": "invalid-fit",
+            "backgroundScale": 999,
+            "backgroundPositionX": -20,
+            "backgroundPositionY": 120,
+            "backgroundMuted": False,
+            "backgroundVolume": 150,
             "accentColor": "#3b82f6",
             "customPaletteEnabled": True,
             "bgColor": "#112233",
@@ -272,6 +283,11 @@ def main() -> int:
             and saved_app["panelOpacity"] == 0
             and saved_app["panelBlur"] == 24
             and saved_app["backgroundFit"] == "cover"
+            and saved_app["backgroundScale"] == 200
+            and saved_app["backgroundPositionX"] == 0
+            and saved_app["backgroundPositionY"] == 100
+            and saved_app["backgroundMuted"] is False
+            and saved_app["backgroundVolume"] == 100
             and saved_app["accentColor"] == "#3b82f6"
             and saved_app["bgColor"] == "#112233",
             "appearance clamping and palette persisted",

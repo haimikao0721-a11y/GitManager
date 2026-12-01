@@ -29,6 +29,11 @@ struct AppearanceSettings {
     int backgroundOpacity = 45;
     int backgroundBlur = 0;
     std::string backgroundFit = "cover";
+    int backgroundScale = 100;
+    int backgroundPositionX = 50;
+    int backgroundPositionY = 50;
+    bool backgroundMuted = true;
+    int backgroundVolume = 50;
     int backgroundOverlayOpacity = 35;
     int panelOpacity = 84;
     int panelBlur = 12;

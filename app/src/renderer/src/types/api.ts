@@ -7,6 +7,11 @@ export interface AppearanceSettings {
   backgroundOpacity: number
   backgroundBlur: number
   backgroundFit: BackgroundFit
+  backgroundScale: number
+  backgroundPositionX: number
+  backgroundPositionY: number
+  backgroundMuted: boolean
+  backgroundVolume: number
   backgroundOverlayOpacity: number
   panelOpacity: number
   panelBlur: number
