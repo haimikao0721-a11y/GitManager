@@ -22,6 +22,7 @@ import type {
   StashesResult,
   SystemInfo,
   SystemProxyState,
+  TerminalAppearanceSettings,
   TerminalTab,
   Theme,
   ThemeCombo,
@@ -35,6 +36,7 @@ import {
   normalizeHex,
   resolveBaseThemeSwitch
 } from '@/lib/appearance'
+import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
 
 type LoadingKey =
   | 'bootstrap'
@@ -221,6 +223,10 @@ interface AppState {
   deleteAccount: (id: string) => Promise<void>
   setDefaultAccount: (id: string) => Promise<void>
   updateSettings: (patch: Partial<Settings>) => Promise<void>
+  updateTerminalAppearance: (
+    patch: Partial<TerminalAppearanceSettings>,
+    options?: { saveNow?: boolean }
+  ) => Promise<void>
   switchBaseTheme: (theme: Theme) => Promise<void>
   updateAppearance: (
     patch: Partial<AppearanceSettings>,
@@ -652,6 +658,42 @@ export const useAppStore = create<AppState>()((set, get) => {
         },
         (error) => fail(error, tStatic('saveSettingsFailed'))
       )
+    },
+
+    updateTerminalAppearance: async (patch, options) => {
+      const config = get().config
+      if (!config) return
+      cancelPendingConfigSave()
+      const rev = ++configRevision
+      const nextTerminalAppearance = normalizeTerminalAppearance({
+        ...normalizeTerminalAppearance(config.settings.terminalAppearance),
+        ...patch
+      })
+      const next: AppConfig = {
+        ...config,
+        settings: {
+          ...config.settings,
+          terminalAppearance: nextTerminalAppearance
+        }
+      }
+      set({ config: next })
+
+      const flush = () =>
+        enqueueConfigSave(
+          rev,
+          () => get().config,
+          (saved) => set({ config: saved }),
+          (error) => fail(error, tStatic('saveSettingsFailed'))
+        )
+
+      if (options?.saveNow) {
+        await flush()
+        return
+      }
+      configSaveTimer = window.setTimeout(() => {
+        configSaveTimer = null
+        void flush()
+      }, 260)
     },
 
     switchBaseTheme: async (theme) => {

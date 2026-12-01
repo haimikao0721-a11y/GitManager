@@ -538,6 +538,93 @@ export function applyThemeAndAppearance(
   }
 }
 
+export interface OpaqueTerminalChromeStyle extends CSSProperties {
+  '--bg': string
+  '--bg-elevated': string
+  '--panel': string
+  '--panel-solid': string
+  '--panel-soft': string
+  '--panel-hover': string
+  '--input-bg': string
+  '--border': string
+  '--border-strong': string
+  '--text': string
+  '--text-strong': string
+  '--muted': string
+  '--faint': string
+  '--accent': string
+  '--accent-strong': string
+  '--accent-fg': string
+  '--accent-soft': string
+  '--accent-border': string
+  '--panel-blur': string
+}
+
+/**
+ * Resolve the shared chrome tokens to fully opaque colors so the terminal page
+ * does not inherit global panel opacity, backdrop blur, or the background image.
+ */
+export function resolveOpaqueTerminalChrome(
+  theme: Theme,
+  rawAppearance?: Partial<AppearanceSettings> | null
+): OpaqueTerminalChromeStyle {
+  const base = BASE_THEME_TOKENS[theme] ?? BASE_THEME_TOKENS.dark
+  const appearance = normalizeAppearance(rawAppearance)
+  const paletteActive = appearance.customPaletteEnabled
+  const background = paletteActive && appearance.bgColor ? appearance.bgColor : base.bg
+  const panel = paletteActive && appearance.panelColor ? appearance.panelColor : base.panel
+  const text = paletteActive && appearance.textColor ? appearance.textColor : base.text
+  const border = paletteActive && appearance.borderColor ? appearance.borderColor : base.border
+  const light = relativeLuminance(panel) > 0.45
+  const shade = light ? '#000000' : '#ffffff'
+
+  const elevated =
+    paletteActive && appearance.panelColor ? mixHex(panel, background, 0.35) : base.bgElevated
+  const soft =
+    paletteActive && appearance.panelColor
+      ? mixHex(panel, shade, light ? 0.045 : 0.055)
+      : base.panelSoft
+  const hover =
+    paletteActive && appearance.panelColor
+      ? mixHex(panel, shade, light ? 0.085 : 0.1)
+      : base.panelHover
+  const inputBg =
+    paletteActive && appearance.panelColor ? mixHex(panel, background, 0.45) : base.inputBg
+  const textStrong =
+    paletteActive && appearance.textColor ? mixHex(text, shade, 0.45) : base.textStrong
+  const muted = paletteActive && appearance.textColor ? mixHex(text, panel, 0.34) : base.muted
+  const faint = paletteActive && appearance.textColor ? mixHex(text, panel, 0.52) : base.faint
+  const borderStrong =
+    paletteActive && appearance.borderColor
+      ? mixHex(border, shade, light ? 0.16 : 0.18)
+      : base.borderStrong
+  const accent = appearance.accentColor || base.accent
+
+  return {
+    '--bg': background,
+    '--bg-elevated': elevated,
+    '--panel': panel,
+    '--panel-solid': panel,
+    '--panel-soft': soft,
+    '--panel-hover': hover,
+    '--input-bg': inputBg,
+    '--border': border,
+    '--border-strong': borderStrong,
+    '--text': text,
+    '--text-strong': textStrong,
+    '--muted': muted,
+    '--faint': faint,
+    '--accent': accent,
+    '--accent-strong': mixHex(accent, shade, 0.18),
+    '--accent-fg': contrastForeground(accent),
+    '--accent-soft': mixHex(panel, accent, light ? 0.12 : 0.16),
+    '--accent-border': mixHex(panel, accent, light ? 0.32 : 0.38),
+    '--panel-blur': 'none',
+    backgroundColor: panel,
+    colorScheme: light ? 'light' : 'dark'
+  }
+}
+
 export function resolveBackgroundStyles(
   theme: Theme,
   rawAppearance?: Partial<AppearanceSettings> | null

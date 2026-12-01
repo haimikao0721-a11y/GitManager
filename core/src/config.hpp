@@ -55,6 +55,20 @@ struct ThemeCombo {
     void Normalize();
 };
 
+struct TerminalAppearanceSettings {
+    std::string fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
+    int fontSize = 13;
+    double lineHeight = 1.2;
+    std::string foreground;
+    std::string background;
+    std::string cursor;
+    std::string selectionBackground;
+
+    json ToJson() const;
+    static TerminalAppearanceSettings FromJson(const json& value);
+    void Normalize();
+};
+
 struct Settings {
     std::string theme = "dark";
     std::string language = "zh-CN";
@@ -63,6 +77,7 @@ struct Settings {
     std::string terminal = "wt";
     int terminalLimit = 4;
     int historyLimit = 2000;
+    TerminalAppearanceSettings terminalAppearance;
     AppearanceSettings appearance;
     std::vector<ThemeCombo> themeCombos;
     json ToJson() const;

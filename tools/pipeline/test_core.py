@@ -227,6 +227,13 @@ def main() -> int:
         check(isinstance(config["accounts"], list), "config accounts array")
         check(config["settings"]["language"] == "zh-CN", "default settings language is zh-CN")
         check(config["settings"].get("terminalLimit") == 4, "default terminal limit is 4")
+        terminal_defaults = config["settings"].get("terminalAppearance")
+        check(isinstance(terminal_defaults, dict), "default terminal appearance object")
+        check(
+            terminal_defaults.get("fontSize") == 13
+            and terminal_defaults.get("lineHeight") == 1.2,
+            "terminal appearance defaults",
+        )
 
         updated_en = core.rpc(
             "config.save",
@@ -267,6 +274,30 @@ def main() -> int:
             and saved_app["accentColor"] == "#3b82f6"
             and saved_app["bgColor"] == "#112233",
             "appearance clamping and palette persisted",
+        )
+
+        terminal_cfg = json.loads(json.dumps(config))
+        terminal_cfg["settings"]["terminalAppearance"].update({
+            "fontFamily": "  Consolas, monospace  ",
+            "fontSize": 99,
+            "lineHeight": 0.1,
+            "foreground": "#ABCDEF",
+            "background": "#112233",
+            "cursor": "#fff",
+            "selectionBackground": "not-a-color",
+        })
+        terminal_saved = core.rpc("config.save", {"config": terminal_cfg})["config"]["settings"][
+            "terminalAppearance"
+        ]
+        check(
+            terminal_saved["fontFamily"] == "Consolas, monospace"
+            and terminal_saved["fontSize"] == 48
+            and terminal_saved["lineHeight"] == 1.0
+            and terminal_saved["foreground"] == "#abcdef"
+            and terminal_saved["background"] == "#112233"
+            and terminal_saved["cursor"] == "#ffffff"
+            and terminal_saved["selectionBackground"] == "",
+            "terminal appearance normalization persists",
         )
 
         png_bytes = b"\x89PNG\r\n\x1a\nCUSTOM_BG_TEST"

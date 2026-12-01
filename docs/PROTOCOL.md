@@ -43,6 +43,22 @@ Content-Type: application/json
 
 配置 `settings.theme` 取值：`dark`（深色）、`light`（浅色）、`sepia`（护眼暖纸）。
 
+`settings.terminalAppearance` 为全局终端外观，字段如下；颜色为空字符串表示跟随当前主题，终端页始终使用不透明表面，不继承 `settings.appearance` 的透明度、模糊和底图：
+
+```json
+{
+  "fontFamily": "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
+  "fontSize": 13,
+  "lineHeight": 1.2,
+  "foreground": "",
+  "background": "",
+  "cursor": "",
+  "selectionBackground": ""
+}
+```
+
+`fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0；空颜色表示跟随当前主题。
+
 账号字段：
 
 ```json

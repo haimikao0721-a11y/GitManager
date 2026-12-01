@@ -1,5 +1,6 @@
 #include "config.hpp"
 
+#include <cmath>
 #include <ctime>
 #include <iostream>
 
@@ -34,6 +35,11 @@ bool SafeBool(const json& value, const std::string& key, bool fallback = false) 
 int SafeInt(const json& value, const std::string& key, int fallback = 0) {
     if (!value.is_object() || !value.contains(key) || !value[key].is_number_integer()) return fallback;
     return value[key].get<int>();
+}
+
+double SafeDouble(const json& value, const std::string& key, double fallback = 0) {
+    if (!value.is_object() || !value.contains(key) || !value[key].is_number()) return fallback;
+    return value[key].get<double>();
 }
 
 bool IsWritableDataDir(const fs::path& dir) {
@@ -210,6 +216,48 @@ void AppearanceSettings::Normalize() {
     borderColor = NormalizeHexColor(borderColor);
 }
 
+json TerminalAppearanceSettings::ToJson() const {
+    return json{
+        {"fontFamily", fontFamily},
+        {"fontSize", fontSize},
+        {"lineHeight", lineHeight},
+        {"foreground", foreground},
+        {"background", background},
+        {"cursor", cursor},
+        {"selectionBackground", selectionBackground},
+    };
+}
+
+TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& value) {
+    TerminalAppearanceSettings item;
+    if (!value.is_object()) return item;
+    item.fontFamily = SafeString(value, "fontFamily", item.fontFamily);
+    item.fontSize = SafeInt(value, "fontSize", 13);
+    item.lineHeight = SafeDouble(value, "lineHeight", 1.2);
+    item.foreground = SafeString(value, "foreground", "");
+    item.background = SafeString(value, "background", "");
+    item.cursor = SafeString(value, "cursor", "");
+    item.selectionBackground = SafeString(value, "selectionBackground", "");
+    item.Normalize();
+    return item;
+}
+
+void TerminalAppearanceSettings::Normalize() {
+    fontFamily = Trim(fontFamily);
+    if (fontFamily.empty()) {
+        fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
+    }
+    if (fontFamily.size() > 160) fontFamily.resize(160);
+    fontSize = ClampInt(fontSize, 12, 48);
+    if (!std::isfinite(lineHeight)) lineHeight = 1.2;
+    lineHeight = std::max(1.0, std::min(2.0, lineHeight));
+    lineHeight = std::round(lineHeight * 100.0) / 100.0;
+    foreground = NormalizeHexColor(foreground);
+    background = NormalizeHexColor(background);
+    cursor = NormalizeHexColor(cursor);
+    selectionBackground = NormalizeHexColor(selectionBackground);
+}
+
 json ThemeCombo::ToJson() const {
     return json{
         {"id", id},
@@ -252,6 +300,7 @@ json Settings::ToJson() const {
         {"terminal", terminal},
         {"terminalLimit", terminalLimit},
         {"historyLimit", historyLimit},
+        {"terminalAppearance", terminalAppearance.ToJson()},
         {"appearance", appearance.ToJson()},
         {"themeCombos", combosJson},
     };
@@ -266,6 +315,9 @@ Settings Settings::FromJson(const json& value) {
     settings.terminal = SafeString(value, "terminal", "wt");
     settings.terminalLimit = SafeInt(value, "terminalLimit", 4);
     settings.historyLimit = SafeInt(value, "historyLimit", 2000);
+    if (value.is_object() && value.contains("terminalAppearance")) {
+        settings.terminalAppearance = TerminalAppearanceSettings::FromJson(value["terminalAppearance"]);
+    }
     if (value.is_object() && value.contains("appearance")) {
         settings.appearance = AppearanceSettings::FromJson(value["appearance"]);
     }
@@ -476,6 +528,7 @@ void Config::Normalize() {
     if (settings.terminal.empty()) settings.terminal = "wt";
     if (settings.terminalLimit < 1) settings.terminalLimit = 1;
     if (settings.terminalLimit > 8) settings.terminalLimit = 8;
+    settings.terminalAppearance.Normalize();
     settings.appearance.Normalize();
     std::vector<ThemeCombo> normalizedCombos;
     for (auto& combo : settings.themeCombos) {

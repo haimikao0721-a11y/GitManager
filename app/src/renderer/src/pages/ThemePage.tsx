@@ -31,6 +31,7 @@ import {
   resolveBackgroundStyles
 } from '@/lib/appearance'
 import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/ui'
+import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 import { cn } from '@/lib/utils'
 
 const THEME_OPTIONS: Array<{ id: Theme; label: string; desc: string; icon: typeof Moon }> = [
@@ -277,14 +278,14 @@ export function ThemePage() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">
-                主题设置
+                外观
               </h1>
               <span className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 {modeSummary}
               </span>
             </div>
             <p className="mt-1 text-xs text-[var(--muted)]">
-              独立管理基础主题、预设视觉方案、背景底图与毛玻璃通透度，支持实时主题预览。
+              统一管理基础主题、预设视觉方案、背景底图、毛玻璃通透度与终端外观，支持实时预览。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -866,6 +867,8 @@ export function ThemePage() {
                 </div>
               ) : null}
             </Card>
+
+            <TerminalAppearanceSettings />
           </div>
 
           {/* 右侧（窄屏顶部/宽屏吸顶）：实时主题预览 */}

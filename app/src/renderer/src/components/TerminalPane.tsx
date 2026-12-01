@@ -1,10 +1,13 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import { terminalTheme } from '@/lib/terminalTheme'
+import {
+  normalizeTerminalAppearance,
+  resolveTerminalTheme
+} from '@/lib/terminalAppearance'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
 
@@ -18,6 +21,17 @@ export function TerminalPane({
   active: boolean
 }) {
   const theme = useAppStore((state) => state.config?.settings.theme ?? 'dark')
+  const rawTerminalAppearance = useAppStore(
+    (state) => state.config?.settings.terminalAppearance
+  )
+  const appearance = useMemo(
+    () => normalizeTerminalAppearance(rawTerminalAppearance),
+    [rawTerminalAppearance]
+  )
+  const resolvedTheme = useMemo(
+    () => resolveTerminalTheme(appearance, theme),
+    [appearance, theme]
+  )
   const markTerminalExited = useAppStore((state) => state.markTerminalExited)
   const toast = useAppStore((state) => state.toast)
   const { t } = useI18n()
@@ -38,12 +52,13 @@ export function TerminalPane({
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
-      fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
-      fontSize: 13,
-      lineHeight: 1.2,
+      fontFamily: appearance.fontFamily,
+      fontSize: appearance.fontSize,
+      lineHeight: appearance.lineHeight,
       scrollback: 8000,
       rightClickSelectsWord: true,
-      theme: terminalTheme(theme)
+      allowTransparency: false,
+      theme: resolvedTheme
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
@@ -142,8 +157,23 @@ export function TerminalPane({
   }, [tab.id])
 
   useEffect(() => {
-    if (terminalRef.current) terminalRef.current.options.theme = terminalTheme(theme)
-  }, [theme])
+    const term = terminalRef.current
+    if (!term) return
+    term.options.fontFamily = appearance.fontFamily
+    term.options.fontSize = appearance.fontSize
+    term.options.lineHeight = appearance.lineHeight
+    term.options.theme = resolvedTheme
+    const frame = window.requestAnimationFrame(() => {
+      if (!visibleRef.current) return
+      try {
+        fitRef.current?.fit()
+      } catch {
+        // Ignore transient layout states while the pane is hidden.
+      }
+      term.refresh(0, Math.max(0, term.rows - 1))
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [appearance, resolvedTheme])
 
   useEffect(() => {
     visibleRef.current = visible && active
@@ -174,6 +204,7 @@ export function TerminalPane({
         'absolute inset-0 bg-[var(--panel-solid)]',
         visible && active ? 'z-10' : 'pointer-events-none hidden'
       )}
+      style={{ backgroundColor: resolvedTheme.background || 'var(--panel-solid)' }}
     >
       <div className="h-full w-full px-2 py-1.5" onMouseDown={() => terminalRef.current?.focus()}>
         <div ref={containerRef} className="h-full w-full" />
