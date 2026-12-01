@@ -639,6 +639,25 @@ export function Sidebar() {
 
           <div className="shrink-0 space-y-2 border-t border-[var(--border)] p-2.5">
             <button
+              type="button"
+              onClick={() => setActivePage('terminal')}
+              className={cn(
+                'focus-ring flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors',
+                activePage === 'terminal'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+              )}
+              title={t('terminalPageTitle')}
+            >
+              <SquareTerminal className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t('terminalPageTitle')}</span>
+              {selectedRepoPath ? (
+                <span className="max-w-[90px] truncate text-[10px] text-[var(--faint)]">
+                  {repos.find((item) => item.path === selectedRepoPath)?.name ?? ''}
+                </span>
+              ) : null}
+            </button>
+            <button
               ref={accountTriggerRef}
               type="button"
               aria-expanded={menuOpen}
