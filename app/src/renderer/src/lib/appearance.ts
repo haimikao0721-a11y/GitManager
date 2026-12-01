@@ -816,21 +816,45 @@ export function isSocialStatusUrl(source: string): boolean {
   }
 }
 
+function urlMediaExtension(url: URL): string {
+  const path = url.pathname
+  const dot = path.lastIndexOf('.')
+  if (dot >= 0) return path.slice(dot).toLowerCase()
+
+  // Twitter media URLs use query-based formats, e.g.
+  // https://pbs.twimg.com/media/abc?format=jpg&name=4096x4096
+  for (const key of ['format', 'fm', 'ext', 'mime', 'type']) {
+    const value = url.searchParams.get(key)
+    if (!value) continue
+    const normalized = value.toLowerCase().split('/').pop()?.replace(/^\./, '') ?? ''
+    if (normalized) return `.${normalized}`
+  }
+  return ''
+}
+
 export function backgroundKind(source: string): BackgroundKind {
   if (!source || source.startsWith('preset:')) return 'image'
-  let path = source
-  if (isRemoteBackground(source)) {
-    try {
-      path = new URL(source).pathname
-    } catch {
-      return 'web'
-    }
+  if (!isRemoteBackground(source)) {
+    const dot = source.lastIndexOf('.')
+    const ext = dot >= 0 ? source.slice(dot).toLowerCase() : ''
+    if (VIDEO_EXTENSIONS.has(ext)) return 'video'
+    if (IMAGE_EXTENSIONS.has(ext)) return 'image'
+    return 'image'
   }
-  const dot = path.lastIndexOf('.')
-  const ext = dot >= 0 ? path.slice(dot).toLowerCase() : ''
+
+  let url: URL
+  try {
+    url = new URL(source)
+  } catch {
+    return 'web'
+  }
+  const ext = urlMediaExtension(url)
   if (VIDEO_EXTENSIONS.has(ext)) return 'video'
   if (IMAGE_EXTENSIONS.has(ext)) return 'image'
-  return isRemoteBackground(source) ? 'web' : 'image'
+  if (url.hostname.toLowerCase() === 'pbs.twimg.com' && url.pathname.startsWith('/media/')) {
+    return 'image'
+  }
+  return 'web'
 }
 
 export function backgroundMediaUrl(source: string): string {

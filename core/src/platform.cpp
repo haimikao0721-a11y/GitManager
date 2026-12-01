@@ -431,15 +431,36 @@ json ResolveSocialMediaUrl(const std::string& rawUrl) {
     }
     std::string id = url.substr(idStart, idEnd - idStart);
 
+    // X media URLs can select a specific item with /photo/3 or /video/1.
+    size_t mediaIndex = 0;
+    size_t mediaMarker = lower.find("/photo/", idEnd);
+    if (mediaMarker == std::string::npos) {
+        mediaMarker = lower.find("/video/", idEnd);
+    }
+    if (mediaMarker != std::string::npos) {
+        size_t numberStart = mediaMarker + 7;
+        size_t numberEnd = numberStart;
+        while (numberEnd < lower.size() &&
+               std::isdigit(static_cast<unsigned char>(lower[numberEnd]))) {
+            ++numberEnd;
+        }
+        if (numberEnd > numberStart) {
+            unsigned long long index = std::stoull(url.substr(numberStart, numberEnd - numberStart));
+            if (index > 0) mediaIndex = static_cast<size_t>(index - 1);
+        }
+    }
+
     std::string firstError;
     try {
         json doc = HttpGetJson("https://api.fxtwitter.com/i/status/" + id);
         json tweet = doc.value("tweet", json::object());
         json media = tweet.value("media", json::object());
         json all = media.value("all", json::array());
-        if (all.is_array()) {
-            for (const auto& item : all) {
-                if (!item.is_object()) continue;
+        if (all.is_array() && !all.empty()) {
+            size_t index = mediaIndex < all.size() ? mediaIndex : all.size() - 1;
+            json item = all[index];
+            if (!item.is_object() && all[0].is_object()) item = all[0];
+            if (item.is_object()) {
                 std::string mediaUrl = item.value("url", "");
                 if (mediaUrl.empty() && item.contains("variants") &&
                     item["variants"].is_array()) {
@@ -466,14 +487,19 @@ json ResolveSocialMediaUrl(const std::string& rawUrl) {
     try {
         json doc = HttpGetJson("https://api.vxtwitter.com/i/status/" + id);
         json urls = doc.value("mediaURLs", json::array());
-        if (urls.is_array() && !urls.empty() && urls[0].is_string()) {
-            std::string mediaUrl = urls[0].get<std::string>();
-            std::string type;
-            json extended = doc.value("media_extended", json::array());
-            if (extended.is_array() && !extended.empty() && extended[0].is_object()) {
-                type = extended[0].value("type", "");
+        if (urls.is_array() && !urls.empty()) {
+            size_t index = mediaIndex < urls.size() ? mediaIndex : urls.size() - 1;
+            if (!urls[index].is_string() && urls[0].is_string()) index = 0;
+            if (urls[index].is_string()) {
+                std::string mediaUrl = urls[index].get<std::string>();
+                std::string type;
+                json extended = doc.value("media_extended", json::array());
+                if (extended.is_array() && index < extended.size() &&
+                    extended[index].is_object()) {
+                    type = extended[index].value("type", "");
+                }
+                return SocialMediaResult(mediaUrl, type, doc.value("text", ""));
             }
-            return SocialMediaResult(mediaUrl, type, doc.value("text", ""));
         }
     } catch (const std::exception& error) {
         if (firstError.empty()) firstError = error.what();

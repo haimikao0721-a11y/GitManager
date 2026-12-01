@@ -175,7 +175,7 @@ json Dispatch(const std::string& method, const json& params) {
     // system / config -------------------------------------------------
     if (method == "system.info") {
         return json{
-            {"version", "0.1.0-beta.2"},
+            {"version", "0.1.0-beta.3"},
             {"configPath", g_configPath},
             {"dataDir", g_dataDir},
             {"platform", "windows"},
@@ -1736,7 +1736,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
 
     server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
-        JsonReply(res, json{{"version", "0.1.0-beta.2"}});
+        JsonReply(res, json{{"version", "0.1.0-beta.3"}});
     });
     server.Get("/api/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
@@ -1914,7 +1914,7 @@ int main(int argc, char** argv) {
             } catch (...) {
             }
         } else if (arg == "--version") {
-            std::cout << "0.1.0-beta.2\n";
+            std::cout << "0.1.0-beta.3\n";
             return 0;
         }
     }

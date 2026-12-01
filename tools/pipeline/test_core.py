@@ -79,7 +79,7 @@ class Core:
                 raise RuntimeError(f"core exited early with code {self.process.returncode}")
             try:
                 with urllib.request.urlopen(self.base + "/api/version", timeout=1) as response:
-                    if json.loads(response.read().decode())["version"] == "0.1.0-beta.2":
+                    if json.loads(response.read().decode())["version"] == "0.1.0-beta.3":
                         with urllib.request.urlopen(self.base + "/", timeout=1) as index_res:
                             html = index_res.read().decode("utf-8", errors="ignore")
                             match = re.search(
@@ -220,7 +220,7 @@ def main() -> int:
         check(True, "core HTTP started")
 
         info = core.rpc("system.info")
-        check(info["version"] == "0.1.0-beta.2", "system.version")
+        check(info["version"] == "0.1.0-beta.3", "system.version")
         check(info["git"]["installed"] is True, "git installed")
 
         config = core.rpc("config.get")["config"]
