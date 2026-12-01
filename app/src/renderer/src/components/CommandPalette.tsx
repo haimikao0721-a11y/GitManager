@@ -75,7 +75,7 @@ export function CommandPalette() {
       { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
       {
         id: 'theme-page',
-        label: language === 'en' ? 'Theme & Appearance' : '主题设置与预览',
+        label: language === 'en' ? 'Appearance' : '外观与预览',
         icon: Palette,
         run: navigate('theme')
       },

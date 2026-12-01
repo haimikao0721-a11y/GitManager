@@ -34,7 +34,6 @@ import {
   Tooltip
 } from '@/components/ui'
 import { cn, copyText, shortPath } from '@/lib/utils'
-import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 
 interface ConfirmState {
   title: string
@@ -181,7 +180,7 @@ export function SettingsPage() {
               action={
                 <Button size="sm" variant="ghost" onClick={() => setActivePage('theme')}>
                   <Palette className="h-3.5 w-3.5" />{' '}
-                  {language === 'en' ? 'Theme & Appearance' : '主题与外观设置'}
+                  {language === 'en' ? 'Appearance' : '外观设置'}
                 </Button>
               }
             />
@@ -289,8 +288,6 @@ export function SettingsPage() {
               </div>
             </div>
           </Card>
-
-          <TerminalAppearanceSettings />
 
           <Card className="p-4">
             <SectionTitle

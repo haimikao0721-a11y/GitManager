@@ -313,10 +313,10 @@ export function Sidebar() {
               </button>
             </Tooltip>
 
-            <Tooltip content="主题设置与预览" side="right">
+            <Tooltip content="外观设置与预览" side="right">
               <button
                 type="button"
-                aria-label="主题设置"
+                aria-label="外观"
                 onClick={() => setActivePage('theme')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -737,7 +737,7 @@ export function Sidebar() {
                 </Tooltip>
               </div>
 
-              <Tooltip content={language === 'en' ? 'Theme & Preview' : '打开主题设置与预览'}>
+              <Tooltip content={language === 'en' ? 'Appearance & Preview' : '打开外观设置与预览'}>
                 <button
                   type="button"
                   onClick={() => setActivePage('theme')}
@@ -749,7 +749,7 @@ export function Sidebar() {
                   )}
                 >
                   <Palette className="h-3 w-3" />
-                  <span>{language === 'en' ? 'Theme' : '主题'}</span>
+                  <span>{language === 'en' ? 'Appearance' : '外观'}</span>
                 </button>
               </Tooltip>
 
@@ -892,7 +892,7 @@ export function Sidebar() {
                   )}
                 >
                   <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">主题设置与预览</span>
+                  <span className="min-w-0 flex-1">外观设置与预览</span>
                 </button>
 
                 <button
