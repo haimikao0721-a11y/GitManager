@@ -468,7 +468,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   return {
     config: null,
     system: null,
-    version: '0.0.3',
+    version: '0.1.0-beta.1',
     repos: [],
     openRepoPaths: persistedRepos.openRepoPaths,
     repoSnapshots: {},

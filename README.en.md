@@ -7,7 +7,7 @@ A lightweight desktop tool for managing multiple Git accounts, local repositorie
 ## Launch
 
 - **Desktop Shortcut**: Double-click the `Git管理器` shortcut on Desktop (runs `dist\启动.ps1`, starts the local `gitcore.exe` service, and opens a standalone Edge app window without spawning `explorer.exe` to avoid `0xc0000142` errors).
-- **Release Package**: Download and extract `GitCore-v0.0.3-win-x64.zip`, then double-click **`GitManager.cmd`**.
+- **Release Package**: Download and extract `GitCore-v0.1.0-beta.1-win-x64.zip`, then double-click **`GitManager.cmd`**.
 
 ## Key Features
 

@@ -7,7 +7,7 @@
 ## 启动
 
 - **本地快捷方式**：双击桌面的 `Git管理器` 快捷方式（调用 `dist\启动.ps1`，启动本地核心 `gitcore.exe` 并打开 Edge 独立窗口，不额外拉起 `explorer.exe`，避免 `0xc0000142` 错误）。
-- **GitHub 发布包**：下载并解压 `GitCore-v0.0.3-win-x64.zip` 后，双击目录中的 **`GitManager.cmd`** 即可启动。
+- **GitHub 发布包**：下载并解压 `GitCore-v0.1.0-beta.1-win-x64.zip` 后，双击目录中的 **`GitManager.cmd`** 即可启动。
 
 ## 主要功能
 
