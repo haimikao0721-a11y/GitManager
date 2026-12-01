@@ -291,7 +291,7 @@ def main() -> int:
         ]
         check(
             terminal_saved["fontFamily"] == "Consolas, monospace"
-            and terminal_saved["fontSize"] == 32
+            and terminal_saved["fontSize"] == 48
             and terminal_saved["lineHeight"] == 1.0
             and terminal_saved["foreground"] == "#abcdef"
             and terminal_saved["background"] == "#112233"

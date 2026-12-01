@@ -250,10 +250,10 @@ export function TerminalAppearanceSettings() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <RangeRow
-              label={en ? 'Font size' : '字号'}
+              label={en ? 'Global size' : '全局字号'}
               value={appearance.fontSize}
-              min={8}
-              max={32}
+              min={12}
+              max={48}
               step={1}
               unit="px"
               onChange={(fontSize) => void updateTerminalAppearance({ fontSize })}

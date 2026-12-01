@@ -37,8 +37,8 @@ export function normalizeTerminalAppearance(
     fontFamily,
     fontSize: clamp(
       Math.round(raw?.fontSize ?? DEFAULT_TERMINAL_APPEARANCE.fontSize),
-      8,
-      32
+      12,
+      48
     ),
     lineHeight:
       Math.round(

@@ -57,6 +57,8 @@ Content-Type: application/json
 }
 ```
 
+`fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0；空颜色表示跟随当前主题。
+
 账号字段：
 
 ```json

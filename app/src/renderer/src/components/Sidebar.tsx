@@ -313,10 +313,13 @@ export function Sidebar() {
               </button>
             </Tooltip>
 
-            <Tooltip content="外观设置与预览" side="right">
+            <Tooltip
+              content={language === 'en' ? 'Appearance & Preview' : '外观设置与预览'}
+              side="right"
+            >
               <button
                 type="button"
-                aria-label="外观"
+                aria-label={language === 'en' ? 'Appearance' : '外观'}
                 onClick={() => setActivePage('theme')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -730,7 +733,7 @@ export function Sidebar() {
                     type="button"
                     aria-label={t('switchLanguageAria', { current: currentLangLabel })}
                     onClick={() => updateSettings({ language: nextLanguage })}
-                    className="focus-ring flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 text-[10.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
+                    className="focus-ring flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 text-[10.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
                   >
                     {language === 'en' ? 'EN' : '中文'}
                   </button>
@@ -742,18 +745,16 @@ export function Sidebar() {
                   type="button"
                   onClick={() => setActivePage('theme')}
                   className={cn(
-                    'focus-ring flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors',
+                    'focus-ring flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors',
                     themeActive
                       ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
                   )}
                 >
                   <Palette className="h-3 w-3" />
-                  <span>{language === 'en' ? 'Appearance' : '外观'}</span>
+                  <span>{language === 'en' ? 'Style' : '外观'}</span>
                 </button>
               </Tooltip>
-
-              <span className="text-[10.5px] tabular-nums text-[var(--faint)]">v{version}</span>
             </div>
           </div>
         </>
@@ -892,7 +893,9 @@ export function Sidebar() {
                   )}
                 >
                   <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">外观设置与预览</span>
+                  <span className="min-w-0 flex-1">
+                    {language === 'en' ? 'Appearance & Preview' : '外观设置与预览'}
+                  </span>
                 </button>
 
                 <button
@@ -911,8 +914,11 @@ export function Sidebar() {
                 >
                   <Settings2 className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1">{t('settings')}</span>
-                  <span className="text-[11px] tabular-nums text-[var(--faint)]">v{version}</span>
                 </button>
+              </div>
+
+              <div className="mt-1 border-t border-[var(--border)] px-2 pb-0.5 pt-1.5 text-right text-[10px] tabular-nums text-[var(--faint)]">
+                v{version}
               </div>
             </div>,
             document.body

@@ -248,7 +248,7 @@ void TerminalAppearanceSettings::Normalize() {
         fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
     }
     if (fontFamily.size() > 160) fontFamily.resize(160);
-    fontSize = ClampInt(fontSize, 8, 32);
+    fontSize = ClampInt(fontSize, 12, 48);
     if (!std::isfinite(lineHeight)) lineHeight = 1.2;
     lineHeight = std::max(1.0, std::min(2.0, lineHeight));
     lineHeight = std::round(lineHeight * 100.0) / 100.0;
