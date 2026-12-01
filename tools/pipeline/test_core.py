@@ -546,6 +546,24 @@ def main() -> int:
         check(saved_conflict.get("resolved") is True, "conflict save stages resolution")
         after_save = core.rpc("repo.status", {"path": str(repo)})
         check(after_save["hasConflicts"] is False, "conflict cleared after save")
+
+        undone = core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        check(undone.get("restored") is True, "conflict undo restores unmerged state")
+        after_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(after_undo["hasConflicts"] is True, "conflict returns after undo")
+        check(after_undo.get("operation") == "merge", "undo keeps merge operation")
+
+        core.rpc("repo.conflict.resolve", {"path": str(repo), "file": "conflict.txt", "side": "ours"})
+        after_side = core.rpc("repo.status", {"path": str(repo)})
+        check(after_side["hasConflicts"] is False, "quick side resolution clears conflict")
+        core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        after_side_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(after_side_undo["hasConflicts"] is True, "quick side resolution can be undone")
+
+        core.rpc(
+            "repo.conflict.save",
+            {"path": str(repo), "file": "conflict.txt", "content": "merged clean line\n"},
+        )
         core.rpc("repo.merge.continue", {"path": str(repo)})
         after_merge_continue = core.rpc("repo.status", {"path": str(repo)})
         check(after_merge_continue.get("operation") == "", "merge continue clears operation")
@@ -556,6 +574,15 @@ def main() -> int:
         check(pick_conflict.get("conflicted") is True, "cherry-pick detects conflict")
         pick_status = core.rpc("repo.status", {"path": str(repo)})
         check(pick_status.get("operation") == "cherry-pick", "cherry-pick status operation")
+        core.rpc("repo.conflict.resolve", {"path": str(repo), "file": "conflict.txt", "side": "ours"})
+        after_pick_resolve = core.rpc("repo.status", {"path": str(repo)})
+        check(after_pick_resolve["hasConflicts"] is False, "cherry-pick side resolution clears conflict")
+        core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        after_pick_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(
+            after_pick_undo["hasConflicts"] is True and after_pick_undo.get("operation") == "cherry-pick",
+            "cherry-pick side resolution can be undone",
+        )
         core.rpc("repo.cherryPick.abort", {"path": str(repo)})
         after_pick_abort = core.rpc("repo.status", {"path": str(repo)})
         check(after_pick_abort.get("operation") == "" and not after_pick_abort["hasConflicts"], "cherry-pick abort resets state")

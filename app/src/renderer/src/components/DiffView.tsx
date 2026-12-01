@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, FileDiff } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Columns2, FileDiff, Monitor, Rows3, type LucideIcon } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { DiffResult } from '@/types/api'
@@ -30,6 +30,29 @@ interface DiffHunk {
 interface DiffSection {
   header: string[]
   hunks: DiffHunk[]
+}
+
+type DiffLayout = 'auto' | 'unified' | 'split'
+
+const DIFF_LAYOUT_STORAGE_KEY = 'gitmanager.diffLayout.v1'
+const SPLIT_LAYOUT_MIN_WIDTH = 640
+
+function loadStoredDiffLayout(): DiffLayout {
+  try {
+    const stored = window.localStorage.getItem(DIFF_LAYOUT_STORAGE_KEY)
+    if (stored === 'auto' || stored === 'unified' || stored === 'split') return stored
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return 'auto'
+}
+
+function storeDiffLayout(layout: DiffLayout): void {
+  try {
+    window.localStorage.setItem(DIFF_LAYOUT_STORAGE_KEY, layout)
+  } catch {
+    // Ignore storage restrictions.
+  }
 }
 
 function parseDiff(text: string): DiffSection[] {
@@ -70,6 +93,68 @@ function buildHunkPatch(section: DiffSection, hunk: DiffHunk): string {
   return [...section.header, hunk.header, ...hunk.lines].join('\n') + '\n'
 }
 
+interface SplitCell {
+  number: number
+  text: string
+  kind: 'ctx' | 'add' | 'del'
+}
+
+interface SplitRow {
+  left?: SplitCell
+  right?: SplitCell
+  meta?: string
+}
+
+function buildSplitRows(hunk: DiffHunk): SplitRow[] {
+  const { oldStart, newStart } = hunkRange(hunk.header)
+  let oldLine = oldStart
+  let newLine = newStart
+  const rows: SplitRow[] = []
+  let deleted: SplitCell[] = []
+  let added: SplitCell[] = []
+
+  const flushChanges = () => {
+    const count = Math.max(deleted.length, added.length)
+    for (let index = 0; index < count; index += 1) {
+      rows.push({ left: deleted[index], right: added[index] })
+    }
+    deleted = []
+    added = []
+  }
+
+  for (const line of hunk.lines.slice(0, 5000)) {
+    if (line.startsWith('\\')) {
+      flushChanges()
+      rows.push({ meta: line })
+      continue
+    }
+
+    const marker = line[0]
+    const text = line.slice(1)
+    if (marker === '-') {
+      deleted.push({ number: oldLine, text, kind: 'del' })
+      oldLine += 1
+      continue
+    }
+    if (marker === '+') {
+      added.push({ number: newLine, text, kind: 'add' })
+      newLine += 1
+      continue
+    }
+
+    flushChanges()
+    rows.push({
+      left: { number: oldLine, text, kind: 'ctx' },
+      right: { number: newLine, text, kind: 'ctx' }
+    })
+    oldLine += 1
+    newLine += 1
+  }
+
+  flushChanges()
+  return rows
+}
+
 export function DiffView({
   repoPath,
   file,
@@ -91,6 +176,32 @@ export function DiffView({
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [busyHunk, setBusyHunk] = useState('')
+  const [layout, setLayout] = useState<DiffLayout>(loadStoredDiffLayout)
+  const [containerWidth, setContainerWidth] = useState(0)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const node = rootRef.current
+    if (!node) return
+    const updateWidth = () => setContainerWidth(node.clientWidth)
+    updateWidth()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  const changeLayout = (next: DiffLayout) => {
+    setLayout(next)
+    storeDiffLayout(next)
+  }
+
+  const effectiveLayout: Exclude<DiffLayout, 'auto'> =
+    layout === 'auto'
+      ? containerWidth >= SPLIT_LAYOUT_MIN_WIDTH
+        ? 'split'
+        : 'unified'
+      : layout
 
   useEffect(() => {
     if (!commit && stash === undefined) {
@@ -162,12 +273,27 @@ export function DiffView({
     }
   }
 
-  const binary = /Binary files .* differ/.test(diff)
+  const binary = useMemo(
+    () =>
+      diff
+        .split('\n')
+        .some((line) => line.startsWith('Binary files ') || line.startsWith('GIT binary patch')),
+    [diff]
+  )
   const tooLarge = lines > 5000
   const canPatch = Boolean(file && !commit && stash === undefined)
+  const layoutOptions: Array<{
+    id: DiffLayout
+    icon: LucideIcon
+    title: string
+  }> = [
+    { id: 'auto', icon: Monitor, title: t('diffLayoutAuto') },
+    { id: 'unified', icon: Rows3, title: t('diffLayoutUnified') },
+    { id: 'split', icon: Columns2, title: t('diffLayoutSplit') }
+  ]
 
   return (
-    <div className={cn('flex min-h-[320px] flex-col', className)}>
+    <div ref={rootRef} className={cn('flex min-h-[320px] flex-col', className)}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <FileDiff className="h-4 w-4 shrink-0 text-[var(--accent)]" />
@@ -215,6 +341,33 @@ export function DiffView({
           ) : null}
         </div>
         <div className="flex items-center gap-2 text-[11px] text-[var(--faint)]">
+          <div
+            className="inline-flex h-7 items-center rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-0.5"
+            role="group"
+            aria-label={t('diffLayout')}
+          >
+            {layoutOptions.map((option) => {
+              const Icon = option.icon
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  title={option.title}
+                  aria-label={option.title}
+                  aria-pressed={layout === option.id}
+                  onClick={() => changeLayout(option.id)}
+                  className={cn(
+                    'focus-ring flex h-full w-6 items-center justify-center rounded transition-colors',
+                    layout === option.id
+                      ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  )}
+                >
+                  <Icon className="h-3 w-3" />
+                </button>
+              )
+            })}
+          </div>
           {diff ? <span className="tabular-nums">{t('linesCount', { count: lines })}</span> : null}
           <Button size="sm" variant="ghost" onClick={() => void load()} loading={loading}>
             {t('reload')}
@@ -255,7 +408,18 @@ export function DiffView({
               {t('diffTruncated')}
             </div>
           ) : null}
-          <div className="code-font min-w-max text-[11px] leading-5">
+          <div
+            className={cn(
+              'code-font text-[11px] leading-5',
+              effectiveLayout === 'split' ? 'min-w-[640px]' : 'min-w-max'
+            )}
+          >
+            {effectiveLayout === 'split' ? (
+              <div className="grid grid-cols-2 border-b border-[var(--border)] bg-[var(--panel-soft)] text-[10px] font-medium text-[var(--faint)]">
+                <div className="px-3 py-1">{t('diffOldSide')}</div>
+                <div className="border-l border-[var(--border)] px-3 py-1">{t('diffNewSide')}</div>
+              </div>
+            ) : null}
             {sections.slice(0, 240).map((section, sectionIndex) => (
               <div key={`${section.header[0] ?? 'section'}-${sectionIndex}`}>
                 {section.header.map((line, index) => (
@@ -283,7 +447,11 @@ export function DiffView({
                           </button>
                         ) : null}
                       </div>
-                      <HunkLines hunk={hunk} />
+                      {effectiveLayout === 'split' ? (
+                        <SplitHunkLines hunk={hunk} />
+                      ) : (
+                        <HunkLines hunk={hunk} />
+                      )}
                     </div>
                   )
                 })}
@@ -306,6 +474,16 @@ function HunkLines({ hunk }: { hunk: DiffHunk }) {
   return (
     <div>
       {hunk.lines.slice(0, 5000).map((line, index) => {
+        if (line.startsWith('\\')) {
+          return (
+            <div
+              key={`meta-${index}-${line}`}
+              className="whitespace-pre border-b border-[var(--border)] bg-[var(--panel-soft)] px-3 py-0.5 text-[var(--faint)]"
+            >
+              {line}
+            </div>
+          )
+        }
         const kind = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'del' : 'ctx'
         const oldNumber = kind === 'add' ? '' : oldLine
         const newNumber = kind === 'del' ? '' : newLine
@@ -352,6 +530,64 @@ function HunkLines({ hunk }: { hunk: DiffHunk }) {
           </div>
         )
       })}
+    </div>
+  )
+}
+
+function SplitHunkLines({ hunk }: { hunk: DiffHunk }) {
+  const rows = useMemo(() => buildSplitRows(hunk), [hunk])
+  return (
+    <div>
+      {rows.map((row, index) =>
+        row.meta ? (
+          <div
+            key={`meta-${index}-${row.meta}`}
+            className="whitespace-pre border-b border-[var(--border)] bg-[var(--panel-soft)] px-3 py-0.5 text-[var(--faint)]"
+          >
+            {row.meta}
+          </div>
+        ) : (
+          <div key={`row-${index}`} className="grid grid-cols-2">
+            <SplitCellView cell={row.left} side="left" />
+            <SplitCellView cell={row.right} side="right" />
+          </div>
+        )
+      )}
+    </div>
+  )
+}
+
+function SplitCellView({ cell, side }: { cell?: SplitCell; side: 'left' | 'right' }) {
+  return (
+    <div
+      className={cn(
+        'flex min-h-5 min-w-0 border-b border-[var(--border)] border-opacity-40',
+        side === 'left' && 'border-r border-opacity-60',
+        cell?.kind === 'del' && 'bg-[var(--diff-del-bg)]',
+        cell?.kind === 'add' && 'bg-[var(--diff-add-bg)]'
+      )}
+    >
+      <span
+        className={cn(
+          'w-10 shrink-0 select-none border-r border-[var(--border)] px-1 text-right',
+          cell?.kind === 'del' && 'bg-[var(--diff-del-gutter)] text-[var(--danger)]',
+          cell?.kind === 'add' && 'bg-[var(--diff-add-gutter)] text-[var(--success)]',
+          (!cell || cell.kind === 'ctx') && 'text-[var(--faint)]'
+        )}
+      >
+        {cell?.number ?? ''}
+      </span>
+      <div className="min-w-0 flex-1 overflow-x-auto">
+        <div
+          className={cn(
+            'w-max min-w-full whitespace-pre px-2',
+            cell?.kind === 'add' && 'text-[var(--success)]',
+            cell?.kind === 'del' && 'text-[var(--danger)]'
+          )}
+        >
+          {cell ? cell.text || ' ' : ''}
+        </div>
+      </div>
     </div>
   )
 }
