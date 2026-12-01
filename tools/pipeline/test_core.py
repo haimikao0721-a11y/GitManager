@@ -843,6 +843,20 @@ def main() -> int:
             "terminal appears in list",
         )
 
+        core.post_json("/terminal/resize", {"id": terminal_id, "cols": 133, "rows": 44})
+        resized_terminal = next(
+            (
+                item
+                for item in core.get_json("/terminal/list").get("terminals", [])
+                if item.get("id") == terminal_id
+            ),
+            {},
+        )
+        check(
+            resized_terminal.get("cols") == 133 and resized_terminal.get("rows") == 44,
+            "terminal resize updates PTY size",
+        )
+
         terminal_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=8)
         terminal_output = b""
         try:
