@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  SquareTerminal,
   Sun,
   Users,
   X
@@ -145,7 +146,7 @@ export function Sidebar() {
 
   const handleSelectRepo = (path: string) => {
     void selectRepo(path)
-    if (activePage !== 'workspace') {
+    if (activePage !== 'workspace' && activePage !== 'terminal') {
       setActivePage('workspace')
     }
   }
@@ -283,6 +284,30 @@ export function Sidebar() {
                   className={cn(
                     'h-4 w-4 shrink-0',
                     activePage === 'repos' ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
+                  )}
+                />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t('terminalPageTitle')} side="right">
+              <button
+                type="button"
+                aria-label={t('terminalPageTitle')}
+                onClick={() => setActivePage('terminal')}
+                className={cn(
+                  'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
+                  activePage === 'terminal'
+                    ? 'bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]'
+                )}
+              >
+                {activePage === 'terminal' ? (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent)]" />
+                ) : null}
+                <SquareTerminal
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    activePage === 'terminal' ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
                   )}
                 />
               </button>
@@ -430,6 +455,21 @@ export function Sidebar() {
                     )}
                   >
                     <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t('terminalPageTitle')}>
+                  <button
+                    type="button"
+                    aria-label={t('terminalPageTitle')}
+                    onClick={() => setActivePage('terminal')}
+                    className={cn(
+                      'focus-ring flex h-6 w-6 items-center justify-center rounded transition-colors',
+                      activePage === 'terminal'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'text-[var(--faint)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]'
+                    )}
+                  >
+                    <SquareTerminal className="h-3.5 w-3.5" />
                   </button>
                 </Tooltip>
               </div>

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
 import http.client
 import json
@@ -110,6 +111,29 @@ class Core:
             raise RuntimeError(data.get("error", {}).get("message", "rpc failed"))
         return data["result"]
 
+    def post_json(self, path: str, body: dict, timeout: int = 30):
+        payload = json.dumps(body).encode()
+        request = urllib.request.Request(
+            self.base + path,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "X-GitCore-Token": self.token,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode())
+
+    def get_json(self, path: str, timeout: int = 30):
+        request = urllib.request.Request(
+            self.base + path,
+            headers={"X-GitCore-Token": self.token},
+            method="GET",
+        )
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode())
+
     def stop(self) -> None:
         try:
             urllib.request.urlopen(
@@ -202,6 +226,7 @@ def main() -> int:
         config = core.rpc("config.get")["config"]
         check(isinstance(config["accounts"], list), "config accounts array")
         check(config["settings"]["language"] == "zh-CN", "default settings language is zh-CN")
+        check(config["settings"].get("terminalLimit") == 4, "default terminal limit is 4")
 
         updated_en = core.rpc(
             "config.save",
@@ -521,6 +546,24 @@ def main() -> int:
         check(saved_conflict.get("resolved") is True, "conflict save stages resolution")
         after_save = core.rpc("repo.status", {"path": str(repo)})
         check(after_save["hasConflicts"] is False, "conflict cleared after save")
+
+        undone = core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        check(undone.get("restored") is True, "conflict undo restores unmerged state")
+        after_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(after_undo["hasConflicts"] is True, "conflict returns after undo")
+        check(after_undo.get("operation") == "merge", "undo keeps merge operation")
+
+        core.rpc("repo.conflict.resolve", {"path": str(repo), "file": "conflict.txt", "side": "ours"})
+        after_side = core.rpc("repo.status", {"path": str(repo)})
+        check(after_side["hasConflicts"] is False, "quick side resolution clears conflict")
+        core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        after_side_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(after_side_undo["hasConflicts"] is True, "quick side resolution can be undone")
+
+        core.rpc(
+            "repo.conflict.save",
+            {"path": str(repo), "file": "conflict.txt", "content": "merged clean line\n"},
+        )
         core.rpc("repo.merge.continue", {"path": str(repo)})
         after_merge_continue = core.rpc("repo.status", {"path": str(repo)})
         check(after_merge_continue.get("operation") == "", "merge continue clears operation")
@@ -531,6 +574,15 @@ def main() -> int:
         check(pick_conflict.get("conflicted") is True, "cherry-pick detects conflict")
         pick_status = core.rpc("repo.status", {"path": str(repo)})
         check(pick_status.get("operation") == "cherry-pick", "cherry-pick status operation")
+        core.rpc("repo.conflict.resolve", {"path": str(repo), "file": "conflict.txt", "side": "ours"})
+        after_pick_resolve = core.rpc("repo.status", {"path": str(repo)})
+        check(after_pick_resolve["hasConflicts"] is False, "cherry-pick side resolution clears conflict")
+        core.rpc("repo.conflict.undo", {"path": str(repo), "file": "conflict.txt"})
+        after_pick_undo = core.rpc("repo.status", {"path": str(repo)})
+        check(
+            after_pick_undo["hasConflicts"] is True and after_pick_undo.get("operation") == "cherry-pick",
+            "cherry-pick side resolution can be undone",
+        )
         core.rpc("repo.cherryPick.abort", {"path": str(repo)})
         after_pick_abort = core.rpc("repo.status", {"path": str(repo)})
         check(after_pick_abort.get("operation") == "" and not after_pick_abort["hasConflicts"], "cherry-pick abort resets state")
@@ -698,6 +750,78 @@ def main() -> int:
         for thread in workers:
             thread.join(timeout=30)
         check(not race_errors, f"concurrent repos.scan and accounts mutations safe ({race_errors})")
+
+        terminal_started = core.post_json(
+            "/terminal/start",
+            {"cwd": str(repo), "shell": "cmd", "cols": 80, "rows": 24},
+        )
+        check(
+            terminal_started.get("ok") is True
+            and terminal_started.get("terminal", {}).get("running") is True,
+            "terminal starts with ConPTY",
+        )
+        terminal_id = terminal_started["terminal"]["id"]
+        terminal_list = core.get_json("/terminal/list")
+        check(
+            any(item.get("id") == terminal_id for item in terminal_list.get("terminals", [])),
+            "terminal appears in list",
+        )
+
+        terminal_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=8)
+        terminal_output = b""
+        try:
+            terminal_conn.request(
+                "GET",
+                "/terminal/stream?id=" + terminal_id,
+                headers={"X-GitCore-Token": core.token},
+            )
+            terminal_response = terminal_conn.getresponse()
+            check(terminal_response.status == 200, "terminal stream opens")
+            time.sleep(1.2)
+            core.post_json(
+                "/terminal/input",
+                {"id": terminal_id, "data": "set /a 40+2\r\n"},
+            )
+            deadline = time.time() + 8
+            while time.time() < deadline and b"42" not in terminal_output:
+                try:
+                    chunk = terminal_response.read1(4096)
+                except socket.timeout:
+                    break
+                if not chunk:
+                    break
+                terminal_output += chunk
+            check(
+                b"42" in terminal_output,
+                f"terminal input/output round-trip ({terminal_output[-500:]!r})",
+            )
+        finally:
+            terminal_conn.close()
+            core.post_json("/terminal/close", {"id": terminal_id})
+        terminal_list = core.get_json("/terminal/list")
+        check(not any(item.get("id") == terminal_id for item in terminal_list.get("terminals", [])), "terminal closes")
+
+        poll_terminal = core.post_json(
+            "/terminal/start",
+            {"cwd": str(repo), "shell": "cmd", "cols": 80, "rows": 24},
+        )
+        poll_id = poll_terminal["terminal"]["id"]
+        try:
+            core.post_json("/terminal/input", {"id": poll_id, "data": "set /a 20+22\r\n"})
+            polled = b""
+            poll_deadline = time.time() + 8
+            while time.time() < poll_deadline and b"42" not in polled:
+                read_result = core.post_json(
+                    "/terminal/read",
+                    {"id": poll_id, "timeoutMs": 1000},
+                )
+                if read_result.get("data"):
+                    polled += base64.b64decode(read_result["data"])
+                if read_result.get("closed"):
+                    break
+            check(b"42" in polled, "terminal long-poll read round-trip")
+        finally:
+            core.post_json("/terminal/close", {"id": poll_id})
 
         core.stop()
         check(core.process.poll() is not None, "core quit")

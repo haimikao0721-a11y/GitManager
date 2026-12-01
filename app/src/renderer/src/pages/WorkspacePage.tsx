@@ -97,6 +97,8 @@ export function WorkspacePage() {
   const cherryPick = useAppStore((state) => state.cherryPick)
   const resolveConflict = useAppStore((state) => state.resolveConflict)
   const saveConflictResolution = useAppStore((state) => state.saveConflictResolution)
+  const conflictUndoStack = useAppStore((state) => state.conflictUndoStack)
+  const undoConflictResolution = useAppStore((state) => state.undoConflictResolution)
   const switchAccount = useAppStore((state) => state.switchAccount)
   const inspectorOpen = useAppStore((state) => state.inspectorOpen)
   const toggleInspector = useAppStore((state) => state.toggleInspector)
@@ -110,6 +112,11 @@ export function WorkspacePage() {
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const accounts = config?.accounts ?? []
+  const repoConflictUndoStack = conflictUndoStack.filter(
+    (entry) => entry.path === selectedRepoPath
+  )
+  const lastConflictUndo = repoConflictUndoStack[repoConflictUndoStack.length - 1]
+  const canUndoConflict = Boolean(lastConflictUndo)
   const [leftTab, setLeftTab] = useState<'branches' | 'stashes' | 'account'>('branches')
   const [changesOverride, setChangesOverride] = useState<boolean | null>(null)
   const [changesHeight, setChangesHeight] = useState(248)
@@ -550,6 +557,10 @@ export function WorkspacePage() {
               active={selectedWorkFile?.path === file.path && selectedWorkFile?.mode === mode}
               selected={selected.has(file.path)}
               onSelect={() => {
+                if (file.conflicted) {
+                  openConflictWindow(file.path)
+                  return
+                }
                 setSelectedWorkFile({ path: file.path, mode })
                 setInspectorFocus('working')
                 if (inspectorOpen) setInspectorTab('changes')
@@ -696,8 +707,8 @@ export function WorkspacePage() {
               <Code2 className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
-          <Tooltip content={t('terminalTooltip')}>
-            <Button variant="ghost" size="icon" onClick={() => window.api.openTerminal(repo.path)}>
+          <Tooltip content={t('terminalPageTitle')}>
+            <Button variant="ghost" size="icon" onClick={() => setActivePage('terminal')}>
               <Terminal className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
@@ -743,6 +754,17 @@ export function WorkspacePage() {
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {canUndoConflict ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={loading.mutation}
+                  onClick={() => void undoConflictResolution()}
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                  {t('undoLastResolution')}
+                </Button>
+              ) : null}
               <Button size="sm" variant="secondary" onClick={() => openConflictWindow(conflicted[0]?.path ?? '')}>
                 <Columns2 className="h-3.5 w-3.5" />
                 {status?.hasConflicts ? '左右对比解决冲突' : '查看对比视窗'}
@@ -1439,6 +1461,10 @@ export function WorkspacePage() {
         onResolveSide={resolveConflict}
         onContinueOperation={continueOperation}
         onAbortOperation={abortOperation}
+        canUndoResolve={(file) =>
+          conflictUndoStack.some((entry) => entry.path === repo.path && entry.file === file)
+        }
+        onUndoResolve={(file) => undoConflictResolution(file)}
       />
 
       <Dialog
@@ -1474,6 +1500,7 @@ export function WorkspacePage() {
           onCreateBranchFromCommit={(hash) => startCreateBranch(hash)}
           onCherryPickCommit={(hash) => void handleCherryPick(hash)}
           onOpenFileModal={(file, mode) => setDiffTarget({ file, mode })}
+          onOpenConflictCompare={(file) => openConflictWindow(file)}
         />
       ) : null}
       </div>
@@ -1749,17 +1776,28 @@ function FileRow({
       </div>
       <Badge variant={variant}>{formatStatusFileLabel(file, language)}</Badge>
       <div
-        className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100"
+        className={cn(
+          'flex shrink-0 items-center gap-0.5 transition-opacity',
+          file.conflicted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+        )}
         onClick={(event) => event.stopPropagation()}
       >
-        <Tooltip content={t('viewDiffTooltip')}>
-          <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onOpenDiff}>
-            <FileDiff className="h-3.5 w-3.5" />
-          </Button>
-        </Tooltip>
+        {!file.conflicted ? (
+          <Tooltip content={t('viewDiffTooltip')}>
+            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onOpenDiff}>
+              <FileDiff className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        ) : null}
         {file.conflicted ? (
           <>
-            <Button size="sm" variant="secondary" onClick={onOpenConflictCompare} disabled={disabled}>
+            <Button
+              size="sm"
+              variant="secondary"
+              title="打开左右对比冲突解决窗口"
+              onClick={onOpenConflictCompare}
+              disabled={disabled}
+            >
               <Columns2 className="h-3 w-3" />
               左右对比
             </Button>

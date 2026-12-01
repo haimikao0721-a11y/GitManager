@@ -114,6 +114,9 @@ Content-Type: application/json
 | `repo.branch.delete` | `{path, name, force}` |
 | `repo.checkout` | `{path, target}` |
 | `repo.conflict.resolve` | `{path, file, side: "ours"\\|"theirs"}` |
+| `repo.conflict.inspect` | `{path, file}`，返回 base / ours / theirs / worktree |
+| `repo.conflict.save` | `{path, file, content}`，写入并暂存解决结果 |
+| `repo.conflict.undo` | `{path, file}`，恢复为未解决冲突态（merge / cherry-pick 进行中） |
 | `repo.init` | `{path, remoteUrl}` |
 
 ## 代理
@@ -153,6 +156,22 @@ Content-Type: application/json
 | `github.test` | `{token}` |
 | `github.listRepos` | `{token}` |
 | `github.createRepo` | `{token, name, private, description, autoInit}` |
+
+## 内嵌终端
+
+终端接口不使用 `/rpc`，但同样需要 `X-GitCore-Token`。
+
+| 接口 | 参数 | 说明 |
+| --- | --- | --- |
+| `POST /terminal/start` | `{cwd, shell?, cols, rows}` | 创建 ConPTY 会话，返回 `{terminal}` |
+| `POST /terminal/input` | `{id, data}` | 写入键盘输入 |
+| `POST /terminal/resize` | `{id, cols, rows}` | 调整终端尺寸 |
+| `POST /terminal/read` | `{id, timeoutMs?}` | 长轮询读取输出，返回 Base64 `data` 与 `closed` |
+| `POST /terminal/close` | `{id}` | 结束 Shell 并清理进程树 |
+| `GET /terminal/list` | – | 当前会话列表 |
+| `GET /terminal/stream?id=...` | – | 兼容的 chunked 输出流 |
+
+Shell 只接受 `auto / pwsh / powershell / cmd`；每个仓库由前端限制终端数量（默认 4，可在设置调整）。
 
 ## 应用辅助接口
 

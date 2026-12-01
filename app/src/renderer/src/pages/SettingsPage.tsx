@@ -221,6 +221,21 @@ export function SettingsPage() {
                 </Select>
               </Field>
 
+              <Field label={t('terminalLimitLabel')}>
+                <Select
+                  value={String(settings?.terminalLimit ?? 4)}
+                  onChange={(event) =>
+                    void updateSettings({ terminalLimit: Number(event.target.value) })
+                  }
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                    <option key={count} value={count}>
+                      {count}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+
               <Field label={t('editorCmdLabel')}>
                 <Input
                   value={editorDraft}

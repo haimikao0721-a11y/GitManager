@@ -11,6 +11,7 @@ import {
   GitMerge,
   RotateCcw,
   Save,
+  Undo2,
   X
 } from 'lucide-react'
 import type { RepoConflictInspectResult, RepoOperation, StatusFile } from '@/types/api'
@@ -178,7 +179,9 @@ export function ConflictCompareDialog({
   onSaveResolved,
   onResolveSide,
   onContinueOperation,
-  onAbortOperation
+  onAbortOperation,
+  canUndoResolve,
+  onUndoResolve
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -193,6 +196,8 @@ export function ConflictCompareDialog({
   onResolveSide: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   onContinueOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
   onAbortOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
+  canUndoResolve?: (file: string) => boolean
+  onUndoResolve?: (file: string) => Promise<boolean>
 }) {
   const conflictedFiles = useMemo(
     () => statusFiles.filter((file) => file.conflicted).map((file) => file.path),
@@ -206,7 +211,7 @@ export function ConflictCompareDialog({
   const [choices, setChoices] = useState<Record<number, ConflictChoice>>({})
   const [draft, setDraft] = useState('')
   const [manualEdited, setManualEdited] = useState(false)
-  const [editorExpanded, setEditorExpanded] = useState(true)
+  const [editorExpanded, setEditorExpanded] = useState(false)
 
   useEffect(() => {
     if (!open) {
@@ -322,6 +327,12 @@ export function ConflictCompareDialog({
     } else {
       await loadFile(selectedFile)
     }
+  }
+
+  const handleUndo = async () => {
+    if (!selectedFile || !onUndoResolve || busy) return
+    const ok = await onUndoResolve(selectedFile)
+    if (ok) await loadFile(selectedFile)
   }
 
   useEffect(() => {
@@ -536,7 +547,19 @@ export function ConflictCompareDialog({
                           </Button>
                         </>
                       ) : null}
-                      {inspectData && !inspectData.binary ? (
+                      {!isCurrentFileConflicted && canUndoResolve?.(selectedFile) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy}
+                          title="恢复为未解决冲突状态，重新选择 Ours / Theirs"
+                          onClick={() => void handleUndo()}
+                        >
+                          <Undo2 className="h-3.5 w-3.5" />
+                          撤销并重新选择
+                        </Button>
+                      ) : null}
+                      {isCurrentFileConflicted && inspectData && !inspectData.binary ? (
                         <Button
                           size="sm"
                           variant="primary"
@@ -579,6 +602,23 @@ export function ConflictCompareDialog({
                           采用传入版本 (Theirs)
                         </Button>
                       </div>
+                    </div>
+                  ) : !isCurrentFileConflicted ? (
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+                        <CheckCircle2 className="h-8 w-8 text-[var(--success)]" />
+                        <div className="text-sm font-medium text-[var(--text-strong)]">
+                          该文件已标记解决并暂存
+                        </div>
+                        <div className="max-w-md text-xs text-[var(--muted)]">
+                          如需改选其他版本，点击上方“撤销并重新选择”，即可恢复冲突状态重新选择。
+                        </div>
+                      </div>
+                      {inspectData.worktree ? (
+                        <pre className="max-h-[45%] shrink-0 overflow-auto whitespace-pre-wrap break-all border-t border-[var(--border)] bg-[var(--panel-soft)] p-3 code-font text-[11px] leading-5 text-[var(--text)]">
+                          {inspectData.worktree}
+                        </pre>
+                      ) : null}
                     </div>
                   ) : conflictSegments.length === 0 ? (
                     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -794,11 +834,12 @@ export function ConflictCompareDialog({
                     <div className="shrink-0 border-t border-[var(--border-strong)] bg-[var(--bg-elevated)]">
                       <button
                         type="button"
+                        aria-expanded={editorExpanded}
                         onClick={() => setEditorExpanded((v) => !v)}
                         className="flex w-full items-center justify-between px-3.5 py-1.5 text-left text-xs font-medium text-[var(--text-strong)] hover:bg-[var(--panel-soft)]"
                       >
                         <div className="flex items-center gap-2">
-                          <span>最终合并结果（支持直接手动微调）</span>
+                          <span>最终合并结果（非对比视图，点击展开手动微调）</span>
                           {manualEdited ? <Badge variant="accent">已手动编辑</Badge> : null}
                           {draftHasMarkers ? (
                             <span className="text-[11px] text-[var(--warning)]">

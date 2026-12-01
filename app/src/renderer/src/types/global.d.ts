@@ -1,3 +1,11 @@
+import type { TerminalInfo, TerminalStartOptions } from './api'
+
+export interface TerminalStreamHandlers {
+  onData: (chunk: string) => void
+  onEnd?: () => void
+  onError?: (error: Error) => void
+}
+
 export interface ElectronApi {
   invoke<T = any>(method: string, params?: Record<string, unknown>): Promise<T>
   pickFolder(): Promise<string | null>
@@ -13,6 +21,14 @@ export interface ElectronApi {
   openEditor(target: string, editor?: string): Promise<boolean>
   getVersion(): Promise<string>
   setTheme(theme: 'dark' | 'light' | 'sepia' | 'system'): Promise<void>
+  terminal: {
+    start(options: TerminalStartOptions): Promise<TerminalInfo>
+    write(id: string, data: string): Promise<void>
+    resize(id: string, cols: number, rows: number): Promise<void>
+    close(id: string): Promise<void>
+    list(): Promise<TerminalInfo[]>
+    stream(id: string, handlers: TerminalStreamHandlers): () => void
+  }
   quit(): Promise<void>
   window: {
     minimize(): Promise<void>

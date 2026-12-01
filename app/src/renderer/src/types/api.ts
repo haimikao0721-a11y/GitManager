@@ -24,7 +24,7 @@ export interface ThemeCombo {
   theme: Theme
   appearance: AppearanceSettings
 }
-export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'settings'
+export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'terminal' | 'settings'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
@@ -51,6 +51,7 @@ export interface Settings {
   confirmDestructive: boolean
   editor: string
   terminal: string
+  terminalLimit: number
   historyLimit: number
   appearance?: AppearanceSettings
   themeCombos?: ThemeCombo[]
@@ -62,6 +63,32 @@ export interface AppConfig {
   accounts: Account[]
   settings: Settings
   updatedAt?: string
+}
+
+export interface TerminalInfo {
+  id: string
+  shell: string
+  cwd: string
+  cols: number
+  rows: number
+  running: boolean
+}
+
+export interface TerminalStartOptions {
+  cwd: string
+  shell?: string
+  cols: number
+  rows: number
+}
+
+export interface TerminalTab {
+  id: string
+  repoPath: string
+  title: string
+  shell: string
+  cwd: string
+  running: boolean
+  createdAt: number
 }
 
 export interface GitInfo {

@@ -22,6 +22,7 @@ import type {
   StashesResult,
   SystemInfo,
   SystemProxyState,
+  TerminalTab,
   Theme,
   ThemeCombo,
   ToastItem,
@@ -45,6 +46,7 @@ type LoadingKey =
   | 'ssh'
   | 'proxies'
   | 'github'
+  | 'terminal'
 
 function call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return window.api.invoke<T>(method, params)
@@ -114,6 +116,11 @@ interface PendingMutation {
   path: string
 }
 
+interface ConflictUndoEntry {
+  path: string
+  file: string
+}
+
 interface RepoWorkspaceSnapshot {
   historyFilter: string
   inspectorFocus: InspectorFocus
@@ -180,6 +187,9 @@ interface AppState {
   stashes: Stash[]
   lockIssue: RepoLockStatus | null
   pendingMutation: PendingMutation | null
+  terminalTabs: TerminalTab[]
+  terminalActiveByRepo: Record<string, string>
+  conflictUndoStack: ConflictUndoEntry[]
   credentials: Credential[]
   ssh: SshInfo | null
   gitProxy: GitProxyState
@@ -265,6 +275,17 @@ interface AppState {
   cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
   resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   saveConflictResolution: (file: string, content: string) => Promise<boolean>
+  undoConflictResolution: (file?: string) => Promise<boolean>
+  createTerminal: (
+    repoPath: string,
+    cols: number,
+    rows: number,
+    shell?: string
+  ) => Promise<string | null>
+  closeTerminal: (id: string) => Promise<void>
+  closeRepoTerminals: (repoPath: string) => Promise<void>
+  setActiveTerminal: (repoPath: string, id: string) => void
+  markTerminalExited: (id: string) => void
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
   loadCredentials: () => Promise<void>
@@ -463,6 +484,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     stashes: [],
     lockIssue: null,
     pendingMutation: null,
+    terminalTabs: [],
+    terminalActiveByRepo: {},
+    conflictUndoStack: [],
     credentials: [],
     ssh: null,
     gitProxy: { http: '', https: '' },
@@ -1052,11 +1076,12 @@ export const useAppStore = create<AppState>()((set, get) => {
           call<StashesResult>('repo.stashes', { path })
         ])
         if (get().selectedRepoPath !== path) return
-        set({
+        set((state) => ({
           status,
           branches: branchesResult.branches,
-          stashes: stashesResult.stashes
-        })
+          stashes: stashesResult.stashes,
+          conflictUndoStack: status.operation ? state.conflictUndoStack : []
+        }))
         if (options.history) await get().refreshHistory()
       } catch (error) {
         if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
@@ -1270,13 +1295,17 @@ export const useAppStore = create<AppState>()((set, get) => {
     abortOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.abort' : 'repo.merge.abort'
       const label = op === 'cherry-pick' ? '已中止 Cherry-pick' : '已中止合并'
-      return runRepoMutation(method, {}, label, { history: true })
+      const ok = await runRepoMutation(method, {}, label, { history: true })
+      if (ok) set({ conflictUndoStack: [] })
+      return ok
     },
 
     continueOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.continue' : 'repo.merge.continue'
       const label = op === 'cherry-pick' ? 'Cherry-pick 已完成提交' : '合并已完成提交'
-      return runRepoMutation(method, {}, label, { history: true })
+      const ok = await runRepoMutation(method, {}, label, { history: true })
+      if (ok) set({ conflictUndoStack: [] })
+      return ok
     },
 
     cherryPick: async (hash) => {
@@ -1289,11 +1318,164 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     resolveConflict: async (file, side) => {
-      return runRepoMutation('repo.conflict.resolve', { file, side }, tStatic('conflictResolved'))
+      const path = get().selectedRepoPath
+      const ok = await runRepoMutation(
+        'repo.conflict.resolve',
+        { file, side },
+        tStatic('conflictResolved')
+      )
+      if (ok && path) {
+        set((state) => ({
+          conflictUndoStack: [...state.conflictUndoStack, { path, file }]
+        }))
+      }
+      return ok
     },
 
     saveConflictResolution: async (file, content) => {
-      return runRepoMutation('repo.conflict.save', { file, content }, `已保存并暂存 ${file}`)
+      const path = get().selectedRepoPath
+      const ok = await runRepoMutation(
+        'repo.conflict.save',
+        { file, content },
+        tStatic('conflictResolved')
+      )
+      if (ok && path) {
+        set((state) => ({
+          conflictUndoStack: [...state.conflictUndoStack, { path, file }]
+        }))
+      }
+      return ok
+    },
+
+    undoConflictResolution: async (file) => {
+      const stack = get().conflictUndoStack
+      const repoPath = get().selectedRepoPath
+      let index = -1
+      for (let cursor = stack.length - 1; cursor >= 0; cursor -= 1) {
+        const item = stack[cursor]
+        if (item.path === repoPath && (!file || item.file === file)) {
+          index = cursor
+          break
+        }
+      }
+      if (index < 0) return false
+      const entry = stack[index]
+      if (get().loading.mutation) {
+        get().toast('info', '上一个 Git 操作还在进行，请稍候')
+        return false
+      }
+      setLoading('mutation', true)
+      try {
+        await call('repo.conflict.undo', { path: entry.path, file: entry.file })
+        set((state) => ({
+          conflictUndoStack: state.conflictUndoStack.filter((_, cursor) => cursor !== index)
+        }))
+        get().toast('success', tStatic('conflictUndoSuccess'))
+        if (get().selectedRepoPath === entry.path) {
+          await get().refreshRepo({ history: false })
+        }
+        return true
+      } catch (error) {
+        fail(error, tStatic('conflictUndoFailed'))
+        return false
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    createTerminal: async (repoPath, cols, rows, shell) => {
+      const path = repoPath || get().selectedRepoPath
+      if (!path) {
+        get().toast('info', tStatic('selectRepoFirst'))
+        return null
+      }
+      const limit = Math.max(1, Math.min(8, get().config?.settings.terminalLimit ?? 4))
+      const repoTabs = get().terminalTabs.filter((tab) => tab.repoPath === path)
+      if (repoTabs.length >= limit) {
+        get().toast('info', tStatic('terminalLimitReached', { count: limit }))
+        return null
+      }
+      setLoading('terminal', true)
+      try {
+        const info = await window.api.terminal.start({
+          cwd: path,
+          cols: Math.max(20, cols),
+          rows: Math.max(5, rows),
+          shell: shell || 'auto'
+        })
+        const usedTitles = new Set(repoTabs.map((tab) => tab.title))
+        let index = 1
+        while (usedTitles.has(tStatic('terminalTabTitle', { index }))) index += 1
+        const tab: TerminalTab = {
+          id: info.id,
+          repoPath: path,
+          title: tStatic('terminalTabTitle', { index }),
+          shell: info.shell,
+          cwd: info.cwd,
+          running: info.running,
+          createdAt: Date.now()
+        }
+        set((state) => ({
+          terminalTabs: [...state.terminalTabs, tab],
+          terminalActiveByRepo: {
+            ...state.terminalActiveByRepo,
+            [path]: tab.id
+          }
+        }))
+        return tab.id
+      } catch (error) {
+        fail(error, tStatic('terminalStartFailed'))
+        return null
+      } finally {
+        setLoading('terminal', false)
+      }
+    },
+
+    closeTerminal: async (id) => {
+      const tab = get().terminalTabs.find((item) => item.id === id)
+      if (!tab) return
+      set((state) => {
+        const remaining = state.terminalTabs.filter((item) => item.id !== id)
+        const sameRepo = remaining.filter((item) => item.repoPath === tab.repoPath)
+        const currentActive = state.terminalActiveByRepo[tab.repoPath]
+        return {
+          terminalTabs: remaining,
+          terminalActiveByRepo: {
+            ...state.terminalActiveByRepo,
+            [tab.repoPath]:
+              currentActive === id ? sameRepo[sameRepo.length - 1]?.id ?? '' : currentActive
+          }
+        }
+      })
+      try {
+        await window.api.terminal.close(id)
+      } catch {
+        // The core may already have closed the process.
+      }
+    },
+
+    closeRepoTerminals: async (repoPath) => {
+      const tabs = get().terminalTabs.filter((tab) => tab.repoPath === repoPath)
+      if (tabs.length === 0) return
+      set((state) => ({
+        terminalTabs: state.terminalTabs.filter((tab) => tab.repoPath !== repoPath),
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' }
+      }))
+      await Promise.allSettled(tabs.map((tab) => window.api.terminal.close(tab.id)))
+    },
+
+    setActiveTerminal: (repoPath, id) => {
+      set((state) => ({
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: id }
+      }))
+    },
+
+    markTerminalExited: (id) => {
+      set((state) => ({
+        terminalTabs: state.terminalTabs.map((tab) =>
+          tab.id === id ? { ...tab, running: false } : tab
+        )
+      }))
     },
 
     initRepo: async (path, remoteUrl) => {

@@ -35,14 +35,16 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/config.hpp/cpp` | 配置模型、可写数据目录探测、配置备份、默认账号 |
 | `core/src/git.hpp/cpp` | URL 解析、账号匹配、Git 命令、仓库扫描、工作区状态/分支/Stash、历史 DAG |
 | `core/src/platform.hpp/cpp` | Windows 凭据、Git/系统代理、SSH、GitHub API |
-| `core/src/main.cpp` | RPC 分发、stdio 模式、HTTP 服务、浏览器拉起、单实例与心跳退出 |
+| `core/src/terminal.hpp/cpp` | ConPTY 会话、Shell 白名单、输入输出队列、Job Object 进程树清理 |
+| `core/src/main.cpp` | RPC 分发、stdio 模式、HTTP 服务、终端接口、浏览器拉起、单实例与心跳退出 |
 | `core/src/launcher.cpp` | Win32 GUI 启动器（打包为 `dist/Git管理器.exe`） |
 | `core/src/app.rc` | 内嵌 `assets/app.ico` 应用图标资源 |
 | `core/src/httplib.h` | cpp-httplib 单头文件 HTTP 服务器 |
 | `app/src/renderer/src/App.tsx` | 根布局、`Ctrl+1~4` / `Ctrl+K` 快捷键、页面调度 |
 | `app/src/renderer/src/main.tsx` | 桌面化防护（屏蔽右键查看源码、DevTools 快捷键与元素拖拽） |
 | `app/src/renderer/src/components/` | `Sidebar`、`TitleBar`、`CommandPalette`、`HistoryView`、`Toasts`、`ui` |
-| `app/src/renderer/src/pages/` | `AccountsPage`、`ReposPage`、`WorkspacePage`、`SettingsPage` |
+| `app/src/renderer/src/pages/` | `AccountsPage`、`ReposPage`、`WorkspacePage`、`TerminalPage`、`SettingsPage` |
+| `app/src/renderer/src/components/TerminalPane.tsx` | xterm.js 终端实例、输入/缩放/复制粘贴与主题同步 |
 | `app/src/renderer/src/store/app.ts` | Zustand 全局状态、主题同步与 RPC 调用 |
 | `app/src/renderer/src/lib/httpBridge.ts` | 将 `window.api` 映射到 HTTP 接口 |
 | `tools/pipeline/build.py` | CMake + Vite 构建与组装 `dist/` |
@@ -81,6 +83,13 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 - **分支节点时间线与签出**：单击左侧分支调用 `repo.history`（传 `branch.refName`）在分支右侧展开节点时间线；右键节点支持调用 `repo.checkout`（`git checkout <hash>`）直接签出到该历史状态，或基于该节点哈希创建分支。
 - **历史 DAG 布局**：`GetRepoHistory` 使用 `git log --topo-order` 配合 `--` 分隔符提取提交与父关系，按活动泳道分配颜色与连线坐标（`lane`、`through`、`incoming`、`outgoing`），前端 `GraphCell` 使用 SVG 与虚拟滚动渲染。
 - **真实提交总数**：通过 `git rev-list --count` 单独统计总数，`--max-count` 仅限制绘图节点数。
+
+## 内嵌终端
+
+- `gitcore.exe` 使用 Windows ConPTY 为每个仓库启动独立 Shell 会话（`pwsh` / `powershell` / `cmd` 白名单），工作目录固定为该仓库路径。
+- 前端使用 xterm.js 渲染；输出通过 `POST /terminal/read` 长轮询按 Base64 分块取回，输入和尺寸调整走独立 POST，避免长连接在代理/浏览器环境下被缓冲。
+- 每个终端会话有 4 MB 输出缓冲上限；关闭标签、关闭应用或心跳退出时通过 Job Object 结束 Shell 进程树。
+- 终端接口与 `/rpc` 共用本地 token、`Origin`、`Host` 与 `Sec-Fetch-Site` 校验；会话数量有硬上限（16）。
 
 ## 安全边界
 

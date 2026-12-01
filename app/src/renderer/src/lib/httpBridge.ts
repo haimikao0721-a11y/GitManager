@@ -1,4 +1,5 @@
 import type { ElectronApi } from '@/types/global'
+import type { TerminalInfo } from '@/types/api'
 import { getStoredLanguage, translate } from '@/lib/i18n'
 
 let requestId = 1
@@ -114,6 +115,72 @@ function createHttpApi(): ElectronApi {
     openEditor: async (target: string, editor?: string) => {
       const result = await post<{ ok: boolean }>('/app/openEditor', { target, editor })
       return result.ok
+    },
+
+    terminal: {
+      start: async (options) => {
+        const result = await post<{
+          ok: boolean
+          terminal?: TerminalInfo
+          error?: string
+        }>('/terminal/start', options)
+        if (!result.ok || !result.terminal) {
+          throw new Error(result.error ?? 'Failed to start terminal')
+        }
+        return result.terminal
+      },
+      write: async (id, data) => {
+        await post('/terminal/input', { id, data })
+      },
+      resize: async (id, cols, rows) => {
+        await post('/terminal/resize', { id, cols, rows })
+      },
+      close: async (id) => {
+        await post('/terminal/close', { id })
+      },
+      list: async () => {
+        const result = await request<{ terminals: TerminalInfo[] }>('/terminal/list')
+        return result.terminals
+      },
+      stream: (id, handlers) => {
+        let cancelled = false
+        const decoder = new TextDecoder()
+        const run = async () => {
+          while (!cancelled) {
+            const result = await post<{
+              ok: boolean
+              data?: string
+              closed?: boolean
+              error?: string
+            }>('/terminal/read', { id, timeoutMs: 25000 })
+            if (cancelled) return
+            if (result.data) {
+              const binary = atob(result.data)
+              const bytes = new Uint8Array(binary.length)
+              for (let index = 0; index < binary.length; index += 1) {
+                bytes[index] = binary.charCodeAt(index)
+              }
+              handlers.onData(decoder.decode(bytes, { stream: true }))
+            }
+            if (result.closed) {
+              handlers.onEnd?.()
+              return
+            }
+          }
+        }
+        void run().catch((error) => {
+          if (cancelled) return
+          const message = error instanceof Error ? error.message : String(error)
+          if (message.includes('终端不存在')) {
+            handlers.onEnd?.()
+            return
+          }
+          handlers.onError?.(error instanceof Error ? error : new Error(message))
+        })
+        return () => {
+          cancelled = true
+        }
+      }
     },
 
     getVersion: async () => {

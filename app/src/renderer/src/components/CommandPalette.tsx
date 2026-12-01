@@ -11,6 +11,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  SquareTerminal,
   Sun,
   Users
 } from 'lucide-react'
@@ -78,6 +79,7 @@ export function CommandPalette() {
         icon: Palette,
         run: navigate('theme')
       },
+      { id: 'terminal', label: t('terminalPageTitle'), icon: SquareTerminal, run: navigate('terminal') },
       { id: 'settings', label: t('palettePageSettings'), icon: Settings2, run: navigate('settings') },
       {
         id: 'toggle-sidebar',
