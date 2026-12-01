@@ -48,8 +48,15 @@ The app combines a C++ local core with a React/TypeScript UI. The core listens o
 - Dark, Light, and Sepia base themes, plus saved theme/appearance combinations.
 - Custom accent colors, palettes, panel opacity, and glass blur.
 - Backgrounds can be images, animated GIF/WebP, or local MP4/WebM/OGV short videos.
-- Remote video/GIF URLs and embeddable web wallpapers are supported.
+- Remote video/GIF URLs, automatic X/Twitter post media resolution, and embeddable web wallpapers are supported.
 - Background fit, opacity, blur, and overlay are adjustable.
+
+Supported links:
+
+- Images/GIF: `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif`, `.gif`, `.bmp`, `.svg`
+- Video: `.mp4`, `.m4v`, `.webm`, `.ogv`, `.ogg`
+- X/Twitter: post URLs containing `/status/<id>`; media is resolved automatically
+- Web wallpaper: any other http(s) URL, loaded in an iframe; the site must allow embedding
 
 ### Local-first and Security
 

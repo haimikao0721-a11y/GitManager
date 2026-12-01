@@ -1,5 +1,5 @@
 import type { ElectronApi } from '@/types/global'
-import type { TerminalInfo } from '@/types/api'
+import type { ResolvedBackgroundMedia, TerminalInfo } from '@/types/api'
 import { getStoredLanguage, translate } from '@/lib/i18n'
 
 let requestId = 1
@@ -84,6 +84,8 @@ function createHttpApi(): ElectronApi {
       const result = await post<{ path: string }>('/dialog/file', { imageOnly })
       return result.path || null
     },
+    resolveBackgroundUrl: (url) =>
+      window.api.invoke<ResolvedBackgroundMedia>('appearance.resolveBackgroundUrl', { url }),
     uploadBackground: async (file: File) => {
       const dot = file.name.lastIndexOf('.')
       const ext =

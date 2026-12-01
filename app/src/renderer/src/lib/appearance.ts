@@ -653,6 +653,30 @@ export function isRemoteBackground(source: string): boolean {
   return lower.startsWith('http://') || lower.startsWith('https://')
 }
 
+export function isTwitterUrl(source: string): boolean {
+  if (!isRemoteBackground(source)) return false
+  try {
+    const host = new URL(source).hostname.toLowerCase()
+    return (
+      host === 'x.com' ||
+      host.endsWith('.x.com') ||
+      host === 'twitter.com' ||
+      host.endsWith('.twitter.com')
+    )
+  } catch {
+    return false
+  }
+}
+
+export function isSocialStatusUrl(source: string): boolean {
+  if (!isTwitterUrl(source)) return false
+  try {
+    return /\/status\/\d+/.test(new URL(source).pathname)
+  } catch {
+    return false
+  }
+}
+
 export function backgroundKind(source: string): BackgroundKind {
   if (!source || source.startsWith('preset:')) return 'image'
   let path = source

@@ -30,6 +30,8 @@ import {
   backgroundThumbnailStyle,
   extractThemeSuggestionFromBackground,
   isRemoteBackground,
+  isSocialStatusUrl,
+  isTwitterUrl,
   normalizeAppearance,
   normalizeHex,
   resolveBackgroundStyles
@@ -171,6 +173,7 @@ export function ThemePage() {
   const [savingCombo, setSavingCombo] = useState(false)
   const [previewScene, setPreviewScene] = useState<'workspace' | 'dialog'>('workspace')
   const [backgroundUrlDraft, setBackgroundUrlDraft] = useState('')
+  const [resolvingUrl, setResolvingUrl] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const theme: Theme = config?.settings.theme ?? 'dark'
@@ -261,9 +264,9 @@ export function ThemePage() {
     void handleUploadFile(file)
   }
 
-  const applyBackgroundUrl = () => {
+  const applyBackgroundUrl = async () => {
     const value = backgroundUrlDraft.trim()
-    if (!value) return
+    if (!value || resolvingUrl) return
     let parsed: URL
     try {
       parsed = new URL(value)
@@ -275,8 +278,52 @@ export function ThemePage() {
       toast('error', '背景 URL 仅支持 http / https')
       return
     }
-    void updateAppearance({ backgroundImage: value }, { saveNow: true })
+    if (isTwitterUrl(value) && !isSocialStatusUrl(value)) {
+      toast(
+        'error',
+        '请使用 X/Twitter 帖子链接',
+        '链接需要包含 /status/<帖子 ID>，例如 https://x.com/user/status/123'
+      )
+      return
+    }
+    setResolvingUrl(true)
+    try {
+      const social = isSocialStatusUrl(value)
+      let resolvedUrl = value
+      let title = ''
+      if (social) {
+        const media = await window.api.resolveBackgroundUrl(value)
+        resolvedUrl = media.url
+        title = media.title ?? ''
+      }
+      await updateAppearance({ backgroundImage: resolvedUrl }, { saveNow: true })
+      toast(
+        'success',
+        social ? '已解析并应用帖子媒体' : '动态壁纸已应用',
+        social ? title.slice(0, 100) : undefined
+      )
+    } catch (error) {
+      toast(
+        'error',
+        '无法导入该链接',
+        error instanceof Error ? error.message : String(error)
+      )
+    } finally {
+      setResolvingUrl(false)
+    }
   }
+
+  const backgroundUrlHint = !backgroundUrlDraft.trim()
+    ? '支持图片/GIF、MP4/WebM/OGV 视频直链、X/Twitter 帖子链接和可嵌入网页'
+    : isSocialStatusUrl(backgroundUrlDraft)
+      ? 'X/Twitter 帖子：会自动解析为帖子内的 GIF/视频；解析服务由第三方提供'
+      : isTwitterUrl(backgroundUrlDraft)
+        ? '这是 X/Twitter 页面；请使用具体帖子链接（包含 /status/...）'
+        : backgroundKind(backgroundUrlDraft) === 'video'
+        ? '检测为视频直链，将静音循环播放'
+        : backgroundKind(backgroundUrlDraft) === 'image'
+          ? '检测为图片/GIF 直链'
+          : '检测为网页壁纸；目标网站必须允许 iframe 嵌入，否则不会显示'
 
   const handleAutoMatchFromBackground = async () => {
     if (!appearance.backgroundImage) return
@@ -654,22 +701,33 @@ export function ThemePage() {
                       value={backgroundUrlDraft}
                       onChange={(event) => setBackgroundUrlDraft(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') applyBackgroundUrl()
+                        if (event.key === 'Enter') void applyBackgroundUrl()
                       }}
-                      placeholder="https://example.com/wallpaper.mp4 / .webm / .gif / 网页壁纸"
+                      placeholder="https://example.com/a.gif / a.mp4 / x.com/user/status/..."
                       className="code-font min-w-0 flex-1 text-[11px]"
                     />
                     <Button
                       size="sm"
                       variant="secondary"
-                      onClick={applyBackgroundUrl}
-                      disabled={!backgroundUrlDraft.trim()}
+                      loading={resolvingUrl}
+                      onClick={() => void applyBackgroundUrl()}
+                      disabled={
+                        !backgroundUrlDraft.trim() ||
+                        resolvingUrl ||
+                        (isTwitterUrl(backgroundUrlDraft) &&
+                          !isSocialStatusUrl(backgroundUrlDraft))
+                      }
                     >
-                      <Link2 className="h-3.5 w-3.5" /> 应用
+                      <Link2 className="h-3.5 w-3.5" />
+                      {isSocialStatusUrl(backgroundUrlDraft)
+                        ? '解析并应用'
+                        : isTwitterUrl(backgroundUrlDraft)
+                          ? '需帖子链接'
+                          : '应用'}
                     </Button>
                   </div>
                   <p className="mt-1 text-[10px] leading-4 text-[var(--faint)]">
-                    视频 / GIF 直链会循环播放；其他 http(s) 地址按可嵌入网页壁纸加载。
+                    {backgroundUrlHint}
                   </p>
                 </Field>
 

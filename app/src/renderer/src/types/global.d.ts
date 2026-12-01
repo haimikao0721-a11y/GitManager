@@ -1,4 +1,8 @@
-import type { TerminalInfo, TerminalStartOptions } from './api'
+import type {
+  ResolvedBackgroundMedia,
+  TerminalInfo,
+  TerminalStartOptions
+} from './api'
 
 export interface TerminalStreamHandlers {
   onData: (chunk: string) => void
@@ -14,6 +18,7 @@ export interface ElectronApi {
     imageOnly?: boolean
   ): Promise<string | null>
   uploadBackground(file: File): Promise<{ config: unknown; fileName: string }>
+  resolveBackgroundUrl(url: string): Promise<ResolvedBackgroundMedia>
   openPath(target: string): Promise<string>
   showItemInFolder(target: string): Promise<void>
   openExternal(url: string): Promise<void>

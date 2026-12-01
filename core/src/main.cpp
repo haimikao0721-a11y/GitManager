@@ -722,6 +722,12 @@ json Dispatch(const std::string& method, const json& params) {
     }
 
     // Appearance ------------------------------------------------------
+    if (method == "appearance.resolveBackgroundUrl") {
+        std::string url = Trim(S(params, "url"));
+        if (url.empty()) throw std::runtime_error("请填写背景链接。");
+        if (url.size() > 2048) throw std::runtime_error("背景链接过长。");
+        return ResolveSocialMediaUrl(url);
+    }
     if (method == "appearance.setBackground") {
         std::string sourcePath = Trim(S(params, "sourcePath"));
         if (sourcePath.empty()) sourcePath = Trim(S(params, "path"));

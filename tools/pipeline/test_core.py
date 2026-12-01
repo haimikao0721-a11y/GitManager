@@ -315,6 +315,19 @@ def main() -> int:
             "remote background URL persists",
         )
 
+        non_social_rejected = False
+        try:
+            core.rpc(
+                "appearance.resolveBackgroundUrl",
+                {"url": "https://example.com/status/123"},
+            )
+        except Exception:
+            non_social_rejected = True
+        check(
+            non_social_rejected,
+            "background URL resolver rejects non-social links",
+        )
+
         png_bytes = b"\x89PNG\r\n\x1a\nCUSTOM_BG_TEST"
         upload_req = urllib.request.Request(
             core.base + "/app/background",

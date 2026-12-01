@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### 动态背景链接
+
+- **X/Twitter 帖子解析**：粘贴 `x.com` / `twitter.com` 帖子链接时，自动通过 fxtwitter / vxtwitter 解析帖子内的 GIF、图片或视频直链并应用。
+- **链接类型提示**：URL 输入框会实时提示识别结果——图片/GIF、视频直链、X/Twitter 帖子或网页壁纸；明确提示网页壁纸需要目标站点允许 iframe。
+- **支持范围收口**：直链支持图片/GIF/WebP/AVIF 与 MP4/WebM/OGV 视频；普通网页仅支持可嵌入页面。
+
+### 网络与媒体解析
+
+- **修复外部网络请求**：修正 WinHTTP URL 组件长度未初始化的问题，GitHub API 与远程媒体解析不再因空 host 连接失败。
+- **远程视频 Referer 修复**：全局使用 `no-referrer`，避免 X/Twitter CDN 等媒体源因来源页 Referer 返回 403。
+
 ### 终端渲染修复
 
 - **首次尺寸同步**：修复终端打开后 PTY 仍停留在 100×30 占位尺寸的问题，避免 TUI/命令输出错位、边缘截断和重复帧。
