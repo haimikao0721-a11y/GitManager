@@ -4,6 +4,7 @@
 #include <wincred.h>
 #include <winhttp.h>
 
+#include <cctype>
 #include <cstdio>
 #include <stdexcept>
 #include <system_error>
@@ -219,10 +220,15 @@ struct HttpResponse {
 };
 
 HttpResponse HttpRequest(const std::string& method, const std::string& url,
-                         const std::string& token, const std::string& body) {
+                         const std::string& token, const std::string& body,
+                         const std::string& accept = "application/vnd.github+json") {
     std::wstring wideUrl = Utf8ToWide(url);
     URL_COMPONENTS components{};
     components.dwStructSize = sizeof(components);
+    components.dwSchemeLength = static_cast<DWORD>(-1);
+    components.dwHostNameLength = static_cast<DWORD>(-1);
+    components.dwUrlPathLength = static_cast<DWORD>(-1);
+    components.dwExtraInfoLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(wideUrl.c_str(), static_cast<DWORD>(wideUrl.size()), 0, &components)) {
         throw std::runtime_error("无法解析 GitHub API 地址。");
     }
@@ -236,7 +242,7 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
 
     WinHttpHandle session;
     session.handle = WinHttpOpen(L"GitAccountSwitcherV2/2.0",
-                                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session.handle) {
         throw std::runtime_error("初始化 WinHTTP 失败：" +
@@ -246,7 +252,11 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
 
     WinHttpHandle connect;
     connect.handle = WinHttpConnect(session.handle, host.c_str(), components.nPort, 0);
-    if (!connect.handle) throw std::runtime_error("连接 GitHub API 失败。");
+    if (!connect.handle) {
+        DWORD error = GetLastError();
+        throw std::runtime_error("连接网络服务失败（" + std::to_string(error) + "）：" +
+                                 std::system_category().message(static_cast<int>(error)));
+    }
 
     DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     WinHttpHandle request;
@@ -256,9 +266,11 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
     if (!request.handle) throw std::runtime_error("创建 GitHub API 请求失败。");
 
     std::wstring headers =
-        L"User-Agent: GitAccountSwitcherV2/2.0\r\n"
-        L"Accept: application/vnd.github+json\r\n"
-        L"X-GitHub-Api-Version: 2022-11-28\r\n";
+        L"User-Agent: GitAccountSwitcherV2/2.0\r\n" L"Accept: " +
+        Utf8ToWide(accept) + L"\r\n";
+    if (accept == "application/vnd.github+json") {
+        headers += L"X-GitHub-Api-Version: 2022-11-28\r\n";
+    }
     if (!body.empty()) headers += L"Content-Type: application/json\r\n";
     if (!token.empty()) headers += L"Authorization: Bearer " + Utf8ToWide(token) + L"\r\n";
 
@@ -338,6 +350,139 @@ json SimplifyRepo(const json& repo) {
 }
 
 }  // namespace
+
+json HttpGetJson(const std::string& url) {
+    HttpResponse response = HttpRequest("GET", url, "", "", "application/json");
+    if (response.status < 200 || response.status >= 300) {
+        throw std::runtime_error("网络请求返回 " + std::to_string(response.status));
+    }
+    if (response.body.empty()) return json::object();
+    try {
+        return json::parse(response.body);
+    } catch (...) {
+        throw std::runtime_error("远程响应不是有效 JSON。");
+    }
+}
+
+namespace {
+
+std::string UrlHost(const std::string& url) {
+    size_t scheme = url.find("://");
+    if (scheme == std::string::npos) return {};
+    size_t start = scheme + 3;
+    size_t end = url.find('/', start);
+    std::string host = ToLower(url.substr(start, end == std::string::npos ? std::string::npos
+                                                                         : end - start));
+    size_t colon = host.find(':');
+    if (colon != std::string::npos) host = host.substr(0, colon);
+    return host;
+}
+
+bool IsHostOrSubdomain(const std::string& host, const std::string& domain) {
+    if (host == domain) return true;
+    return host.size() > domain.size() + 1 &&
+           host.compare(host.size() - domain.size() - 1, domain.size() + 1,
+                        "." + domain) == 0;
+}
+
+bool LooksLikeVideoUrl(const std::string& raw) {
+    std::string value = ToLower(raw);
+    size_t cut = value.find_first_of("?#");
+    if (cut != std::string::npos) value = value.substr(0, cut);
+    size_t dot = value.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = value.substr(dot);
+    return ext == ".mp4" || ext == ".m4v" || ext == ".webm" || ext == ".ogv" ||
+           ext == ".ogg";
+}
+
+json SocialMediaResult(const std::string& mediaUrl, const std::string& mediaType,
+                       const std::string& title) {
+    std::string type = ToLower(mediaType);
+    const bool video = type == "video" || type == "gif" || LooksLikeVideoUrl(mediaUrl);
+    return json{
+        {"url", mediaUrl},
+        {"kind", video ? "video" : "image"},
+        {"title", title},
+    };
+}
+
+}  // namespace
+
+json ResolveSocialMediaUrl(const std::string& rawUrl) {
+    std::string url = Trim(rawUrl);
+    std::string host = UrlHost(url);
+    if (!IsHostOrSubdomain(host, "x.com") && !IsHostOrSubdomain(host, "twitter.com")) {
+        throw std::runtime_error("该链接不是 X/Twitter 帖子链接。");
+    }
+
+    std::string lower = ToLower(url);
+    size_t statusPos = lower.find("/status/");
+    if (statusPos == std::string::npos) {
+        throw std::runtime_error("X/Twitter 链接里没有帖子 ID。");
+    }
+    size_t idStart = statusPos + 8;
+    size_t idEnd = idStart;
+    while (idEnd < url.size() && std::isdigit(static_cast<unsigned char>(url[idEnd]))) {
+        ++idEnd;
+    }
+    if (idEnd == idStart) {
+        throw std::runtime_error("X/Twitter 帖子 ID 无效。");
+    }
+    std::string id = url.substr(idStart, idEnd - idStart);
+
+    std::string firstError;
+    try {
+        json doc = HttpGetJson("https://api.fxtwitter.com/i/status/" + id);
+        json tweet = doc.value("tweet", json::object());
+        json media = tweet.value("media", json::object());
+        json all = media.value("all", json::array());
+        if (all.is_array()) {
+            for (const auto& item : all) {
+                if (!item.is_object()) continue;
+                std::string mediaUrl = item.value("url", "");
+                if (mediaUrl.empty() && item.contains("variants") &&
+                    item["variants"].is_array()) {
+                    for (const auto& variant : item["variants"]) {
+                        if (variant.is_object()) {
+                            std::string candidate = variant.value("url", "");
+                            if (!candidate.empty()) {
+                                mediaUrl = candidate;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!mediaUrl.empty()) {
+                    return SocialMediaResult(mediaUrl, item.value("type", ""),
+                                             tweet.value("text", ""));
+                }
+            }
+        }
+    } catch (const std::exception& error) {
+        firstError = error.what();
+    }
+
+    try {
+        json doc = HttpGetJson("https://api.vxtwitter.com/i/status/" + id);
+        json urls = doc.value("mediaURLs", json::array());
+        if (urls.is_array() && !urls.empty() && urls[0].is_string()) {
+            std::string mediaUrl = urls[0].get<std::string>();
+            std::string type;
+            json extended = doc.value("media_extended", json::array());
+            if (extended.is_array() && !extended.empty() && extended[0].is_object()) {
+                type = extended[0].value("type", "");
+            }
+            return SocialMediaResult(mediaUrl, type, doc.value("text", ""));
+        }
+    } catch (const std::exception& error) {
+        if (firstError.empty()) firstError = error.what();
+    }
+
+    std::string message = "无法解析该 X/Twitter 帖子中的图片或视频。";
+    if (!firstError.empty()) message += " " + firstError;
+    throw std::runtime_error(message);
+}
 
 bool IsGitHubCredential(const std::wstring& target, const std::wstring& userName) {
     (void)userName;

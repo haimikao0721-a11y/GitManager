@@ -45,6 +45,12 @@ export interface Account {
   isDefault: boolean
 }
 
+export interface ResolvedBackgroundMedia {
+  url: string
+  kind: 'image' | 'video'
+  title?: string
+}
+
 export interface TerminalAppearanceSettings {
   fontFamily: string
   fontSize: number

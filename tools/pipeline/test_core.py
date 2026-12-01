@@ -315,6 +315,19 @@ def main() -> int:
             "remote background URL persists",
         )
 
+        non_social_rejected = False
+        try:
+            core.rpc(
+                "appearance.resolveBackgroundUrl",
+                {"url": "https://example.com/status/123"},
+            )
+        except Exception:
+            non_social_rejected = True
+        check(
+            non_social_rejected,
+            "background URL resolver rejects non-social links",
+        )
+
         png_bytes = b"\x89PNG\r\n\x1a\nCUSTOM_BG_TEST"
         upload_req = urllib.request.Request(
             core.base + "/app/background",
@@ -841,6 +854,20 @@ def main() -> int:
         check(
             any(item.get("id") == terminal_id for item in terminal_list.get("terminals", [])),
             "terminal appears in list",
+        )
+
+        core.post_json("/terminal/resize", {"id": terminal_id, "cols": 133, "rows": 44})
+        resized_terminal = next(
+            (
+                item
+                for item in core.get_json("/terminal/list").get("terminals", [])
+                if item.get("id") == terminal_id
+            ),
+            {},
+        )
+        check(
+            resized_terminal.get("cols") == 133 and resized_terminal.get("rows") == 44,
+            "terminal resize updates PTY size",
         )
 
         terminal_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=8)

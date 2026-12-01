@@ -62,6 +62,9 @@ export function TerminalPane({
       scrollback: 8000,
       rightClickSelectsWord: true,
       allowTransparency: true,
+      // ConPTY needs xterm's Windows PTY workarounds; without these, resizing
+      // and redraws can leave stale rows or lose scrollback data.
+      windowsPty: { backend: 'conpty' },
       theme: xtermTheme
     })
     const fit = new FitAddon()
@@ -69,11 +72,19 @@ export function TerminalPane({
     term.open(container)
     terminalRef.current = term
     fitRef.current = fit
+
+    // Register resize forwarding before the first fit. Otherwise the PTY keeps
+    // the placeholder 100x30 size while xterm is already fitted, and full-screen
+    // TUIs render into the wrong viewport.
+    const resizeDisposable = term.onResize(({ cols, rows }) => {
+      void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
+    })
     try {
       fit.fit()
     } catch {
       // The pane can be hidden during initial mount; fit again when visible.
     }
+    void window.api.terminal.resize(tab.id, term.cols, term.rows).catch(() => {})
 
     const fitNow = () => {
       if (!visibleRef.current) return
@@ -93,14 +104,8 @@ export function TerminalPane({
         toast('error', t('terminalStreamError'))
       })
     })
-    const resizeDisposable = term.onResize(({ cols, rows }) => {
-      void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
-    })
     const cancelStream = window.api.terminal.stream(tab.id, {
-      onData: (chunk) =>
-        term.write(chunk, () => {
-          term.refresh(0, Math.max(0, term.rows - 1))
-        }),
+      onData: (chunk) => term.write(chunk),
       onEnd: () => {
         term.write(`\r\n\x1b[2m[${t('terminalExited')}]\x1b[0m\r\n`)
         markTerminalExited(tab.id)
@@ -143,10 +148,17 @@ export function TerminalPane({
     const refreshOnFocus = () => {
       term.refresh(0, Math.max(0, term.rows - 1))
     }
+    const refreshWhenVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      fitNow()
+      refreshOnFocus()
+    }
     window.addEventListener('focus', refreshOnFocus)
+    document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
       window.removeEventListener('focus', refreshOnFocus)
+      document.removeEventListener('visibilitychange', refreshWhenVisible)
       window.cancelAnimationFrame(frame)
       cancelStream()
       observer.disconnect()

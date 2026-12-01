@@ -28,6 +28,10 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
                      const std::string& user, const std::string& identityFile);
 json SshTest(const std::string& host);
 
+// Remote media helpers
+json HttpGetJson(const std::string& url);
+json ResolveSocialMediaUrl(const std::string& url);
+
 // GitHub REST API
 json GitHubTest(const std::string& token);
 json GitHubListRepos(const std::string& token);
