@@ -50,6 +50,7 @@ Content-Type: application/json
   "fontFamily": "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
   "fontSize": 13,
   "lineHeight": 1.2,
+  "opacity": 100,
   "foreground": "",
   "background": "",
   "cursor": "",
@@ -57,7 +58,7 @@ Content-Type: application/json
 }
 ```
 
-`fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0；空颜色表示跟随当前主题。
+`fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0，`opacity` 范围为 0-100；空颜色表示跟随当前主题。
 
 账号字段：
 

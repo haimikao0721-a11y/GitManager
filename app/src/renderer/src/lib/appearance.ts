@@ -561,8 +561,9 @@ export interface OpaqueTerminalChromeStyle extends CSSProperties {
 }
 
 /**
- * Resolve the shared chrome tokens to fully opaque colors so the terminal page
- * does not inherit global panel opacity, backdrop blur, or the background image.
+ * Resolve the terminal chrome tokens to fully opaque colors so the header and
+ * tab bar do not inherit global panel opacity, backdrop blur, or the background
+ * image. The terminal content opacity is controlled separately.
  */
 export function resolveOpaqueTerminalChrome(
   theme: Theme,
@@ -620,7 +621,6 @@ export function resolveOpaqueTerminalChrome(
     '--accent-soft': mixHex(panel, accent, light ? 0.12 : 0.16),
     '--accent-border': mixHex(panel, accent, light ? 0.32 : 0.38),
     '--panel-blur': 'none',
-    backgroundColor: panel,
     colorScheme: light ? 'light' : 'dark'
   }
 }

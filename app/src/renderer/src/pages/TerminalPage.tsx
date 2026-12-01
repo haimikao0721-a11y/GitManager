@@ -5,6 +5,11 @@ import { useI18n } from '@/lib/i18n'
 import { TerminalPane } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
 import { resolveOpaqueTerminalChrome } from '@/lib/appearance'
+import {
+  colorWithAlpha,
+  normalizeTerminalAppearance,
+  resolveTerminalTheme
+} from '@/lib/terminalAppearance'
 import { cn, shortPath } from '@/lib/utils'
 
 const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalAutoShell' }> = [
@@ -38,6 +43,26 @@ export function TerminalPage({ active }: { active: boolean }) {
         config?.settings.appearance
       ),
     [config?.settings.appearance, config?.settings.theme]
+  )
+  const terminalAppearance = useMemo(
+    () => normalizeTerminalAppearance(config?.settings.terminalAppearance),
+    [config?.settings.terminalAppearance]
+  )
+  const terminalTheme = useMemo(
+    () =>
+      resolveTerminalTheme(
+        terminalAppearance,
+        config?.settings.theme ?? 'dark'
+      ),
+    [config?.settings.theme, terminalAppearance]
+  )
+  const terminalSurface = useMemo(
+    () =>
+      colorWithAlpha(
+        terminalTheme.background || '#0f1013',
+        terminalAppearance.opacity / 100
+      ),
+    [terminalAppearance.opacity, terminalTheme.background]
   )
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
@@ -77,8 +102,8 @@ export function TerminalPage({ active }: { active: boolean }) {
   if (!repo) {
     return (
       <div
-        className="flex h-full items-center justify-center bg-[var(--panel-solid)]"
-        style={terminalChrome}
+        className="flex h-full items-center justify-center"
+        style={{ ...terminalChrome, backgroundColor: terminalSurface }}
       >
         <EmptyState
           icon={<TerminalIcon className="h-5 w-5" />}
@@ -96,7 +121,7 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   return (
     <div
-      className="flex h-full min-w-0 flex-col overflow-hidden bg-[var(--panel-solid)]"
+      className="flex h-full min-w-0 flex-col overflow-hidden"
       style={terminalChrome}
     >
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2.5">
@@ -227,7 +252,10 @@ export function TerminalPage({ active }: { active: boolean }) {
         {loading.terminal ? <Spinner className="ml-1" /> : null}
       </div>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--panel-solid)]">
+      <div
+        className="relative min-h-0 flex-1 overflow-hidden"
+        style={{ backgroundColor: terminalSurface }}
+      >
         {terminalTabs.map((tab) => (
           <TerminalPane
             key={tab.id}

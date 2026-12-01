@@ -221,6 +221,7 @@ json TerminalAppearanceSettings::ToJson() const {
         {"fontFamily", fontFamily},
         {"fontSize", fontSize},
         {"lineHeight", lineHeight},
+        {"opacity", opacity},
         {"foreground", foreground},
         {"background", background},
         {"cursor", cursor},
@@ -234,6 +235,7 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.fontFamily = SafeString(value, "fontFamily", item.fontFamily);
     item.fontSize = SafeInt(value, "fontSize", 13);
     item.lineHeight = SafeDouble(value, "lineHeight", 1.2);
+    item.opacity = SafeInt(value, "opacity", 100);
     item.foreground = SafeString(value, "foreground", "");
     item.background = SafeString(value, "background", "");
     item.cursor = SafeString(value, "cursor", "");
@@ -252,6 +254,7 @@ void TerminalAppearanceSettings::Normalize() {
     if (!std::isfinite(lineHeight)) lineHeight = 1.2;
     lineHeight = std::max(1.0, std::min(2.0, lineHeight));
     lineHeight = std::round(lineHeight * 100.0) / 100.0;
+    opacity = ClampInt(opacity, 0, 100);
     foreground = NormalizeHexColor(foreground);
     background = NormalizeHexColor(background);
     cursor = NormalizeHexColor(cursor);

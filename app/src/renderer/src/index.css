@@ -203,6 +203,11 @@ pre,
   -webkit-backdrop-filter: var(--panel-blur, none);
 }
 
+.terminal-transparent .xterm-viewport,
+.terminal-transparent .xterm-scrollable-element {
+  background-color: transparent !important;
+}
+
 .focus-ring:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent-border);

@@ -7,6 +7,7 @@ export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
   fontSize: 13,
   lineHeight: 1.2,
+  opacity: 100,
   foreground: '',
   background: '',
   cursor: '',
@@ -44,11 +45,25 @@ export function normalizeTerminalAppearance(
       Math.round(
         clamp(raw?.lineHeight ?? DEFAULT_TERMINAL_APPEARANCE.lineHeight, 1, 2) * 100
       ) / 100,
+    opacity: clamp(
+      Math.round(raw?.opacity ?? DEFAULT_TERMINAL_APPEARANCE.opacity),
+      0,
+      100
+    ),
     foreground: normalizeHex(raw?.foreground),
     background: normalizeHex(raw?.background),
     cursor: normalizeHex(raw?.cursor),
     selectionBackground: normalizeHex(raw?.selectionBackground)
   }
+}
+
+export function colorWithAlpha(hex: string, alpha: number): string {
+  const normalized = normalizeHex(hex)
+  if (!normalized) return `rgba(0, 0, 0, ${clamp(alpha, 0, 1)})`
+  const r = parseInt(normalized.slice(1, 3), 16)
+  const g = parseInt(normalized.slice(3, 5), 16)
+  const b = parseInt(normalized.slice(5, 7), 16)
+  return `rgba(${r}, ${g}, ${b}, ${clamp(alpha, 0, 1)})`
 }
 
 export function terminalAppearanceIsDefault(

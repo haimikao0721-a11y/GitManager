@@ -231,7 +231,8 @@ def main() -> int:
         check(isinstance(terminal_defaults, dict), "default terminal appearance object")
         check(
             terminal_defaults.get("fontSize") == 13
-            and terminal_defaults.get("lineHeight") == 1.2,
+            and terminal_defaults.get("lineHeight") == 1.2
+            and terminal_defaults.get("opacity") == 100,
             "terminal appearance defaults",
         )
 
@@ -281,6 +282,7 @@ def main() -> int:
             "fontFamily": "  Consolas, monospace  ",
             "fontSize": 99,
             "lineHeight": 0.1,
+            "opacity": 140,
             "foreground": "#ABCDEF",
             "background": "#112233",
             "cursor": "#fff",
@@ -293,6 +295,7 @@ def main() -> int:
             terminal_saved["fontFamily"] == "Consolas, monospace"
             and terminal_saved["fontSize"] == 48
             and terminal_saved["lineHeight"] == 1.0
+            and terminal_saved["opacity"] == 100
             and terminal_saved["foreground"] == "#abcdef"
             and terminal_saved["background"] == "#112233"
             and terminal_saved["cursor"] == "#ffffff"
