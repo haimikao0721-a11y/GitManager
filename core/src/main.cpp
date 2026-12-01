@@ -54,7 +54,21 @@ std::vector<std::string> SA(const json& params, const std::string& key) {
 
 bool IsAllowedImageExt(const std::string& ext) {
     return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" ||
-           ext == ".gif" || ext == ".bmp" || ext == ".svg";
+           ext == ".gif" || ext == ".bmp" || ext == ".svg" || ext == ".avif";
+}
+
+bool IsVideoBackgroundExt(const std::string& ext) {
+    return ext == ".mp4" || ext == ".webm" || ext == ".ogv" || ext == ".ogg" ||
+           ext == ".m4v";
+}
+
+bool IsAllowedBackgroundExt(const std::string& ext) {
+    return IsAllowedImageExt(ext) || IsVideoBackgroundExt(ext);
+}
+
+size_t BackgroundFileLimit(const std::string& ext) {
+    return IsVideoBackgroundExt(ext) ? 100ULL * 1024ULL * 1024ULL
+                                     : 25ULL * 1024ULL * 1024ULL;
 }
 
 fs::path PruneUnusedBackgroundFiles(const std::string& keepFileName = {}) {
@@ -718,19 +732,22 @@ json Dispatch(const std::string& method, const json& params) {
             throw std::runtime_error("找不到所选图片文件。");
         }
         std::string ext = ToLower(PathToUtf8(src.extension()));
-        if (!IsAllowedImageExt(ext)) {
-            throw std::runtime_error("仅支持 PNG、JPG、WebP、GIF、BMP 或 SVG 图片。");
+        if (!IsAllowedBackgroundExt(ext)) {
+            throw std::runtime_error(
+                "仅支持 PNG、JPG、WebP、AVIF、GIF、BMP、SVG、MP4、WebM 或 OGV 背景。");
         }
         auto fileSize = fs::file_size(src, ec);
-        if (ec || fileSize > 25ULL * 1024ULL * 1024ULL) {
-            throw std::runtime_error("背景图片大小不能超过 25 MB。");
+        if (ec || fileSize > BackgroundFileLimit(ext)) {
+            throw std::runtime_error(
+                IsVideoBackgroundExt(ext) ? "背景视频大小不能超过 100 MB。"
+                                          : "背景图片大小不能超过 25 MB。");
         }
         fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
         EnsureDirectory(dir);
         std::string fileName = MakeBackgroundFileName(ext);
         fs::path dst = dir / PathFromUtf8(fileName);
         fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) throw std::runtime_error("保存背景图片失败。");
+        if (ec) throw std::runtime_error("保存背景文件失败。");
         std::lock_guard<std::mutex> lock(g_configMutex);
         g_config.settings.appearance.backgroundImage = fileName;
         SaveConfigLockedOrThrow();
@@ -899,8 +916,12 @@ std::string MimeType(const fs::path& path) {
     if (ext == ".png") return "image/png";
     if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
     if (ext == ".webp") return "image/webp";
+    if (ext == ".avif") return "image/avif";
     if (ext == ".bmp") return "image/bmp";
     if (ext == ".gif") return "image/gif";
+    if (ext == ".mp4" || ext == ".m4v") return "video/mp4";
+    if (ext == ".webm") return "video/webm";
+    if (ext == ".ogv" || ext == ".ogg") return "video/ogg";
     if (ext == ".ico") return "image/x-icon";
     if (ext == ".woff") return "font/woff";
     if (ext == ".woff2") return "font/woff2";
@@ -994,8 +1015,8 @@ std::string PickPath(bool folder, bool imageOnly = false) {
         dialog->SetOptions(options);
         if (!folder && imageOnly) {
             static const COMDLG_FILTERSPEC kImageFilters[] = {
-                {L"图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg)",
-                 L"*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.svg"},
+                {L"背景媒体 (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v"},
                 {L"所有文件 (*.*)", L"*.*"},
             };
             dialog->SetFileTypes(2, kImageFilters);
@@ -1478,25 +1499,27 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     server.Post("/app/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
         try {
-            if (req.body.empty()) throw std::runtime_error("图片内容为空。");
-            if (req.body.size() > 25ULL * 1024ULL * 1024ULL) {
-                throw std::runtime_error("背景图片大小不能超过 25 MB。");
-            }
+            if (req.body.empty()) throw std::runtime_error("背景内容为空。");
             std::string ext = ToLower(Trim(req.get_header_value("X-Image-Ext")));
             if (ext.empty()) ext = ".png";
             if (ext.front() != '.') ext = "." + ext;
-            if (!IsAllowedImageExt(ext)) {
-                throw std::runtime_error("不支持的图片格式。");
+            if (!IsAllowedBackgroundExt(ext)) {
+                throw std::runtime_error("不支持的背景格式。");
+            }
+            if (req.body.size() > BackgroundFileLimit(ext)) {
+                throw std::runtime_error(
+                    IsVideoBackgroundExt(ext) ? "背景视频大小不能超过 100 MB。"
+                                              : "背景图片大小不能超过 25 MB。");
             }
             fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
             EnsureDirectory(dir);
             std::string fileName = MakeBackgroundFileName(ext);
             fs::path dst = dir / PathFromUtf8(fileName);
             std::ofstream out(dst, std::ios::binary | std::ios::trunc);
-            if (!out) throw std::runtime_error("写入背景图片失败。");
+            if (!out) throw std::runtime_error("写入背景文件失败。");
             out.write(req.body.data(), static_cast<std::streamsize>(req.body.size()));
             out.close();
-            if (!out) throw std::runtime_error("写入背景图片失败。");
+            if (!out) throw std::runtime_error("写入背景文件失败。");
             std::lock_guard<std::mutex> lock(g_configMutex);
             g_config.settings.appearance.backgroundImage = fileName;
             SaveConfigLockedOrThrow();
@@ -1727,22 +1750,50 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             return;
         }
         std::string ext = ToLower(PathToUtf8(target.extension()));
-        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp" &&
-            ext != ".gif" && ext != ".bmp" && ext != ".svg") {
+        if (!IsAllowedBackgroundExt(ext)) {
             res.status = 403;
             res.set_content("Forbidden", "text/plain; charset=utf-8");
             return;
         }
-        std::ifstream stream(target, std::ios::binary);
-        if (!stream) {
+        std::error_code sizeEc;
+        size_t fileSize = static_cast<size_t>(fs::file_size(target, sizeEc));
+        if (sizeEc) {
             res.status = 404;
             res.set_content("Not Found", "text/plain; charset=utf-8");
             return;
         }
-        std::ostringstream buffer;
-        buffer << stream.rdbuf();
-        res.set_content(buffer.str(), MimeType(target));
+        const std::string mime = MimeType(target);
         res.set_header("Cache-Control", "no-store");
+        res.set_header("Accept-Ranges", "bytes");
+
+        if (fileSize == 0) {
+            res.set_content("", mime);
+            return;
+        }
+
+        auto provider = [target](size_t offset, size_t length,
+                                 httplib::DataSink& sink) {
+            std::ifstream stream(target, std::ios::binary);
+            if (!stream) return false;
+            stream.seekg(static_cast<std::streamoff>(offset));
+            if (!stream) return false;
+            const size_t kChunk = 64 * 1024;
+            std::string buffer(kChunk, '\0');
+            size_t remaining = length;
+            while (remaining > 0) {
+                size_t want = remaining < kChunk ? remaining : kChunk;
+                stream.read(buffer.data(), static_cast<std::streamsize>(want));
+                std::streamsize got = stream.gcount();
+                if (got <= 0) return false;
+                if (!sink.write(buffer.data(), static_cast<size_t>(got))) return false;
+                remaining -= static_cast<size_t>(got);
+            }
+            return true;
+        };
+
+        // httplib applies the Range header itself and calls the provider with the
+        // requested offsets, so return the full logical content here.
+        res.set_content_provider(fileSize, mime, provider);
     });
     server.Get("/.*", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;

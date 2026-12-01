@@ -6,6 +6,7 @@ import { TitleBar } from '@/components/TitleBar'
 import { Sidebar } from '@/components/Sidebar'
 import { Toasts } from '@/components/Toasts'
 import { CommandPalette } from '@/components/CommandPalette'
+import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { AccountsPage } from '@/pages/AccountsPage'
 import { ReposPage } from '@/pages/ReposPage'
 import { WorkspacePage } from '@/pages/WorkspacePage'
@@ -245,7 +246,7 @@ export default function App() {
 function BackgroundLayer() {
   const config = useAppStore((state) => state.config)
   if (!config) return null
-  const { active, imageStyle, overlayStyle } = resolveBackgroundStyles(
+  const { active } = resolveBackgroundStyles(
     config.settings.theme,
     config.settings.appearance
   )
@@ -255,8 +256,7 @@ function BackgroundLayer() {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg)]"
     >
-      <div className="absolute inset-0" style={imageStyle} />
-      <div className="absolute inset-0" style={overlayStyle} />
+      <BackgroundMedia theme={config.settings.theme} appearance={config.settings.appearance} />
     </div>
   )
 }

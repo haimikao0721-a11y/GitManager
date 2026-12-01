@@ -49,6 +49,7 @@ export interface TerminalAppearanceSettings {
   fontFamily: string
   fontSize: number
   lineHeight: number
+  opacity: number
   foreground: string
   background: string
   cursor: string

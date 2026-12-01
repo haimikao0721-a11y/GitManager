@@ -1,4 +1,4 @@
-import { useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   Layers,
   Leaf,
+  Link2,
   Moon,
   Palette,
   RotateCcw,
@@ -25,11 +26,15 @@ import {
   ACCENT_PRESETS,
   BACKGROUND_PRESETS,
   THEME_SCHEMES,
+  backgroundKind,
+  backgroundThumbnailStyle,
   extractThemeSuggestionFromBackground,
+  isRemoteBackground,
   normalizeAppearance,
   normalizeHex,
   resolveBackgroundStyles
 } from '@/lib/appearance'
+import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/ui'
 import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 import { cn } from '@/lib/utils'
@@ -165,22 +170,35 @@ export function ThemePage() {
   const [comboName, setComboName] = useState('')
   const [savingCombo, setSavingCombo] = useState(false)
   const [previewScene, setPreviewScene] = useState<'workspace' | 'dialog'>('workspace')
+  const [backgroundUrlDraft, setBackgroundUrlDraft] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const theme: Theme = config?.settings.theme ?? 'dark'
   const appearance = normalizeAppearance(config?.settings.appearance)
   const savedCombos = config?.settings.themeCombos ?? []
   const bgPreview = resolveBackgroundStyles(theme, appearance)
-  const hasCustomImage = Boolean(
+  const currentBackgroundKind = backgroundKind(appearance.backgroundImage)
+  const hasCustomBackground = Boolean(
     appearance.backgroundImage && !appearance.backgroundImage.startsWith('preset:')
   )
   const hasAnyBackground = Boolean(appearance.backgroundImage)
+  const canMatchBackground = hasAnyBackground && currentBackgroundKind === 'image'
+
+  useEffect(() => {
+    setBackgroundUrlDraft(
+      isRemoteBackground(appearance.backgroundImage) ? appearance.backgroundImage : ''
+    )
+  }, [appearance.backgroundImage])
 
   const currentBgLabel = !hasAnyBackground
-    ? '无底图'
-    : hasCustomImage
-      ? '自定义底图'
-      : BACKGROUND_PRESETS.find((item) => item.id === appearance.backgroundImage)?.label ?? '内置底图'
+    ? '无背景'
+    : hasCustomBackground
+      ? currentBackgroundKind === 'video'
+        ? '自定义视频'
+        : currentBackgroundKind === 'web'
+          ? '网页动态壁纸'
+          : '自定义底图'
+      : BACKGROUND_PRESETS.find((item) => item.id === appearance.backgroundImage)?.label ?? '内置背景'
 
   const fallbackTokens =
     theme === 'light'
@@ -212,7 +230,7 @@ export function ThemePage() {
         await setBackgroundFromPath(picked)
       }
     } catch (error) {
-      toast('error', '打开图片选择框失败', error instanceof Error ? error.message : String(error))
+      toast('error', '打开媒体选择框失败', error instanceof Error ? error.message : String(error))
     } finally {
       setPicking(false)
     }
@@ -220,8 +238,16 @@ export function ThemePage() {
 
   const handleUploadFile = async (file: File | undefined | null) => {
     if (!file) return
-    if (file.type && !file.type.startsWith('image/')) {
-      toast('error', '请选择图片文件', '支持 PNG、JPG、WebP、GIF、SVG、BMP 格式')
+    const allowedFile =
+      file.type.startsWith('image/') ||
+      file.type.startsWith('video/') ||
+      /\.(png|jpe?g|webp|avif|gif|bmp|svg|mp4|m4v|webm|ogv|ogg)$/i.test(file.name)
+    if (!allowedFile) {
+      toast(
+        'error',
+        '请选择图片或视频文件',
+        '支持 PNG、JPG、WebP、AVIF、GIF、SVG、BMP、MP4、WebM、OGV 格式'
+      )
       return
     }
     await uploadBackgroundFile(file)
@@ -233,6 +259,23 @@ export function ThemePage() {
     setDragging(false)
     const file = event.dataTransfer.files?.[0]
     void handleUploadFile(file)
+  }
+
+  const applyBackgroundUrl = () => {
+    const value = backgroundUrlDraft.trim()
+    if (!value) return
+    let parsed: URL
+    try {
+      parsed = new URL(value)
+    } catch {
+      toast('error', '背景 URL 格式不正确')
+      return
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      toast('error', '背景 URL 仅支持 http / https')
+      return
+    }
+    void updateAppearance({ backgroundImage: value }, { saveNow: true })
   }
 
   const handleAutoMatchFromBackground = async () => {
@@ -285,7 +328,7 @@ export function ThemePage() {
               </span>
             </div>
             <p className="mt-1 text-xs text-[var(--muted)]">
-              统一管理基础主题、预设视觉方案、背景底图、毛玻璃通透度与终端外观，支持实时预览。
+              统一管理基础主题、预设视觉方案、动态背景、毛玻璃通透度与终端外观，支持实时预览。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -304,7 +347,7 @@ export function ThemePage() {
             {/* 1. 基础主题与预设搭配（可自由与当前底图组合） */}
             <Card className="p-4">
               <SectionTitle
-                title="底图 × 主题自由组合"
+                title="背景 × 主题自由组合"
                 action={
                   <span className="text-[11px] text-[var(--muted)]">
                     当前组合：<strong className="text-[var(--text-strong)]">{currentBgLabel}</strong> ×{' '}
@@ -332,7 +375,7 @@ export function ThemePage() {
               ) : null}
 
               <div className="space-y-4">
-                <Field label="基础主题（保留当前底图，任意搭配）">
+                <Field label="基础主题（保留当前背景，任意搭配）">
                   <div className="grid grid-cols-3 gap-2">
                     {THEME_OPTIONS.map((item) => {
                       const Icon = item.icon
@@ -381,16 +424,18 @@ export function ThemePage() {
                               onChange={(event) => setPreserveBgOnScheme(event.target.checked)}
                               className="h-3.5 w-3.5 accent-[var(--accent)]"
                             />
-                            保留当前底图（仅套用配色）
+                            保留当前背景（仅套用配色）
                           </label>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={matching}
-                            onClick={() => void handleAutoMatchFromBackground()}
-                          >
-                            <Wand2 className="h-3.5 w-3.5" /> 按底图自动配色
-                          </Button>
+                          {canMatchBackground ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              loading={matching}
+                              onClick={() => void handleAutoMatchFromBackground()}
+                            >
+                              <Wand2 className="h-3.5 w-3.5" /> 按底图自动配色
+                            </Button>
+                          ) : null}
                         </>
                       ) : null}
                     </div>
@@ -446,7 +491,7 @@ export function ThemePage() {
                 <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-[var(--text-strong)]">
-                      我的底图 + 主题组合（{savedCombos.length}）
+                      我的背景 + 主题组合（{savedCombos.length}）
                     </div>
                     <span className="text-[11px] text-[var(--muted)]">
                       收藏后切换其他壁纸或主题也不会丢失当前组合
@@ -478,14 +523,17 @@ export function ThemePage() {
                         const comboBg = combo.appearance.backgroundImage
                         const comboPreset = BACKGROUND_PRESETS.find((item) => item.id === comboBg)
                         const swatchStyle = !comboBg
-                          ? { background: combo.theme === 'light' ? '#f5f5f7' : combo.theme === 'sepia' ? '#f1ece1' : '#0f1013' }
+                          ? {
+                              background:
+                                combo.theme === 'light'
+                                  ? '#f5f5f7'
+                                  : combo.theme === 'sepia'
+                                    ? '#f1ece1'
+                                    : '#0f1013'
+                            }
                           : comboPreset?.id
                             ? { background: comboPreset.preview }
-                            : {
-                                backgroundImage: `url("/api/background?file=${encodeURIComponent(comboBg)}")`,
-                                backgroundSize: 'cover',
-                                backgroundPosition: 'center'
-                              }
+                            : backgroundThumbnailStyle(comboBg, combo.theme)
                         const isActiveCombo =
                           theme === combo.theme &&
                           appearance.backgroundImage === combo.appearance.backgroundImage &&
@@ -546,7 +594,7 @@ export function ThemePage() {
             {/* 2. 背景底图与毛玻璃 */}
             <Card className="p-4">
               <SectionTitle
-                title="背景底图与通透度"
+                title="背景媒体与通透度"
                 action={
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -555,20 +603,20 @@ export function ThemePage() {
                       loading={picking}
                       onClick={() => void handleNativePick()}
                     >
-                      <ImageIcon className="h-3.5 w-3.5" /> 选择本地图片
+                      <ImageIcon className="h-3.5 w-3.5" /> 选择本地媒体
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-                      <Upload className="h-3.5 w-3.5" /> 上传图片
+                      <Upload className="h-3.5 w-3.5" /> 上传媒体
                     </Button>
                     {hasAnyBackground ? (
                       <Button size="sm" variant="ghost" onClick={() => void clearBackground()}>
-                        <Trash2 className="h-3.5 w-3.5" /> 清除底图
+                        <Trash2 className="h-3.5 w-3.5" /> 清除背景
                       </Button>
                     ) : null}
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*,.svg,.webp,.png,.jpg,.jpeg,.gif,.bmp"
+                      accept="image/*,video/*,.svg,.webp,.avif,.png,.jpg,.jpeg,.gif,.bmp,.mp4,.m4v,.webm,.ogv,.ogg"
                       className="hidden"
                       onChange={(event) => {
                         const file = event.target.files?.[0]
@@ -589,16 +637,41 @@ export function ThemePage() {
                   onDragLeave={() => setDragging(false)}
                   onDrop={handleDrop}
                   className={cn(
-                    'rounded-md border border-dashed px-3 py-2.5 text-center text-xs transition-colors',
+                    'break-all rounded-md border border-dashed px-3 py-2.5 text-center text-xs transition-colors',
                     dragging
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-strong)]'
                       : 'border-[var(--border-strong)] bg-[var(--panel-soft)] text-[var(--muted)]'
                   )}
                 >
-                  {hasCustomImage
-                    ? `当前使用本地底图：${appearance.backgroundImage}（可拖放新图片直接替换）`
-                    : '支持将 PNG / JPG / WebP / GIF / SVG 图片直接拖放到此处设为背景底图'}
+                  {hasCustomBackground
+                    ? `当前使用自定义背景：${appearance.backgroundImage}（可拖放图片或视频直接替换）`
+                    : '支持拖放图片、GIF、MP4 / WebM 视频，或在下方粘贴动态壁纸 URL'}
                 </div>
+
+                <Field label="动态壁纸 URL">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={backgroundUrlDraft}
+                      onChange={(event) => setBackgroundUrlDraft(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') applyBackgroundUrl()
+                      }}
+                      placeholder="https://example.com/wallpaper.mp4 / .webm / .gif / 网页壁纸"
+                      className="code-font min-w-0 flex-1 text-[11px]"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={applyBackgroundUrl}
+                      disabled={!backgroundUrlDraft.trim()}
+                    >
+                      <Link2 className="h-3.5 w-3.5" /> 应用
+                    </Button>
+                  </div>
+                  <p className="mt-1 text-[10px] leading-4 text-[var(--faint)]">
+                    视频 / GIF 直链会循环播放；其他 http(s) 地址按可嵌入网页壁纸加载。
+                  </p>
+                </Field>
 
                 <div>
                   <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">内置背景预设</div>
@@ -640,7 +713,7 @@ export function ThemePage() {
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">底图填充方式</div>
+                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">背景填充方式</div>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {FIT_OPTIONS.map((fit) => {
                       const active = appearance.backgroundFit === fit.id
@@ -668,7 +741,7 @@ export function ThemePage() {
 
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                   <SliderRow
-                    label="底图不透明度"
+                    label="背景不透明度"
                     value={appearance.backgroundOpacity}
                     min={0}
                     max={100}
@@ -677,7 +750,7 @@ export function ThemePage() {
                     onChange={(val) => void updateAppearance({ backgroundOpacity: val })}
                   />
                   <SliderRow
-                    label="底图模糊度"
+                    label="背景模糊度"
                     value={appearance.backgroundBlur}
                     min={0}
                     max={32}
@@ -910,10 +983,7 @@ export function ThemePage() {
               {/* 模拟完整窗口微缩图 */}
               <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
                 {bgPreview.active ? (
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                    <div className="absolute inset-0" style={bgPreview.imageStyle} />
-                    <div className="absolute inset-0" style={bgPreview.overlayStyle} />
-                  </div>
+                  <BackgroundMedia theme={theme} appearance={appearance} />
                 ) : null}
 
                 <div className="relative z-10 flex h-[286px] flex-col">
@@ -1052,10 +1122,10 @@ export function ThemePage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">背景底图</span>
+                  <span className="text-[var(--muted)]">背景媒体</span>
                   <span className="max-w-[200px] truncate font-medium text-[var(--text-strong)]">
                     {hasAnyBackground
-                      ? `${hasCustomImage ? appearance.backgroundImage : BACKGROUND_PRESETS.find((p) => p.id === appearance.backgroundImage)?.label ?? '预设'} · ${appearance.backgroundOpacity}%`
+                      ? `${currentBgLabel} · ${appearance.backgroundOpacity}%`
                       : '无（纯色卡片 100% 不透明）'}
                   </span>
                 </div>

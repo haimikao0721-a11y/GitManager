@@ -777,7 +777,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         })
         set({ config: payload.config })
         applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        get().toast('success', '背景底图已更新')
+        get().toast('success', '背景已更新')
       } catch (error) {
         fail(error, '设置背景底图失败')
       }
@@ -791,9 +791,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         const nextConfig = payload.config as AppConfig
         set({ config: nextConfig })
         applyTheme(nextConfig.settings.theme, nextConfig.settings.appearance)
-        get().toast('success', '背景底图已上传')
+        get().toast('success', '背景媒体已上传')
       } catch (error) {
-        fail(error, '上传背景底图失败')
+        fail(error, '上传背景媒体失败')
       }
     },
 
@@ -804,7 +804,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         const payload = await call<{ config: AppConfig }>('appearance.clearBackground')
         set({ config: payload.config })
         applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        get().toast('success', '已清除背景底图')
+        get().toast('success', '已清除背景')
       } catch (error) {
         fail(error, '清除背景底图失败')
       }

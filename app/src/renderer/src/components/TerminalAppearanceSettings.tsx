@@ -4,6 +4,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import {
   DEFAULT_TERMINAL_APPEARANCE,
+  colorWithAlpha,
   normalizeTerminalAppearance,
   resolveTerminalTheme,
   terminalAppearanceIsDefault
@@ -197,11 +198,20 @@ export function TerminalAppearanceSettings() {
   }
 
   const previewStyle = {
-    backgroundColor: resolvedTheme.background,
+    backgroundColor: colorWithAlpha(
+      resolvedTheme.background || '#0f1013',
+      appearance.opacity / 100
+    ),
     color: resolvedTheme.foreground,
     fontFamily: appearance.fontFamily,
     fontSize: appearance.fontSize,
     lineHeight: appearance.lineHeight
+  }
+  const previewBackdrop = {
+    backgroundImage:
+      'linear-gradient(45deg, rgba(127,127,127,0.16) 25%, transparent 25%, transparent 75%, rgba(127,127,127,0.16) 75%), linear-gradient(45deg, rgba(127,127,127,0.16) 25%, transparent 25%, transparent 75%, rgba(127,127,127,0.16) 75%)',
+    backgroundSize: '12px 12px',
+    backgroundPosition: '0 0, 6px 6px'
   }
 
   return (
@@ -220,8 +230,8 @@ export function TerminalAppearanceSettings() {
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
         <span>
           {en
-            ? 'Global for every terminal session. The terminal page is always opaque and ignores the global panel opacity, glass blur, and background image.'
-            : '对所有终端会话全局生效。终端页固定为不透明，不再跟随全局面板透明度、毛玻璃模糊或窗口底图。'}
+            ? 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.'
+            : '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。'}
         </span>
       </div>
 
@@ -248,7 +258,7 @@ export function TerminalAppearanceSettings() {
             </>
           </Field>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <RangeRow
               label={en ? 'Global size' : '全局字号'}
               value={appearance.fontSize}
@@ -266,6 +276,15 @@ export function TerminalAppearanceSettings() {
               step={0.05}
               unit="×"
               onChange={(lineHeight) => void updateTerminalAppearance({ lineHeight })}
+            />
+            <RangeRow
+              label={en ? 'Terminal opacity' : '终端不透明度'}
+              value={appearance.opacity}
+              min={0}
+              max={100}
+              step={5}
+              unit="%"
+              onChange={(opacity) => void updateTerminalAppearance({ opacity })}
             />
           </div>
 
@@ -319,24 +338,29 @@ export function TerminalAppearanceSettings() {
               <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
               <span className="ml-auto truncate">PowerShell</span>
             </div>
-            <div className="max-h-[164px] min-h-[132px] overflow-hidden p-3" style={previewStyle}>
-              <div className="whitespace-pre-wrap break-all">
-                <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span> git status
-              </div>
-              <div>On branch main</div>
-              <div>nothing to commit, working tree clean</div>
-              <div>
-                <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span>{' '}
-                <span className="inline-block h-[1em] w-[0.55em] align-text-bottom" style={{ backgroundColor: resolvedTheme.cursor }} />
+            <div style={previewBackdrop}>
+              <div className="max-h-[164px] min-h-[132px] overflow-hidden p-3" style={previewStyle}>
+                <div className="whitespace-pre-wrap break-all">
+                  <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span> git status
+                </div>
+                <div>On branch main</div>
+                <div>nothing to commit, working tree clean</div>
+                <div>
+                  <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span>{' '}
+                  <span
+                    className="inline-block h-[1em] w-[0.55em] align-text-bottom"
+                    style={{ backgroundColor: resolvedTheme.cursor }}
+                  />
+                </div>
               </div>
             </div>
           </div>
           <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[var(--faint)]">
             <span className="code-font truncate">
-              {appearance.fontSize}px · {appearance.lineHeight}×
+              {appearance.fontSize}px · {appearance.lineHeight}× · {appearance.opacity}%
             </span>
             <span className={cn('shrink-0', isDefault && 'text-[var(--muted)]')}>
-              {en ? 'Global · opaque' : '全局 · 不透明'}
+              {en ? 'Global · independent' : '全局 · 独立'}
             </span>
           </div>
         </div>

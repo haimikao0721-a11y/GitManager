@@ -32,6 +32,10 @@ export function TerminalPane({
     () => resolveTerminalTheme(appearance, theme),
     [appearance, theme]
   )
+  const xtermTheme = useMemo(
+    () => ({ ...resolvedTheme, background: 'transparent' }),
+    [resolvedTheme]
+  )
   const markTerminalExited = useAppStore((state) => state.markTerminalExited)
   const toast = useAppStore((state) => state.toast)
   const { t } = useI18n()
@@ -57,8 +61,8 @@ export function TerminalPane({
       lineHeight: appearance.lineHeight,
       scrollback: 8000,
       rightClickSelectsWord: true,
-      allowTransparency: false,
-      theme: resolvedTheme
+      allowTransparency: true,
+      theme: xtermTheme
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
@@ -162,7 +166,7 @@ export function TerminalPane({
     term.options.fontFamily = appearance.fontFamily
     term.options.fontSize = appearance.fontSize
     term.options.lineHeight = appearance.lineHeight
-    term.options.theme = resolvedTheme
+    term.options.theme = xtermTheme
     const frame = window.requestAnimationFrame(() => {
       if (!visibleRef.current) return
       try {
@@ -173,7 +177,7 @@ export function TerminalPane({
       term.refresh(0, Math.max(0, term.rows - 1))
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [appearance, resolvedTheme])
+  }, [appearance, xtermTheme])
 
   useEffect(() => {
     visibleRef.current = visible && active
@@ -201,10 +205,9 @@ export function TerminalPane({
   return (
     <div
       className={cn(
-        'absolute inset-0 bg-[var(--panel-solid)]',
+        'terminal-transparent absolute inset-0',
         visible && active ? 'z-10' : 'pointer-events-none hidden'
       )}
-      style={{ backgroundColor: resolvedTheme.background || 'var(--panel-solid)' }}
     >
       <div className="h-full w-full px-2 py-1.5" onMouseDown={() => terminalRef.current?.focus()}>
         <div ref={containerRef} className="h-full w-full" />

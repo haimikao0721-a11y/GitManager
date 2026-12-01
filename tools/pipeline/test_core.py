@@ -231,7 +231,8 @@ def main() -> int:
         check(isinstance(terminal_defaults, dict), "default terminal appearance object")
         check(
             terminal_defaults.get("fontSize") == 13
-            and terminal_defaults.get("lineHeight") == 1.2,
+            and terminal_defaults.get("lineHeight") == 1.2
+            and terminal_defaults.get("opacity") == 100,
             "terminal appearance defaults",
         )
 
@@ -281,6 +282,7 @@ def main() -> int:
             "fontFamily": "  Consolas, monospace  ",
             "fontSize": 99,
             "lineHeight": 0.1,
+            "opacity": 140,
             "foreground": "#ABCDEF",
             "background": "#112233",
             "cursor": "#fff",
@@ -293,11 +295,24 @@ def main() -> int:
             terminal_saved["fontFamily"] == "Consolas, monospace"
             and terminal_saved["fontSize"] == 48
             and terminal_saved["lineHeight"] == 1.0
+            and terminal_saved["opacity"] == 100
             and terminal_saved["foreground"] == "#abcdef"
             and terminal_saved["background"] == "#112233"
             and terminal_saved["cursor"] == "#ffffff"
             and terminal_saved["selectionBackground"] == "",
             "terminal appearance normalization persists",
+        )
+
+        remote_cfg = json.loads(json.dumps(config))
+        remote_cfg["settings"]["appearance"]["backgroundImage"] = (
+            "https://example.com/wallpaper.webm?loop=1"
+        )
+        remote_saved = core.rpc("config.save", {"config": remote_cfg})["config"]["settings"][
+            "appearance"
+        ]["backgroundImage"]
+        check(
+            remote_saved == "https://example.com/wallpaper.webm?loop=1",
+            "remote background URL persists",
         )
 
         png_bytes = b"\x89PNG\r\n\x1a\nCUSTOM_BG_TEST"
@@ -317,6 +332,36 @@ def main() -> int:
         check(upload_res["ok"] and uploaded_name.startswith("bg_"), "upload background image")
         with urllib.request.urlopen(core.base + f"/api/background?file={uploaded_name}", timeout=10) as resp:
             check(resp.read() == png_bytes, "serve uploaded background image")
+
+        video_bytes = b"\x00\x00\x00\x18ftypmp42" + b"MP4DEMO" + bytes(range(64))
+        video_req = urllib.request.Request(
+            core.base + "/app/background",
+            data=video_bytes,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "X-Image-Ext": ".mp4",
+                "X-GitCore-Token": core.token,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(video_req, timeout=10) as resp:
+            video_res = json.loads(resp.read().decode())
+        video_name = video_res["fileName"]
+        check(video_res["ok"] and video_name.startswith("bg_"), "upload background video")
+        range_req = urllib.request.Request(
+            core.base + f"/api/background?file={video_name}",
+            headers={"Range": "bytes=4-11"},
+        )
+        with urllib.request.urlopen(range_req, timeout=10) as resp:
+            range_body = resp.read()
+            check(
+                resp.status == 206
+                and resp.headers.get("Content-Range")
+                == f"bytes 4-11/{len(video_bytes)}"
+                and resp.headers.get("Content-Type", "").startswith("video/mp4")
+                and range_body == video_bytes[4:12],
+                "serve background video with byte range",
+            )
 
         traversal_blocked = False
         try:
