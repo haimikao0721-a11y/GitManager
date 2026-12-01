@@ -10,11 +10,14 @@ add_executable(gitcore
     src/config.cpp
     src/git.cpp
     src/platform.cpp
+    src/terminal.cpp
     src/app.rc
 )
 
 target_include_directories(gitcore PRIVATE src)
-target_compile_definitions(gitcore PRIVATE UNICODE _UNICODE)
+target_compile_definitions(gitcore PRIVATE UNICODE _UNICODE
+    CPPHTTPLIB_THREAD_POOL_COUNT=24
+)
 target_link_libraries(gitcore PRIVATE advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32)
 
 if(MINGW)

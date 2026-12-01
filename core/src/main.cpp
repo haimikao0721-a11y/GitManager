@@ -4,6 +4,7 @@
 #include "config.hpp"
 #include "git.hpp"
 #include "platform.hpp"
+#include "terminal.hpp"
 #include "httplib.h"
 
 #include <shlobj.h>
@@ -863,6 +864,17 @@ void JsonReply(httplib::Response& res, const json& value, int status = 200) {
     res.set_content(JsonDump(value), "application/json; charset=utf-8");
 }
 
+json TerminalInfoJson(const TerminalInfo& info) {
+    return json{
+        {"id", info.id},
+        {"shell", info.shell},
+        {"cwd", info.cwd},
+        {"cols", info.cols},
+        {"rows", info.rows},
+        {"running", info.running},
+    };
+}
+
 std::string MimeType(const fs::path& path) {
     std::string ext = ToLower(PathToUtf8(path.extension()));
     if (ext == ".html" || ext == ".htm") return "text/html; charset=utf-8";
@@ -1379,6 +1391,8 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         return 2;
     }
 
+
+
     std::wstring mutexName = L"Local\\GitAccountSwitcherV2";
     std::string instance = GetEnvUtf8("GIT_SWITCHER_V2_INSTANCE");
     if (!instance.empty()) mutexName += L"_" + Utf8ToWide(instance);
@@ -1539,10 +1553,142 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         JsonReply(res, json{{"ok", true}});
         std::thread([]() {
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            TerminalManager::Instance().CloseAll();
             CloseAppWindows();
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
             ExitProcess(0);
         }).detach();
+    });
+
+    server.Post("/terminal/start", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        try {
+            json body = ParseBody(req);
+            TerminalLaunchOptions options;
+            options.cwd = body.value("cwd", g_dataDir);
+            options.shell = body.value("shell", "auto");
+            options.cols = body.value("cols", 120);
+            options.rows = body.value("rows", 32);
+            std::string error;
+            auto session = TerminalManager::Instance().Start(options, error);
+            if (!session) {
+                JsonReply(res, json{{"ok", false}, {"error", error}}, 400);
+                return;
+            }
+            JsonReply(res, json{{"ok", true}, {"terminal", TerminalInfoJson(session->Info())}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Post("/terminal/input", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        try {
+            json body = ParseBody(req);
+            std::string id = body.value("id", "");
+            std::string data = body.value("data", "");
+            auto session = TerminalManager::Instance().Find(id);
+            if (!session) {
+                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                return;
+            }
+            if (!session->Write(data)) {
+                JsonReply(res, json{{"ok", false}, {"error", "终端已退出。"}}, 409);
+                return;
+            }
+            JsonReply(res, json{{"ok", true}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Post("/terminal/resize", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        try {
+            json body = ParseBody(req);
+            std::string id = body.value("id", "");
+            int cols = body.value("cols", 0);
+            int rows = body.value("rows", 0);
+            auto session = TerminalManager::Instance().Find(id);
+            if (!session) {
+                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                return;
+            }
+            if (!session->Resize(cols, rows)) {
+                JsonReply(res, json{{"ok", false}, {"error", "调整终端尺寸失败。"}}, 409);
+                return;
+            }
+            JsonReply(res, json{{"ok", true}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Post("/terminal/close", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        try {
+            json body = ParseBody(req);
+            std::string id = body.value("id", "");
+            TerminalManager::Instance().Close(id);
+            JsonReply(res, json{{"ok", true}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Get("/terminal/list", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
+        json terminals = json::array();
+        for (const auto& terminal : TerminalManager::Instance().List()) {
+            terminals.push_back(TerminalInfoJson(terminal));
+        }
+        JsonReply(res, json{{"ok", true}, {"terminals", terminals}});
+    });
+    server.Post("/terminal/read", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        try {
+            json body = ParseBody(req);
+            std::string id = body.value("id", "");
+            int timeoutMs = body.value("timeoutMs", 25000);
+            if (timeoutMs < 100) timeoutMs = 100;
+            if (timeoutMs > 30000) timeoutMs = 30000;
+            auto session = TerminalManager::Instance().Find(id);
+            if (!session) {
+                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                return;
+            }
+            std::string data;
+            bool open = session->Read(data, timeoutMs);
+            std::vector<unsigned char> bytes(data.begin(), data.end());
+            JsonReply(res, json{
+                {"ok", true},
+                {"data", Base64Encode(bytes)},
+                {"closed", !open},
+            });
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Get("/terminal/stream", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
+        std::string id = Trim(req.get_param_value("id"));
+        auto session = TerminalManager::Instance().Find(id);
+        if (!session) {
+            JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+            return;
+        }
+        if (!session->TryAttach()) {
+            JsonReply(res, json{{"ok", false}, {"error", "终端已经有活动的输出连接。"}}, 409);
+            return;
+        }
+        res.set_header("Cache-Control", "no-store");
+        res.set_header("X-Content-Type-Options", "nosniff");
+        res.set_chunked_content_provider(
+            "application/octet-stream",
+            [session](size_t, httplib::DataSink& sink) {
+                if (!sink.is_writable()) return false;
+                std::string chunk;
+                if (!session->Read(chunk, 100)) return false;
+                if (chunk.empty()) return true;
+                return sink.write(chunk.data(), chunk.size());
+            },
+            [session](bool) { session->Detach(); });
     });
 
     server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
@@ -1621,6 +1767,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             std::this_thread::sleep_for(std::chrono::seconds(5));
             long long last = lastHeartbeat->load();
             if (last > 0 && NowMs() - last > 90000) {
+                TerminalManager::Instance().CloseAll();
                 CloseAppWindows();
                 ExitProcess(0);
             }
@@ -1636,6 +1783,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         WaitForSingleObject(chromeProcess, 3000);
         CloseHandle(chromeProcess);
     }
+    TerminalManager::Instance().CloseAll();
     CloseAppWindows();
     std::error_code ec;
     fs::remove(runtimePath, ec);

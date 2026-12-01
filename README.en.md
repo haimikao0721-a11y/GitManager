@@ -15,11 +15,13 @@ A lightweight desktop tool for managing multiple Git accounts, local repositorie
 - **Drive-Grouped Explorer & Multi-Repo Tabs**: The collapsible left sidebar (`Ctrl+B`) lists scanned repositories grouped by drive (`C:` / `D:`) with instant filtering; the top bar provides multi-repo workspace tabs with cached state snapshots, a quick `+` switcher popover, and `Alt+[` / `Alt+]` tab navigation.
 - **Unified Workbench & Side Inspector**: Combines commit composer, grouped file changes, branches/stashes, and a full colored commit graph in one workbench alongside a resizable right inspector (`Ctrl+Shift+B`) for commit details, diffs, and the repository file tree.
 - **Diff & Hunk Staging**: Supports file and hunk-level stage/unstage, stash diff inspection, high-contrast red/green diff highlighting across Dark/Light/Sepia themes, and serialized Git execution with `index.lock` diagnostics and one-click stale lock recovery.
+- **Embedded Repository Terminals**: Each repository gets its own terminal tabs (4 by default, configurable in Settings). Built on ConPTY + xterm.js, so `git`, `opencode`, `claude`, and other interactive CLI tools run directly inside the app without opening a separate cmd window.
 - **Environment & Utilities**: Quick access from the bottom account menu to account management, batch repository switching, and settings (filtered Git credentials, SSH keys, and proxy configuration).
 
 ## Shortcuts
 
 - `Ctrl+K`: Open Command Palette
+- ``Ctrl+` ``: Open the embedded terminal for the current repository
 - `Ctrl+B`: Toggle Left Sidebar
 - `Ctrl+Shift+B`: Toggle Right Inspector Panel
 - `Alt+[` / `Alt+]` (or `Ctrl+PageUp` / `Ctrl+PageDown`): Switch between open repository tabs

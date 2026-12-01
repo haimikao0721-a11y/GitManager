@@ -61,6 +61,7 @@ struct Settings {
     bool confirmDestructive = true;
     std::string editor = "code";
     std::string terminal = "wt";
+    int terminalLimit = 4;
     int historyLimit = 2000;
     AppearanceSettings appearance;
     std::vector<ThemeCombo> themeCombos;

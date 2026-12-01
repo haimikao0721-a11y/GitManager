@@ -22,6 +22,7 @@ import type {
   StashesResult,
   SystemInfo,
   SystemProxyState,
+  TerminalTab,
   Theme,
   ThemeCombo,
   ToastItem,
@@ -45,6 +46,7 @@ type LoadingKey =
   | 'ssh'
   | 'proxies'
   | 'github'
+  | 'terminal'
 
 function call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return window.api.invoke<T>(method, params)
@@ -180,6 +182,8 @@ interface AppState {
   stashes: Stash[]
   lockIssue: RepoLockStatus | null
   pendingMutation: PendingMutation | null
+  terminalTabs: TerminalTab[]
+  terminalActiveByRepo: Record<string, string>
   credentials: Credential[]
   ssh: SshInfo | null
   gitProxy: GitProxyState
@@ -265,6 +269,16 @@ interface AppState {
   cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
   resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   saveConflictResolution: (file: string, content: string) => Promise<boolean>
+  createTerminal: (
+    repoPath: string,
+    cols: number,
+    rows: number,
+    shell?: string
+  ) => Promise<string | null>
+  closeTerminal: (id: string) => Promise<void>
+  closeRepoTerminals: (repoPath: string) => Promise<void>
+  setActiveTerminal: (repoPath: string, id: string) => void
+  markTerminalExited: (id: string) => void
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
   loadCredentials: () => Promise<void>
@@ -463,6 +477,8 @@ export const useAppStore = create<AppState>()((set, get) => {
     stashes: [],
     lockIssue: null,
     pendingMutation: null,
+    terminalTabs: [],
+    terminalActiveByRepo: {},
     credentials: [],
     ssh: null,
     gitProxy: { http: '', https: '' },
@@ -1294,6 +1310,101 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     saveConflictResolution: async (file, content) => {
       return runRepoMutation('repo.conflict.save', { file, content }, `已保存并暂存 ${file}`)
+    },
+
+    createTerminal: async (repoPath, cols, rows, shell) => {
+      const path = repoPath || get().selectedRepoPath
+      if (!path) {
+        get().toast('info', tStatic('selectRepoFirst'))
+        return null
+      }
+      const limit = Math.max(1, Math.min(8, get().config?.settings.terminalLimit ?? 4))
+      const repoTabs = get().terminalTabs.filter((tab) => tab.repoPath === path)
+      if (repoTabs.length >= limit) {
+        get().toast('info', tStatic('terminalLimitReached', { count: limit }))
+        return null
+      }
+      setLoading('terminal', true)
+      try {
+        const info = await window.api.terminal.start({
+          cwd: path,
+          cols: Math.max(20, cols),
+          rows: Math.max(5, rows),
+          shell: shell || 'auto'
+        })
+        const usedTitles = new Set(repoTabs.map((tab) => tab.title))
+        let index = 1
+        while (usedTitles.has(tStatic('terminalTabTitle', { index }))) index += 1
+        const tab: TerminalTab = {
+          id: info.id,
+          repoPath: path,
+          title: tStatic('terminalTabTitle', { index }),
+          shell: info.shell,
+          cwd: info.cwd,
+          running: info.running,
+          createdAt: Date.now()
+        }
+        set((state) => ({
+          terminalTabs: [...state.terminalTabs, tab],
+          terminalActiveByRepo: {
+            ...state.terminalActiveByRepo,
+            [path]: tab.id
+          }
+        }))
+        return tab.id
+      } catch (error) {
+        fail(error, tStatic('terminalStartFailed'))
+        return null
+      } finally {
+        setLoading('terminal', false)
+      }
+    },
+
+    closeTerminal: async (id) => {
+      const tab = get().terminalTabs.find((item) => item.id === id)
+      if (!tab) return
+      set((state) => {
+        const remaining = state.terminalTabs.filter((item) => item.id !== id)
+        const sameRepo = remaining.filter((item) => item.repoPath === tab.repoPath)
+        const currentActive = state.terminalActiveByRepo[tab.repoPath]
+        return {
+          terminalTabs: remaining,
+          terminalActiveByRepo: {
+            ...state.terminalActiveByRepo,
+            [tab.repoPath]:
+              currentActive === id ? sameRepo[sameRepo.length - 1]?.id ?? '' : currentActive
+          }
+        }
+      })
+      try {
+        await window.api.terminal.close(id)
+      } catch {
+        // The core may already have closed the process.
+      }
+    },
+
+    closeRepoTerminals: async (repoPath) => {
+      const tabs = get().terminalTabs.filter((tab) => tab.repoPath === repoPath)
+      if (tabs.length === 0) return
+      set((state) => ({
+        terminalTabs: state.terminalTabs.filter((tab) => tab.repoPath !== repoPath),
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' }
+      }))
+      await Promise.allSettled(tabs.map((tab) => window.api.terminal.close(tab.id)))
+    },
+
+    setActiveTerminal: (repoPath, id) => {
+      set((state) => ({
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: id }
+      }))
+    },
+
+    markTerminalExited: (id) => {
+      set((state) => ({
+        terminalTabs: state.terminalTabs.map((tab) =>
+          tab.id === id ? { ...tab, running: false } : tab
+        )
+      }))
     },
 
     initRepo: async (path, remoteUrl) => {

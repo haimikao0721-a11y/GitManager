@@ -10,6 +10,7 @@ import { AccountsPage } from '@/pages/AccountsPage'
 import { ReposPage } from '@/pages/ReposPage'
 import { WorkspacePage } from '@/pages/WorkspacePage'
 import { ThemePage } from '@/pages/ThemePage'
+import { TerminalPage } from '@/pages/TerminalPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
@@ -157,9 +158,15 @@ export default function App() {
         setPaletteOpen(true)
       }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
-      if ((event.ctrlKey || event.metaKey) && /^[1-5]$/.test(event.key)) {
+      if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
         event.preventDefault()
-        const target = (['repos', 'workspace', 'accounts', 'theme', 'settings'] as const)[Number(event.key) - 1]
+        setActivePage('terminal')
+      }
+      if ((event.ctrlKey || event.metaKey) && /^Digit[1-6]$/.test(event.code)) {
+        event.preventDefault()
+        const target = (
+          ['repos', 'workspace', 'accounts', 'theme', 'settings', 'terminal'] as const
+        )[Number(event.code.slice(-1)) - 1]
         setActivePage(target)
       }
     }
@@ -188,7 +195,7 @@ export default function App() {
     )
   }
 
-  const Page = pages[activePage] ?? AccountsPage
+  const Page = activePage === 'terminal' ? null : pages[activePage] ?? AccountsPage
   const selfScroll =
     activePage === 'settings' || activePage === 'workspace' || activePage === 'theme'
   const hasBackground = Boolean(
@@ -209,15 +216,22 @@ export default function App() {
       <div className="relative z-10 flex min-h-0 flex-1">
         <Sidebar />
         <main className="relative min-w-0 flex-1 overflow-hidden">
-          <PageErrorBoundary pageKey={activePage}>
-            <div key={activePage} className="h-full">
-              {selfScroll ? (
-                <Page />
-              ) : (
-                <div className="h-full overflow-y-auto">
+          {Page ? (
+            <PageErrorBoundary pageKey={activePage}>
+              <div key={activePage} className="h-full">
+                {selfScroll ? (
                   <Page />
-                </div>
-              )}
+                ) : (
+                  <div className="h-full overflow-y-auto">
+                    <Page />
+                  </div>
+                )}
+              </div>
+            </PageErrorBoundary>
+          ) : null}
+          <PageErrorBoundary pageKey="terminal">
+            <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
+              <TerminalPage active={activePage === 'terminal'} />
             </div>
           </PageErrorBoundary>
         </main>

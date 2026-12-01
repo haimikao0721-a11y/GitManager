@@ -696,8 +696,8 @@ export function WorkspacePage() {
               <Code2 className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
-          <Tooltip content={t('terminalTooltip')}>
-            <Button variant="ghost" size="icon" onClick={() => window.api.openTerminal(repo.path)}>
+          <Tooltip content={t('terminalPageTitle')}>
+            <Button variant="ghost" size="icon" onClick={() => setActivePage('terminal')}>
               <Terminal className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>

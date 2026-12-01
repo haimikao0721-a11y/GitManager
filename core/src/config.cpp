@@ -250,6 +250,7 @@ json Settings::ToJson() const {
         {"confirmDestructive", confirmDestructive},
         {"editor", editor},
         {"terminal", terminal},
+        {"terminalLimit", terminalLimit},
         {"historyLimit", historyLimit},
         {"appearance", appearance.ToJson()},
         {"themeCombos", combosJson},
@@ -263,6 +264,7 @@ Settings Settings::FromJson(const json& value) {
     settings.confirmDestructive = SafeBool(value, "confirmDestructive", true);
     settings.editor = SafeString(value, "editor", "code");
     settings.terminal = SafeString(value, "terminal", "wt");
+    settings.terminalLimit = SafeInt(value, "terminalLimit", 4);
     settings.historyLimit = SafeInt(value, "historyLimit", 2000);
     if (value.is_object() && value.contains("appearance")) {
         settings.appearance = AppearanceSettings::FromJson(value["appearance"]);
@@ -472,6 +474,8 @@ void Config::Normalize() {
     if (settings.historyLimit > 20000) settings.historyLimit = 20000;
     if (settings.editor.empty()) settings.editor = "code";
     if (settings.terminal.empty()) settings.terminal = "wt";
+    if (settings.terminalLimit < 1) settings.terminalLimit = 1;
+    if (settings.terminalLimit > 8) settings.terminalLimit = 8;
     settings.appearance.Normalize();
     std::vector<ThemeCombo> normalizedCombos;
     for (auto& combo : settings.themeCombos) {
