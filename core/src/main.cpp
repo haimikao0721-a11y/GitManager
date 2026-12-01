@@ -564,6 +564,20 @@ json Dispatch(const std::string& method, const json& params) {
         if (!checkout.ok) throw std::runtime_error(checkout.Text());
         return RunChecked(path, {"add", "--", file}, false, 60000);
     }
+    if (method == "repo.conflict.undo") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string file = S(params, "file");
+        if (file.empty()) throw std::runtime_error("缺少文件路径。");
+        // Re-create the unmerged entries from the active merge/cherry-pick state.
+        // This works after the file was resolved and added, as long as the
+        // operation has not been committed or aborted yet.
+        auto result = RunGit(path, {"checkout", "-m", "--", file}, false, 60000);
+        if (!result.ok) {
+            throw std::runtime_error("撤销冲突解决失败：" + result.Text());
+        }
+        return json{{"restored", true}, {"output", result.Text()}};
+    }
     if (method == "repo.init") {
         std::string path = S(params, "path");
         if (path.empty()) throw std::runtime_error("路径不能为空。");

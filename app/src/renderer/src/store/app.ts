@@ -114,6 +114,11 @@ interface PendingMutation {
   path: string
 }
 
+interface ConflictUndoEntry {
+  path: string
+  file: string
+}
+
 interface RepoWorkspaceSnapshot {
   historyFilter: string
   inspectorFocus: InspectorFocus
@@ -180,6 +185,7 @@ interface AppState {
   stashes: Stash[]
   lockIssue: RepoLockStatus | null
   pendingMutation: PendingMutation | null
+  conflictUndoStack: ConflictUndoEntry[]
   credentials: Credential[]
   ssh: SshInfo | null
   gitProxy: GitProxyState
@@ -265,6 +271,7 @@ interface AppState {
   cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
   resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   saveConflictResolution: (file: string, content: string) => Promise<boolean>
+  undoConflictResolution: (file?: string) => Promise<boolean>
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
   loadCredentials: () => Promise<void>
@@ -463,6 +470,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     stashes: [],
     lockIssue: null,
     pendingMutation: null,
+    conflictUndoStack: [],
     credentials: [],
     ssh: null,
     gitProxy: { http: '', https: '' },
@@ -1052,11 +1060,12 @@ export const useAppStore = create<AppState>()((set, get) => {
           call<StashesResult>('repo.stashes', { path })
         ])
         if (get().selectedRepoPath !== path) return
-        set({
+        set((state) => ({
           status,
           branches: branchesResult.branches,
-          stashes: stashesResult.stashes
-        })
+          stashes: stashesResult.stashes,
+          conflictUndoStack: status.operation ? state.conflictUndoStack : []
+        }))
         if (options.history) await get().refreshHistory()
       } catch (error) {
         if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
@@ -1270,13 +1279,17 @@ export const useAppStore = create<AppState>()((set, get) => {
     abortOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.abort' : 'repo.merge.abort'
       const label = op === 'cherry-pick' ? '已中止 Cherry-pick' : '已中止合并'
-      return runRepoMutation(method, {}, label, { history: true })
+      const ok = await runRepoMutation(method, {}, label, { history: true })
+      if (ok) set({ conflictUndoStack: [] })
+      return ok
     },
 
     continueOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.continue' : 'repo.merge.continue'
       const label = op === 'cherry-pick' ? 'Cherry-pick 已完成提交' : '合并已完成提交'
-      return runRepoMutation(method, {}, label, { history: true })
+      const ok = await runRepoMutation(method, {}, label, { history: true })
+      if (ok) set({ conflictUndoStack: [] })
+      return ok
     },
 
     cherryPick: async (hash) => {
@@ -1289,11 +1302,69 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     resolveConflict: async (file, side) => {
-      return runRepoMutation('repo.conflict.resolve', { file, side }, tStatic('conflictResolved'))
+      const path = get().selectedRepoPath
+      const ok = await runRepoMutation(
+        'repo.conflict.resolve',
+        { file, side },
+        tStatic('conflictResolved')
+      )
+      if (ok && path) {
+        set((state) => ({
+          conflictUndoStack: [...state.conflictUndoStack, { path, file }]
+        }))
+      }
+      return ok
     },
 
     saveConflictResolution: async (file, content) => {
-      return runRepoMutation('repo.conflict.save', { file, content }, `已保存并暂存 ${file}`)
+      const path = get().selectedRepoPath
+      const ok = await runRepoMutation(
+        'repo.conflict.save',
+        { file, content },
+        tStatic('conflictResolved')
+      )
+      if (ok && path) {
+        set((state) => ({
+          conflictUndoStack: [...state.conflictUndoStack, { path, file }]
+        }))
+      }
+      return ok
+    },
+
+    undoConflictResolution: async (file) => {
+      const stack = get().conflictUndoStack
+      const repoPath = get().selectedRepoPath
+      let index = -1
+      for (let cursor = stack.length - 1; cursor >= 0; cursor -= 1) {
+        const item = stack[cursor]
+        if (item.path === repoPath && (!file || item.file === file)) {
+          index = cursor
+          break
+        }
+      }
+      if (index < 0) return false
+      const entry = stack[index]
+      if (get().loading.mutation) {
+        get().toast('info', '上一个 Git 操作还在进行，请稍候')
+        return false
+      }
+      setLoading('mutation', true)
+      try {
+        await call('repo.conflict.undo', { path: entry.path, file: entry.file })
+        set((state) => ({
+          conflictUndoStack: state.conflictUndoStack.filter((_, cursor) => cursor !== index)
+        }))
+        get().toast('success', tStatic('conflictUndoSuccess'))
+        if (get().selectedRepoPath === entry.path) {
+          await get().refreshRepo({ history: false })
+        }
+        return true
+      } catch (error) {
+        fail(error, tStatic('conflictUndoFailed'))
+        return false
+      } finally {
+        setLoading('mutation', false)
+      }
     },
 
     initRepo: async (path, remoteUrl) => {

@@ -114,6 +114,9 @@ Content-Type: application/json
 | `repo.branch.delete` | `{path, name, force}` |
 | `repo.checkout` | `{path, target}` |
 | `repo.conflict.resolve` | `{path, file, side: "ours"\\|"theirs"}` |
+| `repo.conflict.inspect` | `{path, file}`，返回 base / ours / theirs / worktree |
+| `repo.conflict.save` | `{path, file, content}`，写入并暂存解决结果 |
+| `repo.conflict.undo` | `{path, file}`，恢复为未解决冲突态（merge / cherry-pick 进行中） |
 | `repo.init` | `{path, remoteUrl}` |
 
 ## 代理

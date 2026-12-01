@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Copy,
   CopyPlus,
   ExternalLink,
@@ -47,6 +48,7 @@ interface SideInspectorPanelProps {
   onCreateBranchFromCommit: (baseHash: string) => void
   onCherryPickCommit?: (hash: string) => void
   onOpenFileModal: (file: StatusFile, mode: 'unstaged' | 'staged') => void
+  onOpenConflictCompare?: (file: string) => void
 }
 
 function buildTree(entries: RepoTreeEntry[]): TreeNode[] {
@@ -125,7 +127,8 @@ function statusBadgeVariant(status: string): 'success' | 'warning' | 'danger' | 
 export function SideInspectorPanel({
   onCreateBranchFromCommit,
   onCherryPickCommit,
-  onOpenFileModal
+  onOpenFileModal,
+  onOpenConflictCompare
 }: SideInspectorPanelProps) {
   const { language, t } = useI18n()
   const repos = useAppStore((state) => state.repos)
@@ -480,6 +483,7 @@ export function SideInspectorPanel({
             selectedWorkFile={selectedWorkFile}
             onSelectWorkFile={setSelectedWorkFile}
             onOpenFileModal={onOpenFileModal}
+            onOpenConflictCompare={onOpenConflictCompare}
             onWorkChanged={() => refreshRepo({ history: false })}
           />
         ) : (
@@ -816,6 +820,7 @@ function ChangesTab({
   selectedWorkFile,
   onSelectWorkFile,
   onOpenFileModal,
+  onOpenConflictCompare,
   onWorkChanged
 }: {
   repoPath: string
@@ -829,6 +834,7 @@ function ChangesTab({
   selectedWorkFile: { path: string; mode: 'unstaged' | 'staged' } | null
   onSelectWorkFile: (file: { path: string; mode: 'unstaged' | 'staged' } | null) => void
   onOpenFileModal: (file: StatusFile, mode: 'unstaged' | 'staged') => void
+  onOpenConflictCompare?: (file: string) => void
   onWorkChanged: () => Promise<void>
 }) {
   const { language, t } = useI18n()
@@ -932,16 +938,17 @@ function ChangesTab({
     )
   }
 
+  const firstNonConflicted = workingFiles.find((file) => !file.conflicted)
   const activeWork =
     (selectedWorkFile &&
-      workingFiles.find((file) => file.path === selectedWorkFile.path) &&
+      workingFiles.find((file) => file.path === selectedWorkFile.path && !file.conflicted) &&
       selectedWorkFile) ||
-    (workingFiles[0]
+    (firstNonConflicted
       ? {
-          path: workingFiles[0].path,
-          mode: (workingFiles[0].unstaged || workingFiles[0].untracked ? 'unstaged' : 'staged') as
-            | 'unstaged'
-            | 'staged'
+          path: firstNonConflicted.path,
+          mode: (firstNonConflicted.unstaged || firstNonConflicted.untracked
+            ? 'unstaged'
+            : 'staged') as 'unstaged' | 'staged'
         }
       : null)
 
@@ -985,7 +992,13 @@ function ChangesTab({
             <button
               key={`${file.xy}:${file.path}`}
               type="button"
-              onClick={() => onSelectWorkFile({ path: file.path, mode })}
+              onClick={() => {
+                if (file.conflicted && onOpenConflictCompare) {
+                  onOpenConflictCompare(file.path)
+                  return
+                }
+                onSelectWorkFile({ path: file.path, mode })
+              }}
               className={cn(
                 'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors',
                 active
@@ -1028,7 +1041,25 @@ function ChangesTab({
             className="h-full min-h-0"
             onChanged={onWorkChanged}
           />
-        ) : null}
+        ) : (
+          <EmptyState
+            icon={<Columns2 className="h-5 w-5" />}
+            title="冲突文件请使用左右对比窗口"
+            description="点击冲突文件会打开左右对比解决窗口，确认保留版本后再保存并暂存。"
+            className="h-full"
+            action={
+              onOpenConflictCompare && workingFiles[0] ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => onOpenConflictCompare(workingFiles[0].path)}
+                >
+                  打开左右对比
+                </Button>
+              ) : null
+            }
+          />
+        )}
       </div>
     </div>
   )
