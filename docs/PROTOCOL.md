@@ -64,6 +64,8 @@ Content-Type: application/json
 
 `appearance.resolveBackgroundUrl` 可将 X/Twitter 帖子链接解析为帖子中的媒体直链，参数 `{url}`，返回 `{url, kind: "image"|"video", title?}`。仅支持 `x.com` / `twitter.com` 的 `/status/<id>` 链接，解析服务为 fxtwitter / vxtwitter；其他网页 URL 不会经过该解析接口。
 
+前端还会把已知页面链接转换为内嵌播放器：Instagram 帖子/Reel、TikTok 视频、YouTube、Vimeo 和 Bilibili。其他 http(s) URL 仍按普通 iframe 网页壁纸处理，站点允许嵌入是显示前提。
+
 账号字段：
 
 ```json

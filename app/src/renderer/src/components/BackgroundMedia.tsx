@@ -46,7 +46,11 @@ export function BackgroundMedia({
           className="absolute inset-0 h-full w-full border-0"
           style={background.mediaStyle}
           src={background.url}
-          sandbox="allow-scripts allow-presentation"
+          sandbox={`allow-scripts allow-presentation${
+            background.allowSameOrigin ? ' allow-same-origin' : ''
+          }`}
+          allow={background.allow}
+          allowFullScreen
           referrerPolicy="no-referrer"
           loading="eager"
           tabIndex={-1}
