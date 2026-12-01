@@ -6,6 +6,11 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   backgroundOpacity: 45,
   backgroundBlur: 0,
   backgroundFit: 'cover',
+  backgroundScale: 100,
+  backgroundPositionX: 50,
+  backgroundPositionY: 50,
+  backgroundMuted: true,
+  backgroundVolume: 50,
   backgroundOverlayOpacity: 35,
   panelOpacity: 84,
   panelBlur: 12,
@@ -325,6 +330,27 @@ export function normalizeAppearance(raw?: Partial<AppearanceSettings> | null): A
     backgroundOpacity: clamp(Math.round(raw?.backgroundOpacity ?? DEFAULT_APPEARANCE.backgroundOpacity), 0, 100),
     backgroundBlur: clamp(Math.round(raw?.backgroundBlur ?? DEFAULT_APPEARANCE.backgroundBlur), 0, 32),
     backgroundFit: normalizedFit,
+    backgroundScale: clamp(
+      Math.round(raw?.backgroundScale ?? DEFAULT_APPEARANCE.backgroundScale),
+      50,
+      200
+    ),
+    backgroundPositionX: clamp(
+      Math.round(raw?.backgroundPositionX ?? DEFAULT_APPEARANCE.backgroundPositionX),
+      0,
+      100
+    ),
+    backgroundPositionY: clamp(
+      Math.round(raw?.backgroundPositionY ?? DEFAULT_APPEARANCE.backgroundPositionY),
+      0,
+      100
+    ),
+    backgroundMuted: raw?.backgroundMuted ?? DEFAULT_APPEARANCE.backgroundMuted,
+    backgroundVolume: clamp(
+      Math.round(raw?.backgroundVolume ?? DEFAULT_APPEARANCE.backgroundVolume),
+      0,
+      100
+    ),
     backgroundOverlayOpacity: clamp(
       Math.round(raw?.backgroundOverlayOpacity ?? DEFAULT_APPEARANCE.backgroundOverlayOpacity),
       0,
@@ -649,6 +675,8 @@ export interface ResolvedBackground {
   overlayStyle: CSSProperties
   allowSameOrigin?: boolean
   allow?: string
+  muted: boolean
+  volume: number
 }
 
 const MEDIA_EMBED_ALLOW = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
@@ -827,7 +855,9 @@ export function resolveBackgroundStyles(
     url: '',
     imageStyle: {},
     mediaStyle: {},
-    overlayStyle: {}
+    overlayStyle: {},
+    muted: true,
+    volume: 50
   }
   if (!source) return inactive
 
@@ -868,14 +898,16 @@ export function resolveBackgroundStyles(
   const blur = appearance.backgroundBlur
   const opacity = appearance.backgroundOpacity / 100
   const filter = blur > 0 ? `blur(${blur}px)` : undefined
-  const transform = blur > 0 ? 'scale(1.06)' : undefined
+  const zoom = appearance.backgroundScale / 100
+  const transform = `scale(${(zoom * (blur > 0 ? 1.06 : 1)).toFixed(3)})`
+  const backgroundPosition = `${appearance.backgroundPositionX}% ${appearance.backgroundPositionY}%`
 
   const imageStyle: CSSProperties =
     kind === 'image'
       ? {
           backgroundImage,
           backgroundSize,
-          backgroundPosition: 'center center',
+          backgroundPosition,
           backgroundRepeat,
           opacity,
           filter,
@@ -892,6 +924,7 @@ export function resolveBackgroundStyles(
         : appearance.backgroundFit === 'fill'
           ? 'fill'
           : 'cover',
+    objectPosition: backgroundPosition,
     opacity,
     filter,
     transform,
@@ -910,7 +943,9 @@ export function resolveBackgroundStyles(
     mediaStyle,
     overlayStyle,
     allowSameOrigin: embed?.allowSameOrigin,
-    allow: embed?.allow
+    allow: embed?.allow,
+    muted: appearance.backgroundMuted,
+    volume: appearance.backgroundVolume
   }
 }
 

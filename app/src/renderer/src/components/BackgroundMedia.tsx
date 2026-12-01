@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { AppearanceSettings, Theme } from '@/types/api'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { cn } from '@/lib/utils'
@@ -5,13 +6,37 @@ import { cn } from '@/lib/utils'
 export function BackgroundMedia({
   theme,
   appearance,
-  className
+  className,
+  silent = false
 }: {
   theme: Theme
   appearance?: Partial<AppearanceSettings> | null
   className?: string
+  silent?: boolean
 }) {
   const background = resolveBackgroundStyles(theme, appearance)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const isVideo = background.kind === 'video'
+  const muted = silent || background.muted
+
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !isVideo) return
+    video.muted = muted
+    video.volume = Math.max(0, Math.min(1, background.volume / 100))
+    if (!muted) {
+      const attempt = video.play()
+      if (attempt) {
+        attempt.catch(() => {
+          // Some browsers block autoplay with sound; keep the video playing
+          // silently instead of leaving a frozen background.
+          video.muted = true
+          void video.play().catch(() => {})
+        })
+      }
+    }
+  }, [background.url, background.volume, isVideo, muted])
+
   if (!background.active) return null
 
   return (
@@ -25,12 +50,13 @@ export function BackgroundMedia({
 
       {background.kind === 'video' ? (
         <video
+          ref={videoRef}
           key={background.url}
           className="absolute inset-0 h-full w-full"
           style={background.mediaStyle}
           src={background.url}
           autoPlay
-          muted
+          muted={muted}
           loop
           playsInline
           controls={false}

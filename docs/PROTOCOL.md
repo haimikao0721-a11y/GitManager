@@ -62,6 +62,8 @@ Content-Type: application/json
 
 `settings.appearance.backgroundImage` 支持内置 `preset:*`、本地背景文件名（图片/GIF/MP4/WebM/OGV）或 http(s) 远程 URL。远程 URL 带媒体扩展名时按图片/视频处理，否则按可嵌入网页壁纸处理；本地视频上限 100 MB，图片上限 25 MB，`/api/background` 对视频提供 Range 流式读取。
 
+背景布局字段：`backgroundScale` 范围 50-200，`backgroundPositionX` / `backgroundPositionY` 范围 0-100；视频声音字段：`backgroundMuted`（默认 `true`）和 `backgroundVolume`（0-100）。这些字段会随主题组合一起保存和恢复。
+
 `appearance.resolveBackgroundUrl` 可将 X/Twitter 帖子链接解析为帖子中的媒体直链，参数 `{url}`，返回 `{url, kind: "image"|"video", title?}`。仅支持 `x.com` / `twitter.com` 的 `/status/<id>` 链接，解析服务为 fxtwitter / vxtwitter；其他网页 URL 不会经过该解析接口。
 
 前端还会把已知页面链接转换为内嵌播放器：Instagram 帖子/Reel、TikTok 视频、YouTube、Vimeo 和 Bilibili。其他 http(s) URL 仍按普通 iframe 网页壁纸处理，站点允许嵌入是显示前提。

@@ -161,6 +161,11 @@ json AppearanceSettings::ToJson() const {
         {"backgroundOpacity", backgroundOpacity},
         {"backgroundBlur", backgroundBlur},
         {"backgroundFit", backgroundFit},
+        {"backgroundScale", backgroundScale},
+        {"backgroundPositionX", backgroundPositionX},
+        {"backgroundPositionY", backgroundPositionY},
+        {"backgroundMuted", backgroundMuted},
+        {"backgroundVolume", backgroundVolume},
         {"backgroundOverlayOpacity", backgroundOverlayOpacity},
         {"panelOpacity", panelOpacity},
         {"panelBlur", panelBlur},
@@ -180,6 +185,11 @@ AppearanceSettings AppearanceSettings::FromJson(const json& value) {
     item.backgroundOpacity = SafeInt(value, "backgroundOpacity", 45);
     item.backgroundBlur = SafeInt(value, "backgroundBlur", 0);
     item.backgroundFit = SafeString(value, "backgroundFit", "cover");
+    item.backgroundScale = SafeInt(value, "backgroundScale", 100);
+    item.backgroundPositionX = SafeInt(value, "backgroundPositionX", 50);
+    item.backgroundPositionY = SafeInt(value, "backgroundPositionY", 50);
+    item.backgroundMuted = SafeBool(value, "backgroundMuted", true);
+    item.backgroundVolume = SafeInt(value, "backgroundVolume", 50);
     item.backgroundOverlayOpacity = SafeInt(value, "backgroundOverlayOpacity", 35);
     item.panelOpacity = SafeInt(value, "panelOpacity", 84);
     item.panelBlur = SafeInt(value, "panelBlur", 12);
@@ -218,6 +228,10 @@ void AppearanceSettings::Normalize() {
         backgroundFit != "tile") {
         backgroundFit = "cover";
     }
+    backgroundScale = ClampInt(backgroundScale, 50, 200);
+    backgroundPositionX = ClampInt(backgroundPositionX, 0, 100);
+    backgroundPositionY = ClampInt(backgroundPositionY, 0, 100);
+    backgroundVolume = ClampInt(backgroundVolume, 0, 100);
     backgroundOverlayOpacity = ClampInt(backgroundOverlayOpacity, 0, 90);
     panelOpacity = ClampInt(panelOpacity, 0, 100);
     panelBlur = ClampInt(panelBlur, 0, 24);
