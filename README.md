@@ -2,29 +2,180 @@
 
 # Git管理器
 
-一个用于管理多 Git 账号、本地仓库与工作台提交的轻量桌面工具。
+> Windows 上的多仓库 Git 工作台：账号切换、提交与 Diff、分支图谱、内嵌终端和可定制外观。
 
-## 启动
+当前版本：**v0.1.0 Beta 1** · Windows 10/11 x64 · MIT License
 
-- **本地快捷方式**：双击桌面的 `Git管理器` 快捷方式（调用 `dist\启动.ps1`，启动本地核心 `gitcore.exe` 并打开 Edge 独立窗口，不额外拉起 `explorer.exe`，避免 `0xc0000142` 错误）。
-- **GitHub 发布包**：下载并解压 `GitCore-v0.1.0-beta.1-win-x64.zip` 后，双击目录中的 **`GitManager.cmd`** 即可启动。
+Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Git 账号、仓库扫描、提交工作台、分支历史、Diff/冲突处理和内嵌终端集中到一个窗口中，适合需要频繁在多个仓库和身份之间切换的开发者。
+
+项目由 C++ 本地核心和 React/TypeScript 界面组成，默认只监听 `127.0.0.1`，不依赖云端服务。
 
 ## 主要功能
 
-- **多账号与局部身份切换**：集中管理多个 Git 账号（HTTPS 与 SSH），支持全局默认账号切换，也支持在工作区顶栏针对当前仓库单独切换提交身份与 `HTTPS / SSH` 协议。
-- **按盘符仓库导航与多视窗页签**：左侧边栏（支持 `Ctrl+B` 折叠/展开）直接按 `C 盘 / D 盘` 分组展示已扫描仓库并快速过滤；顶部栏支持多仓库视窗页签、跨仓库状态快照缓存、快速 `+` 选单及 `Alt+[` / `Alt+]` 切换。
-- **统一工作台与右侧详情栏**：整合提交区、分组变更列表、分支/Stash 与彩色分支拓扑图；右侧可拖拽详情栏（`Ctrl+Shift+B`）随时查看提交详情、Diff 差异与仓储文件树。
-- **差异对比与精细暂存**：支持文件/分块（hunk）级暂存与取消暂存、Stash 内容查看、深色/浅色/护眼三套主题下的红绿行底色 Diff，以及 `index.lock` 并发保护与残留锁一键清理。
-- **内嵌仓库终端**：每个仓库拥有独立终端标签（默认最多 4 个，可在设置调整），基于 ConPTY + xterm.js，可直接运行 `git`、`opencode`、`claude` 等交互式命令行工具，不需要再单独打开 cmd 窗口。
-- **动态背景与外观**：外观页支持自定义图片、GIF、本地短视频（MP4 / WebM / OGV）、远程视频/GIF 直链和可嵌入网页壁纸；支持填充方式、透明度、模糊与遮罩调节。
-- **独立终端外观**：主题与终端外观统一放在「外观」页，可全局调整终端字体、全局字号（12–48px）、行高、背景不透明度、字体颜色、背景色、光标色与选中背景；终端透明度独立可调，不跟随全局面板透明度或毛玻璃。
-- **环境配置**：在底部账号弹出菜单内直达账户管理、仓库批量切换与设置（Git 凭据过滤、SSH 密钥与代理管理）。
+### 多账号与多仓库
+
+- 集中管理多个 Git 账号，支持 HTTPS 与 SSH。
+- 全局默认账号切换，也可在当前仓库顶栏单独切换提交身份和协议。
+- 按盘符扫描和分组仓库，左侧栏支持搜索、折叠与快速过滤。
+- 多仓库视窗页签，支持状态缓存、关闭页签和快捷切换。
+
+### 工作台与历史
+
+- 统一提交区、变更列表、分支、Stash 和彩色分支图谱。
+- 可拖拽的右侧详情栏，查看提交详情、文件变更和仓储文件树。
+- 工作区变更按「冲突 / 未暂存 / 已暂存」分组。
+- 文件级与 hunk 级暂存/取消暂存。
+- 提交级、暂存级和工作区级 Diff 查看。
+
+### Diff 与冲突
+
+- 自动 / 上下 / 左右三种 Diff 布局，宽屏自动左右、窄屏自动上下。
+- Merge 与 Cherry-pick 冲突解决，支持 Ours、Theirs、两者合并和撤销上一次解决。
+- 深色、浅色、护眼主题下都有清晰的红绿 Diff 行底色。
+- `index.lock` 并发保护与残留锁诊断/清理。
+
+### 内嵌终端
+
+- 每个仓库独立终端标签，默认最多 4 个，可配置 1–8 个。
+- 基于 ConPTY + xterm.js，支持 `git`、`opencode`、`claude` 等交互式 TUI/CLI。
+- 自动选择 PowerShell 7 → Windows PowerShell → cmd。
+- 终端外观全局生效：字体、12–48px 字号、行高、文字/背景/光标/选中颜色。
+- 终端背景不透明度独立可调，不跟随全局面板透明度或毛玻璃。
+- 关闭终端标签或应用时通过 Job Object 结束进程树。
+
+### 外观与动态背景
+
+- 深色、浅色、护眼三套基础主题，以及可保存的主题配色组合。
+- 支持自定义强调色、色板、面板透明度和毛玻璃模糊。
+- 背景支持自定义图片、GIF/动态 WebP、MP4/WebM/OGV 短视频。
+- 支持远程视频/GIF 直链和可嵌入的网页壁纸 URL。
+- 背景填充方式、不透明度、模糊和遮罩均可调节。
+
+### 本地优先与安全
+
+- 核心只监听 `127.0.0.1`，接口使用随机本地令牌。
+- RPC 校验 Origin/Host，终端 Shell 使用白名单。
+- 配置与仓库数据默认保存在本地，发布包不包含用户 `data` 目录。
+- Git 凭据、SSH 密钥和代理配置集中在设置页管理。
+
+## 下载与启动
+
+1. 下载并解压 `GitCore-v0.1.0-beta.1-win-x64.zip`。
+2. 双击解压目录中的 **`GitManager.cmd`**。
+3. 程序会启动本地核心，并打开 Edge 的 `Git管理器` 独立窗口。
+
+本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会调用 `dist\启动.ps1`。启动器不会额外拉起 `explorer.exe`，用于规避 `0xc0000142` 启动错误。
+
+首次启动后：
+
+1. 在「设置 → 扫描目录」添加你的代码根目录。
+2. 扫描仓库，或在「仓库」页手动添加。
+3. 在「账户」页添加 Git 账号并设为默认账号。
 
 ## 常用快捷键
 
-- `Ctrl+K`：快速跳转命令面板
-- ``Ctrl+` ``：打开当前仓库的内嵌终端
-- `Ctrl+B`：收起 / 展开左侧仓库栏
-- `Ctrl+Shift+B`：收起 / 展开右侧详情栏
-- `Alt+[` / `Alt+]`（或 `Ctrl+PageUp` / `Ctrl+PageDown`）：切换前后已打开的仓库视窗
-- `Ctrl+Enter`：提交代码
+| 快捷键 | 作用 |
+| --- | --- |
+| `Ctrl+K` | 打开快速跳转命令面板 |
+| ``Ctrl+` `` | 打开当前仓库的内嵌终端 |
+| `Ctrl+B` | 收起 / 展开左侧仓库栏 |
+| `Ctrl+Shift+B` | 收起 / 展开右侧详情栏 |
+| `Alt+[` / `Alt+]` | 切换前后仓库视窗 |
+| `Ctrl+PageUp` / `Ctrl+PageDown` | 备用仓库视窗切换 |
+| `Ctrl+1` – `Ctrl+6` | 跳转仓库 / 工作区 / 账户 / 外观 / 设置 / 终端 |
+| `Ctrl+Enter` | 提交暂存内容 |
+| `Ctrl+S` | 在冲突解决窗口中保存并暂存 |
+
+当前 Beta 的快捷键为固定组合，自定义快捷键将在后续版本开放。
+
+## 技术栈
+
+- **核心**：C++17、Windows ConPTY、WinHTTP/本地 HTTP 服务、Job Object。
+- **界面**：React 18、TypeScript、Vite、Tailwind CSS、xterm.js。
+- **桥接**：本地 HTTP RPC + 随机 token，浏览器以 Edge App 模式打开。
+- **构建**：CMake + Ninja + MinGW-w64 g++，pnpm 构建前端。
+
+## 从源码构建
+
+### 环境要求
+
+- Windows 10/11 x64
+- CMake 3.20+
+- Ninja
+- MinGW-w64 g++（支持 C++17）
+- Node.js 20+ 与 pnpm
+- Python 3.10+
+- Git
+
+### 一键构建与测试
+
+```powershell
+pnpm --dir app install
+python tools/pipeline/build.py
+```
+
+生成的便携目录位于 `dist\`，可用 `dist\启动.ps1` 启动。
+
+### 单独构建
+
+```powershell
+cmake -S core -B core/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+cmake --build core/build --parallel
+
+pnpm --dir app install
+pnpm --dir app typecheck
+pnpm --dir app build
+```
+
+### 打包发布 ZIP
+
+```powershell
+python tools/pipeline/build.py --skip-install --package
+```
+
+发布包会生成到 `release\GitCore-v<版本>-win-x64.zip`，不会包含 `dist\data` 用户数据。
+
+## 项目结构
+
+```text
+core/                 C++ 本地核心：配置、Git、终端、HTTP RPC
+app/                  React/TypeScript 前端
+  src/renderer/       页面、组件、样式与前端逻辑
+tools/pipeline/       构建与核心集成测试
+docs/                 架构与协议文档
+dist/                 本地构建产物（不提交 Git）
+release/              发布 ZIP（不提交 Git）
+```
+
+更多文档：
+
+- [架构说明](docs/ARCHITECTURE.md)
+- [本地协议](docs/PROTOCOL.md)
+- [更新记录](CHANGELOG.md)
+
+## 数据位置
+
+配置和运行数据默认保存在：
+
+```text
+%APPDATA%\GitAccountSwitcherV2\
+```
+
+背景媒体文件位于其中的 `appearance\` 目录。若该目录不可写，程序会回退到本地应用数据目录、程序目录下的 `data\` 或用户目录。
+
+## Beta 说明
+
+- 当前为 `0.1.0-beta.1`，建议在重要仓库上先确认提交/冲突操作流程。
+- 动态网页壁纸需要目标网站允许被 iframe 嵌入。
+- 视频背景能否播放取决于浏览器支持的编码，推荐 MP4（H.264）或 WebM。
+- 目前仅支持 Windows；后续会继续完善快捷键自定义、稳定性和大仓库性能。
+
+## 反馈与贡献
+
+- 提交 Issue 时请附上 Windows 版本、`VERSION`、复现步骤和相关日志。
+- 代码改动建议从 `main` 新开功能分支，并在合并前运行完整构建与集成测试。
+- 欢迎提交 PR，但请保持现有代码风格和模块边界。
+
+## License
+
+[MIT](LICENSE)

@@ -2,29 +2,180 @@
 
 # Git Manager
 
-A lightweight desktop tool for managing multiple Git accounts, local repositories, and workspace commits.
+> A Windows multi-repository Git workbench with account switching, commits and diffs, branch graphs, embedded terminals, and customizable appearance.
 
-## Launch
+Current version: **v0.1.0 Beta 1** · Windows 10/11 x64 · MIT License
 
-- **Desktop Shortcut**: Double-click the `Git管理器` shortcut on Desktop (runs `dist\启动.ps1`, starts the local `gitcore.exe` service, and opens a standalone Edge app window without spawning `explorer.exe` to avoid `0xc0000142` errors).
-- **Release Package**: Download and extract `GitCore-v0.1.0-beta.1-win-x64.zip`, then double-click **`GitManager.cmd`**.
+Git Manager is a local-first Windows desktop Git tool. It brings multiple Git accounts, repository scanning, a commit workbench, branch history, diff/conflict resolution, and embedded terminals into one window. It is built for developers who frequently switch between repositories and identities.
+
+The app combines a C++ local core with a React/TypeScript UI. The core listens only on `127.0.0.1` and does not require a cloud service.
 
 ## Key Features
 
-- **Account & Local Identity Switching**: Manage multiple Git accounts (HTTPS & SSH), switch the global default account from the bottom account menu, or switch the local commit identity and `HTTPS / SSH` protocol per repository directly from the workspace header.
-- **Drive-Grouped Explorer & Multi-Repo Tabs**: The collapsible left sidebar (`Ctrl+B`) lists scanned repositories grouped by drive (`C:` / `D:`) with instant filtering; the top bar provides multi-repo workspace tabs with cached state snapshots, a quick `+` switcher popover, and `Alt+[` / `Alt+]` tab navigation.
-- **Unified Workbench & Side Inspector**: Combines commit composer, grouped file changes, branches/stashes, and a full colored commit graph in one workbench alongside a resizable right inspector (`Ctrl+Shift+B`) for commit details, diffs, and the repository file tree.
-- **Diff & Hunk Staging**: Supports file and hunk-level stage/unstage, stash diff inspection, high-contrast red/green diff highlighting across Dark/Light/Sepia themes, and serialized Git execution with `index.lock` diagnostics and one-click stale lock recovery.
-- **Embedded Repository Terminals**: Each repository gets its own terminal tabs (4 by default, configurable in Settings). Built on ConPTY + xterm.js, so `git`, `opencode`, `claude`, and other interactive CLI tools run directly inside the app without opening a separate cmd window.
-- **Dynamic Backgrounds**: The Appearance page supports images, animated GIFs, local short videos (MP4 / WebM / OGV), remote video/GIF URLs, and embeddable web wallpapers, with fit, opacity, blur, and overlay controls.
-- **Independent Terminal Appearance**: Theme and terminal appearance live together on the Appearance page. Set the terminal font family, global size (12–48px), line height, background opacity, and text/background/cursor/selection colors globally. Terminal opacity is independent from global panel opacity and glass blur.
-- **Environment & Utilities**: Quick access from the bottom account menu to account management, batch repository switching, and settings (filtered Git credentials, SSH keys, and proxy configuration).
+### Accounts and Repositories
+
+- Manage multiple Git accounts over HTTPS and SSH.
+- Switch the global default account, or override the commit identity and protocol for the current repository from the workspace header.
+- Scan and group repositories by drive, with sidebar search, collapse, and filtering.
+- Multi-repository workspace tabs with cached state snapshots and quick switching.
+
+### Workbench and History
+
+- Unified commit composer, grouped changes, branches, stashes, and a colored commit graph.
+- Resizable right inspector for commit details, file changes, and the repository tree.
+- Changes grouped by conflicted, unstaged, and staged.
+- File-level and hunk-level stage/unstage.
+- Commit, index, and working-tree diff views.
+
+### Diff and Conflicts
+
+- Automatic, stacked, and side-by-side diff layouts.
+- Merge and cherry-pick conflict resolution with Ours, Theirs, both, and undo of the previous resolution.
+- Clear red/green diff rows across Dark, Light, and Sepia themes.
+- Serialized Git execution with `index.lock` diagnostics and stale-lock recovery.
+
+### Embedded Terminals
+
+- Independent terminal tabs per repository, 4 by default and configurable from 1 to 8.
+- Built on ConPTY + xterm.js for `git`, `opencode`, `claude`, and other interactive TUI/CLI tools.
+- Automatic shell selection: PowerShell 7 → Windows PowerShell → cmd.
+- Global terminal appearance: font family, 12–48px size, line height, and text/background/cursor/selection colors.
+- Independent terminal background opacity, separate from global panel opacity and glass blur.
+- Terminal process trees are cleaned up through Job Objects.
+
+### Appearance and Dynamic Backgrounds
+
+- Dark, Light, and Sepia base themes, plus saved theme/appearance combinations.
+- Custom accent colors, palettes, panel opacity, and glass blur.
+- Backgrounds can be images, animated GIF/WebP, or local MP4/WebM/OGV short videos.
+- Remote video/GIF URLs and embeddable web wallpapers are supported.
+- Background fit, opacity, blur, and overlay are adjustable.
+
+### Local-first and Security
+
+- The core listens only on `127.0.0.1` and uses a random local token.
+- RPC validates Origin/Host, and terminal shells are restricted by a whitelist.
+- Configuration and repository data stay local; release packages do not include user `data`.
+- Git credentials, SSH keys, and proxy settings are managed in Settings.
+
+## Download and Launch
+
+1. Download and extract `GitCore-v0.1.0-beta.1-win-x64.zip`.
+2. Double-click **`GitManager.cmd`** in the extracted folder.
+3. The launcher starts the local core and opens a standalone Edge `Git管理器` window.
+
+For local builds, the desktop shortcut `Git管理器` runs `dist\启动.ps1`. The launcher avoids spawning `explorer.exe` to prevent `0xc0000142` startup errors.
+
+On first launch:
+
+1. Add your code roots in Settings → Scan Roots.
+2. Scan repositories, or add one manually from the Repositories page.
+3. Add a Git account on the Accounts page and make it the default.
 
 ## Shortcuts
 
-- `Ctrl+K`: Open Command Palette
-- ``Ctrl+` ``: Open the embedded terminal for the current repository
-- `Ctrl+B`: Toggle Left Sidebar
-- `Ctrl+Shift+B`: Toggle Right Inspector Panel
-- `Alt+[` / `Alt+]` (or `Ctrl+PageUp` / `Ctrl+PageDown`): Switch between open repository tabs
-- `Ctrl+Enter`: Commit staged changes
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` | Open the command palette |
+| ``Ctrl+` `` | Open the terminal for the current repository |
+| `Ctrl+B` | Toggle the left sidebar |
+| `Ctrl+Shift+B` | Toggle the right inspector |
+| `Alt+[` / `Alt+]` | Switch to the previous/next repository tab |
+| `Ctrl+PageUp` / `Ctrl+PageDown` | Alternate repository tab switching |
+| `Ctrl+1` – `Ctrl+6` | Repositories / Workspace / Accounts / Appearance / Settings / Terminal |
+| `Ctrl+Enter` | Commit staged changes |
+| `Ctrl+S` | Save and stage in the conflict dialog |
+
+Shortcuts are fixed in this beta. Custom shortcut bindings are planned for a later release.
+
+## Tech Stack
+
+- **Core**: C++17, Windows ConPTY, local HTTP server, WinHTTP, Job Objects.
+- **UI**: React 18, TypeScript, Vite, Tailwind CSS, xterm.js.
+- **Bridge**: local HTTP RPC with a random token; the UI opens in Edge app mode.
+- **Build**: CMake + Ninja + MinGW-w64 g++, pnpm for the frontend.
+
+## Build from Source
+
+### Requirements
+
+- Windows 10/11 x64
+- CMake 3.20+
+- Ninja
+- MinGW-w64 g++ with C++17 support
+- Node.js 20+ and pnpm
+- Python 3.10+
+- Git
+
+### Full build and tests
+
+```powershell
+pnpm --dir app install
+python tools/pipeline/build.py
+```
+
+The portable build is written to `dist\`; launch it with `dist\启动.ps1`.
+
+### Build components separately
+
+```powershell
+cmake -S core -B core/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+cmake --build core/build --parallel
+
+pnpm --dir app install
+pnpm --dir app typecheck
+pnpm --dir app build
+```
+
+### Package a release ZIP
+
+```powershell
+python tools/pipeline/build.py --skip-install --package
+```
+
+The archive is written to `release\GitCore-v<version>-win-x64.zip` and excludes `dist\data`.
+
+## Project Layout
+
+```text
+core/                 C++ core: configuration, Git, terminals, HTTP RPC
+app/                  React/TypeScript frontend
+  src/renderer/       Pages, components, styles, and UI logic
+tools/pipeline/       Build and core integration tests
+docs/                 Architecture and protocol docs
+dist/                 Local build output (ignored by Git)
+release/              Release ZIPs (ignored by Git)
+```
+
+More documentation:
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Local protocol](docs/PROTOCOL.md)
+- [Changelog](CHANGELOG.md)
+
+## Data Location
+
+Configuration and runtime data are stored by default in:
+
+```text
+%APPDATA%\GitAccountSwitcherV2\
+```
+
+Background media lives in its `appearance\` directory. If that location is not writable, the app falls back to the local app data directory, `data\` next to the executable, or the user home directory.
+
+## Beta Notes
+
+- This is `0.1.0-beta.1`. Verify commit and conflict workflows on important repositories first.
+- Dynamic web wallpapers require the target site to allow iframe embedding.
+- Video playback depends on browser codec support; MP4 (H.264) or WebM are recommended.
+- Windows only for now. Custom shortcuts, stability, and large-repository performance will continue to improve.
+
+## Feedback and Contributions
+
+- Include your Windows version, `VERSION`, reproduction steps, and relevant logs in issues.
+- Create feature branches from `main` and run the full build and integration tests before merging.
+- Pull requests are welcome; please follow the existing code style and module boundaries.
+
+## License
+
+[MIT](LICENSE)
