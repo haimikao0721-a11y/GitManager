@@ -34,7 +34,9 @@ import {
   isTwitterUrl,
   normalizeAppearance,
   normalizeHex,
-  resolveBackgroundStyles
+  resolveBackgroundEmbed,
+  resolveBackgroundStyles,
+  type BackgroundEmbedProvider
 } from '@/lib/appearance'
 import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/ui'
@@ -53,6 +55,14 @@ const FIT_OPTIONS: Array<{ id: BackgroundFit; label: string }> = [
   { id: 'fill', label: '拉伸填充' },
   { id: 'tile', label: '平铺纹理' }
 ]
+
+const EMBED_PROVIDER_LABELS: Record<BackgroundEmbedProvider, string> = {
+  instagram: 'Instagram',
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  vimeo: 'Vimeo',
+  bilibili: 'Bilibili'
+}
 
 interface SliderRowProps {
   label: string
@@ -313,17 +323,22 @@ export function ThemePage() {
     }
   }
 
+  const backgroundEmbed = backgroundUrlDraft.trim()
+    ? resolveBackgroundEmbed(backgroundUrlDraft)
+    : null
   const backgroundUrlHint = !backgroundUrlDraft.trim()
-    ? '支持图片/GIF、MP4/WebM/OGV 视频直链、X/Twitter 帖子链接和可嵌入网页'
+    ? '支持图片/GIF、视频直链、X/Twitter 帖子、Instagram/TikTok/YouTube/Vimeo/Bilibili 链接和可嵌入网页'
     : isSocialStatusUrl(backgroundUrlDraft)
       ? 'X/Twitter 帖子：会自动解析为帖子内的 GIF/视频；解析服务由第三方提供'
       : isTwitterUrl(backgroundUrlDraft)
         ? '这是 X/Twitter 页面；请使用具体帖子链接（包含 /status/...）'
         : backgroundKind(backgroundUrlDraft) === 'video'
-        ? '检测为视频直链，将静音循环播放'
-        : backgroundKind(backgroundUrlDraft) === 'image'
-          ? '检测为图片/GIF 直链'
-          : '检测为网页壁纸；目标网站必须允许 iframe 嵌入，否则不会显示'
+          ? '检测为视频直链，将静音循环播放'
+          : backgroundKind(backgroundUrlDraft) === 'image'
+            ? '检测为图片/GIF 直链'
+            : backgroundEmbed?.provider
+              ? `检测为 ${EMBED_PROVIDER_LABELS[backgroundEmbed.provider]} 链接，将使用内嵌播放器；部分内容可能要求登录`
+              : '检测为网页壁纸；目标网站必须允许 iframe 嵌入，否则不会显示'
 
   const handleAutoMatchFromBackground = async () => {
     if (!appearance.backgroundImage) return

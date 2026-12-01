@@ -5,8 +5,9 @@
 ### 动态背景链接
 
 - **X/Twitter 帖子解析**：粘贴 `x.com` / `twitter.com` 帖子链接时，自动通过 fxtwitter / vxtwitter 解析帖子内的 GIF、图片或视频直链并应用。
-- **链接类型提示**：URL 输入框会实时提示识别结果——图片/GIF、视频直链、X/Twitter 帖子或网页壁纸；明确提示网页壁纸需要目标站点允许 iframe。
-- **支持范围收口**：直链支持图片/GIF/WebP/AVIF 与 MP4/WebM/OGV 视频；普通网页仅支持可嵌入页面。
+- **社交/视频页面嵌入**：Instagram 帖子/Reel、TikTok 视频、YouTube、Vimeo、Bilibili 链接会自动转换为对应平台的内嵌播放器。
+- **链接类型提示**：URL 输入框会实时提示识别结果——图片/GIF、视频直链、X/Twitter 帖子、社交播放器或网页壁纸；明确提示网页壁纸需要目标站点允许 iframe。
+- **支持范围收口**：直链支持图片/GIF/WebP/AVIF 与 MP4/WebM/OGV 视频；普通网页仅支持可嵌入页面，登录限制或禁止嵌入的页面仍可能无法显示。
 
 ### 网络与媒体解析
 

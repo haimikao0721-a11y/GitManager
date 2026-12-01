@@ -56,6 +56,7 @@ Supported links:
 - Images/GIF: `.png`, `.jpg`, `.jpeg`, `.webp`, `.avif`, `.gif`, `.bmp`, `.svg`
 - Video: `.mp4`, `.m4v`, `.webm`, `.ogv`, `.ogg`
 - X/Twitter: post URLs containing `/status/<id>`; media is resolved automatically
+- Social/video pages: Instagram posts/Reels, TikTok videos, YouTube, Vimeo, and Bilibili are converted to embedded players
 - Web wallpaper: any other http(s) URL, loaded in an iframe; the site must allow embedding
 
 ### Local-first and Security

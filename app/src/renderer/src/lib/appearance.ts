@@ -626,6 +626,19 @@ export function resolveOpaqueTerminalChrome(
 }
 
 export type BackgroundKind = 'image' | 'video' | 'web'
+export type BackgroundEmbedProvider =
+  | 'instagram'
+  | 'tiktok'
+  | 'youtube'
+  | 'vimeo'
+  | 'bilibili'
+
+export interface BackgroundEmbedInfo {
+  url: string
+  provider?: BackgroundEmbedProvider
+  allowSameOrigin?: boolean
+  allow?: string
+}
 
 export interface ResolvedBackground {
   active: boolean
@@ -634,6 +647,104 @@ export interface ResolvedBackground {
   imageStyle: CSSProperties
   mediaStyle: CSSProperties
   overlayStyle: CSSProperties
+  allowSameOrigin?: boolean
+  allow?: string
+}
+
+const MEDIA_EMBED_ALLOW = 'autoplay; encrypted-media; picture-in-picture; fullscreen'
+
+export function resolveBackgroundEmbed(source: string): BackgroundEmbedInfo {
+  if (!isRemoteBackground(source)) return { url: source }
+  let url: URL
+  try {
+    url = new URL(source)
+  } catch {
+    return { url: source }
+  }
+  const host = url.hostname.toLowerCase()
+  const path = url.pathname
+
+  if (
+    host === 'instagram.com' ||
+    host.endsWith('.instagram.com') ||
+    host === 'instagr.am'
+  ) {
+    const match = path.match(/^\/(p|reel|tv)\/([A-Za-z0-9_-]+)/)
+    if (match) {
+      return {
+        url: `https://www.instagram.com/${match[1]}/${match[2]}/embed/`,
+        provider: 'instagram',
+        allowSameOrigin: true,
+        allow: MEDIA_EMBED_ALLOW
+      }
+    }
+  }
+
+  if (host === 'tiktok.com' || host.endsWith('.tiktok.com')) {
+    const match = path.match(/\/video\/(\d+)/)
+    if (match) {
+      return {
+        url: `https://www.tiktok.com/embed/v2/${match[1]}`,
+        provider: 'tiktok',
+        allowSameOrigin: true,
+        allow: MEDIA_EMBED_ALLOW
+      }
+    }
+  }
+
+  if (
+    host === 'youtube.com' ||
+    host.endsWith('.youtube.com') ||
+    host === 'youtu.be'
+  ) {
+    let id = ''
+    if (host === 'youtu.be') {
+      id = path.split('/').filter(Boolean)[0] ?? ''
+    } else if (path === '/watch') {
+      id = url.searchParams.get('v') ?? ''
+    } else {
+      const match = path.match(/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]+)/)
+      id = match?.[1] ?? ''
+    }
+    if (/^[A-Za-z0-9_-]{6,}$/.test(id)) {
+      return {
+        url: `https://www.youtube.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&controls=0&modestbranding=1&rel=0&playsinline=1`,
+        provider: 'youtube',
+        allowSameOrigin: true,
+        allow: MEDIA_EMBED_ALLOW
+      }
+    }
+  }
+
+  if (host === 'vimeo.com' || host.endsWith('.vimeo.com')) {
+    const match = path.match(/\/(?:video\/)?(\d+)/)
+    if (match) {
+      return {
+        url: `https://player.vimeo.com/video/${match[1]}?autoplay=1&muted=1&loop=1&background=1`,
+        provider: 'vimeo',
+        allowSameOrigin: true,
+        allow: MEDIA_EMBED_ALLOW
+      }
+    }
+  }
+
+  if (host === 'bilibili.com' || host.endsWith('.bilibili.com')) {
+    const match = path.match(/\/video\/((?:BV[A-Za-z0-9]+)|(?:av\d+))/i)
+    const videoId = match?.[1] ?? url.searchParams.get('bvid') ?? ''
+    if (videoId) {
+      const param = /^av/i.test(videoId)
+        ? `aid=${videoId.slice(2)}`
+        : `bvid=${videoId}`
+      return {
+        url: `https://player.bilibili.com/player.html?${param}&autoplay=1&danmaku=0&high_quality=1`,
+        provider: 'bilibili',
+        allowSameOrigin: true,
+        allow: MEDIA_EMBED_ALLOW
+      }
+    }
+  }
+
+  return { url: source }
 }
 
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.m4v', '.webm', '.ogv', '.ogg'])
@@ -722,7 +833,8 @@ export function resolveBackgroundStyles(
 
   const preset = BACKGROUND_PRESETS.find((item) => item.id === source)
   const kind = backgroundKind(source)
-  const url = backgroundMediaUrl(source)
+  const embed = kind === 'web' ? resolveBackgroundEmbed(source) : null
+  const url = embed ? embed.url : backgroundMediaUrl(source)
   let backgroundImage = ''
   let defaultSize = 'cover'
   if (preset && preset.id) {
@@ -790,7 +902,16 @@ export function resolveBackgroundStyles(
     backgroundColor: rgbaString(bgBase, appearance.backgroundOverlayOpacity / 100)
   }
 
-  return { active: true, kind, url, imageStyle, mediaStyle, overlayStyle }
+  return {
+    active: true,
+    kind,
+    url,
+    imageStyle,
+    mediaStyle,
+    overlayStyle,
+    allowSameOrigin: embed?.allowSameOrigin,
+    allow: embed?.allow
+  }
 }
 
 export function backgroundThumbnailStyle(source: string, theme: Theme): CSSProperties {

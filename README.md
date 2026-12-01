@@ -56,6 +56,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - 图片/GIF：`.png`、`.jpg`、`.jpeg`、`.webp`、`.avif`、`.gif`、`.bmp`、`.svg`
 - 视频：`.mp4`、`.m4v`、`.webm`、`.ogv`、`.ogg`
 - X/Twitter：包含 `/status/<id>` 的帖子链接，自动解析帖子内 GIF/图片/视频
+- 社交/视频页面：Instagram 帖子/Reel、TikTok 视频、YouTube、Vimeo、Bilibili 会自动转换为内嵌播放器
 - 网页壁纸：其他 http(s) 地址，按 iframe 加载；目标网站必须允许嵌入
 
 ### 本地优先与安全
