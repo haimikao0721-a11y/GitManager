@@ -1,5 +1,16 @@
 ﻿# 更新记录
 
+## 0.1.0-beta.3 - 2026-12-01
+
+小版本补丁，修复无路径扩展名的媒体链接和 X/Twitter 多图帖子定位。
+
+### 背景媒体识别
+
+- **查询参数媒体类型**：支持 `?format=jpg`、`?format=webp`、`?fm=mp4`、`?mime=image/jpeg` 等无扩展名直链，不再错误进入网页 iframe。
+- **Twitter 图片链接**：`pbs.twimg.com/media/...?...format=jpg` 现在按图片背景渲染，不再显示浏览器图片查看器的横竖滚动条。
+- **多图帖子定位**：X/Twitter 的 `/photo/3`、`/video/1` 等链接会解析对应序号的媒体，不再总是使用第一张。
+- **宽图呈现**：图片作为背景使用现有 `覆盖 / 适应 / 拉伸 / 平铺`、缩放和位置控制；需要看完整图片时可切换到「完整适应」。
+
 ## 0.1.0-beta.2 - 2026-12-01
 
 本次修复内嵌终端的 PTY 尺寸与 ConPTY 重绘问题，补全 X/Twitter 帖子媒体解析，并支持 Instagram、TikTok、YouTube、Vimeo、Bilibili 等动态网页壁纸。

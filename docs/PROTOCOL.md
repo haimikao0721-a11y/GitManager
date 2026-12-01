@@ -64,7 +64,9 @@ Content-Type: application/json
 
 背景布局字段：`backgroundScale` 范围 50-200，`backgroundPositionX` / `backgroundPositionY` 范围 0-100；视频声音字段：`backgroundMuted`（默认 `true`）和 `backgroundVolume`（0-100）。这些字段会随主题组合一起保存和恢复。
 
-`appearance.resolveBackgroundUrl` 可将 X/Twitter 帖子链接解析为帖子中的媒体直链，参数 `{url}`，返回 `{url, kind: "image"|"video", title?}`。仅支持 `x.com` / `twitter.com` 的 `/status/<id>` 链接，解析服务为 fxtwitter / vxtwitter；其他网页 URL 不会经过该解析接口。
+`appearance.resolveBackgroundUrl` 可将 X/Twitter 帖子链接解析为帖子中的媒体直链，参数 `{url}`，返回 `{url, kind: "image"|"video", title?}`。仅支持 `x.com` / `twitter.com` 的 `/status/<id>` 链接，解析服务为 fxtwitter / vxtwitter；`/photo/3`、`/video/1` 等后缀会选择对应序号的媒体。其他网页 URL 不会经过该解析接口。
+
+远程媒体类型识别会先检查路径扩展名，再检查 `format`、`fm`、`ext`、`mime`、`type` 查询参数；例如 `https://pbs.twimg.com/media/...?format=jpg` 会按图片背景处理。
 
 前端还会把已知页面链接转换为内嵌播放器：Instagram 帖子/Reel、TikTok 视频、YouTube、Vimeo 和 Bilibili。其他 http(s) URL 仍按普通 iframe 网页壁纸处理，站点允许嵌入是显示前提。
 
