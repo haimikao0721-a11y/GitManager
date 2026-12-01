@@ -16,6 +16,7 @@ import { useI18n } from '@/lib/i18n'
 import type { RepoInfo } from '@/types/api'
 import { Button, Kbd, Tooltip } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { formatShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 
 function driveTag(path: string): string {
   const match = path.match(/^([A-Za-z]):[\\/]/)
@@ -37,6 +38,11 @@ export function TitleBar() {
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
   const scanRepos = useAppStore((state) => state.scanRepos)
   const loading = useAppStore((state) => state.loading)
+  const config = useAppStore((state) => state.config)
+  const shortcuts = useMemo(
+    () => normalizeShortcuts(config?.settings.shortcuts),
+    [config?.settings.shortcuts]
+  )
 
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
@@ -269,7 +275,7 @@ export function TitleBar() {
         >
           <Search className="h-3.5 w-3.5" />
           <span>{t('quickJump')}</span>
-          <Kbd>Ctrl+K</Kbd>
+          <Kbd>{formatShortcut(shortcuts.commandPalette)}</Kbd>
         </Button>
         <Tooltip content={t('scanRepos')}>
           <Button

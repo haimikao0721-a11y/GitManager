@@ -227,6 +227,20 @@ def main() -> int:
         check(isinstance(config["accounts"], list), "config accounts array")
         check(config["settings"]["language"] == "zh-CN", "default settings language is zh-CN")
         check(config["settings"].get("terminalLimit") == 4, "default terminal limit is 4")
+        check(isinstance(config["settings"].get("shortcuts"), dict), "default shortcuts object")
+        custom_config = {
+            **config,
+            "settings": {
+                **config["settings"],
+                "shortcuts": {"toggleSidebar": "Ctrl+Shift+KeyY"},
+            },
+        }
+        core.rpc("config.save", {"config": custom_config})
+        saved_shortcuts = core.rpc("config.get")["config"]["settings"]["shortcuts"]
+        check(
+            saved_shortcuts.get("toggleSidebar") == "Ctrl+Shift+KeyY",
+            "custom shortcuts persist",
+        )
 
         updated_en = core.rpc(
             "config.save",

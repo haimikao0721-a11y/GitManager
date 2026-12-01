@@ -53,6 +53,7 @@ export interface Settings {
   terminal: string
   terminalLimit: number
   historyLimit: number
+  shortcuts?: Record<string, string>
   appearance?: AppearanceSettings
   themeCombos?: ThemeCombo[]
 }

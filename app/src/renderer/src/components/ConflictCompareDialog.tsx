@@ -15,6 +15,8 @@ import {
   X
 } from 'lucide-react'
 import type { RepoConflictInspectResult, RepoOperation, StatusFile } from '@/types/api'
+import { useAppStore } from '@/store/app'
+import { formatShortcut, matchesShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 import { Badge, Button, Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -199,6 +201,8 @@ export function ConflictCompareDialog({
   canUndoResolve?: (file: string) => boolean
   onUndoResolve?: (file: string) => Promise<boolean>
 }) {
+  const shortcutConfig = useAppStore((state) => state.config?.settings.shortcuts)
+  const shortcuts = useMemo(() => normalizeShortcuts(shortcutConfig), [shortcutConfig])
   const conflictedFiles = useMemo(
     () => statusFiles.filter((file) => file.conflicted).map((file) => file.path),
     [statusFiles]
@@ -338,14 +342,14 @@ export function ConflictCompareDialog({
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (matchesShortcut(event, shortcuts.saveConflict)) {
         event.preventDefault()
         void handleSave()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleSave, open])
+  }, [handleSave, open, shortcuts.saveConflict])
 
   const incomingColumnTitle =
     conflictSegments[0]?.theirsLabel && conflictSegments[0].theirsLabel !== '传入分支 (Theirs)'
@@ -565,7 +569,11 @@ export function ConflictCompareDialog({
                           variant="primary"
                           loading={busy}
                           disabled={draftHasMarkers || busy}
-                          title={draftHasMarkers ? '仍存在未处理的冲突标记 (<<<<<<<)' : 'Ctrl+S 保存并暂存'}
+                          title={
+                            draftHasMarkers
+                              ? '仍存在未处理的冲突标记 (<<<<<<<)'
+                              : `${formatShortcut(shortcuts.saveConflict)} 保存并暂存`
+                          }
                           onClick={() => void handleSave()}
                         >
                           <Save className="h-3.5 w-3.5" />

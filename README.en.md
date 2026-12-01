@@ -16,9 +16,12 @@ A lightweight desktop tool for managing multiple Git accounts, local repositorie
 - **Unified Workbench & Side Inspector**: Combines commit composer, grouped file changes, branches/stashes, and a full colored commit graph in one workbench alongside a resizable right inspector (`Ctrl+Shift+B`) for commit details, diffs, and the repository file tree.
 - **Diff & Hunk Staging**: Supports file and hunk-level stage/unstage, stash diff inspection, high-contrast red/green diff highlighting across Dark/Light/Sepia themes, and serialized Git execution with `index.lock` diagnostics and one-click stale lock recovery.
 - **Embedded Repository Terminals**: Each repository gets its own terminal tabs (4 by default, configurable in Settings). Built on ConPTY + xterm.js, so `git`, `opencode`, `claude`, and other interactive CLI tools run directly inside the app without opening a separate cmd window.
+- **Customizable Shortcuts**: Record, clear, and reset shortcuts from Settings for the command palette, sidebar, terminal, repository tabs, page navigation, and commit workflow.
 - **Environment & Utilities**: Quick access from the bottom account menu to account management, batch repository switching, and settings (filtered Git credentials, SSH keys, and proxy configuration).
 
 ## Shortcuts
+
+All shortcuts can be changed in Settings → Keyboard Shortcuts.
 
 - `Ctrl+K`: Open Command Palette
 - ``Ctrl+` ``: Open the embedded terminal for the current repository

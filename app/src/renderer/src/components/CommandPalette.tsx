@@ -19,6 +19,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { Dialog, Input, Kbd } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { formatShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 import type { PageId } from '@/types/api'
 
 interface Command {
@@ -47,6 +48,7 @@ export function CommandPalette() {
   const repos = useAppStore((state) => state.repos)
   const selectRepo = useAppStore((state) => state.selectRepo)
   const activePage = useAppStore((state) => state.activePage)
+  const shortcuts = normalizeShortcuts(config?.settings.shortcuts)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
 
@@ -79,12 +81,18 @@ export function CommandPalette() {
         icon: Palette,
         run: navigate('theme')
       },
-      { id: 'terminal', label: t('terminalPageTitle'), icon: SquareTerminal, run: navigate('terminal') },
+      {
+        id: 'terminal',
+        label: t('terminalPageTitle'),
+        meta: formatShortcut(shortcuts.goTerminal),
+        icon: SquareTerminal,
+        run: navigate('terminal')
+      },
       { id: 'settings', label: t('palettePageSettings'), icon: Settings2, run: navigate('settings') },
       {
         id: 'toggle-sidebar',
         label: sidebarCollapsed ? t('paletteExpandSidebar') : t('paletteCollapseSidebar'),
-        meta: 'Ctrl+B',
+        meta: formatShortcut(shortcuts.toggleSidebar),
         icon: PanelLeft,
         run: () => {
           toggleSidebar()
@@ -94,7 +102,7 @@ export function CommandPalette() {
       {
         id: 'toggle-inspector',
         label: inspectorOpen ? t('paletteCloseInspector') : t('paletteOpenInspector'),
-        meta: 'Ctrl+Shift+B',
+        meta: formatShortcut(shortcuts.toggleInspector),
         icon: PanelRight,
         run: () => {
           setActivePage('workspace')

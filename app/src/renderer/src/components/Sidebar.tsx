@@ -24,6 +24,7 @@ import { useAppStore } from '@/store/app'
 import { translate, useI18n } from '@/lib/i18n'
 import type { Language, RepoInfo, Theme } from '@/types/api'
 import { cn, initials } from '@/lib/utils'
+import { formatShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 import { Tooltip } from '@/components/ui'
 
 const themeChoices: Array<{ id: Theme; labelKey: 'themeDark' | 'themeLight' | 'themeSepia'; icon: typeof Moon }> = [
@@ -72,6 +73,7 @@ export function Sidebar() {
   const setDefaultAccount = useAppStore((state) => state.setDefaultAccount)
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
   const loading = useAppStore((state) => state.loading)
+  const shortcuts = normalizeShortcuts(config?.settings.shortcuts)
 
   const [driveFilter, setDriveFilter] = useState<string>('all')
   const [collapsedDrives, setCollapsedDrives] = useState<Record<string, boolean>>({})
@@ -872,7 +874,9 @@ export function Sidebar() {
                 >
                   <Search className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1">{t('quickJump')}</span>
-                  <span className="text-[10px] text-[var(--faint)]">Ctrl+K</span>
+                  <span className="text-[10px] text-[var(--faint)]">
+                    {formatShortcut(shortcuts.commandPalette)}
+                  </span>
                 </button>
 
                 <div className="my-1 border-t border-[var(--border)]" />

@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useMemo, useRef, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
@@ -14,6 +14,7 @@ import { TerminalPage } from '@/pages/TerminalPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
+import { matchesShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 
 const pages = {
   accounts: AccountsPage,
@@ -79,6 +80,7 @@ export default function App() {
   const activePage = useAppStore((state) => state.activePage)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
+  const toggleInspector = useAppStore((state) => state.toggleInspector)
   const switchRepoTabByOffset = useAppStore((state) => state.switchRepoTabByOffset)
   const paletteOpen = useAppStore((state) => state.paletteOpen)
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
@@ -89,6 +91,10 @@ export default function App() {
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const refreshHistory = useAppStore((state) => state.refreshHistory)
   const didAutoScan = useRef(false)
+  const shortcuts = useMemo(
+    () => normalizeShortcuts(config?.settings.shortcuts),
+    [config?.settings.shortcuts]
+  )
 
   useEffect(() => {
     applyLanguage(getStoredLanguage())
@@ -132,47 +138,70 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const pageShortcuts: Array<[string, Parameters<typeof setActivePage>[0]]> = [
+      [shortcuts.goRepos, 'repos'],
+      [shortcuts.goWorkspace, 'workspace'],
+      [shortcuts.goAccounts, 'accounts'],
+      [shortcuts.goTheme, 'theme'],
+      [shortcuts.goSettings, 'settings'],
+      [shortcuts.goTerminal, 'terminal']
+    ]
     const handler = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
+      const target = event.target instanceof HTMLElement ? event.target : null
+      if (target?.closest('.xterm')) return
+      if (event.key === 'Escape' && paletteOpen) {
+        setPaletteOpen(false)
+        return
+      }
+      if (matchesShortcut(event, shortcuts.toggleSidebar)) {
         event.preventDefault()
         toggleSidebar()
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'PageUp') {
+      if (matchesShortcut(event, shortcuts.toggleInspector)) {
         event.preventDefault()
-        void switchRepoTabByOffset(-1)
+        toggleInspector()
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'PageDown') {
-        event.preventDefault()
-        void switchRepoTabByOffset(1)
-      }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === '[') {
-        event.preventDefault()
-        void switchRepoTabByOffset(-1)
-      }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === ']') {
-        event.preventDefault()
-        void switchRepoTabByOffset(1)
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (matchesShortcut(event, shortcuts.commandPalette)) {
         event.preventDefault()
         setPaletteOpen(true)
+        return
       }
-      if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
-      if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
+      if (matchesShortcut(event, shortcuts.openTerminal)) {
         event.preventDefault()
         setActivePage('terminal')
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && /^Digit[1-6]$/.test(event.code)) {
+      if (matchesShortcut(event, shortcuts.prevRepo) || matchesShortcut(event, shortcuts.prevRepoAlt)) {
         event.preventDefault()
-        const target = (
-          ['repos', 'workspace', 'accounts', 'theme', 'settings', 'terminal'] as const
-        )[Number(event.code.slice(-1)) - 1]
-        setActivePage(target)
+        void switchRepoTabByOffset(-1)
+        return
+      }
+      if (matchesShortcut(event, shortcuts.nextRepo) || matchesShortcut(event, shortcuts.nextRepoAlt)) {
+        event.preventDefault()
+        void switchRepoTabByOffset(1)
+        return
+      }
+      for (const [binding, page] of pageShortcuts) {
+        if (matchesShortcut(event, binding)) {
+          event.preventDefault()
+          setActivePage(page)
+          return
+        }
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [paletteOpen, setActivePage, setPaletteOpen, switchRepoTabByOffset, toggleSidebar])
+  }, [
+    paletteOpen,
+    setActivePage,
+    setPaletteOpen,
+    shortcuts,
+    switchRepoTabByOffset,
+    toggleInspector,
+    toggleSidebar
+  ])
 
   if (!config && loading.bootstrap) {
     return <BootScreen />

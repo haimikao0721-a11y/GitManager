@@ -63,6 +63,7 @@ struct Settings {
     std::string terminal = "wt";
     int terminalLimit = 4;
     int historyLimit = 2000;
+    json shortcuts = json::object();
     AppearanceSettings appearance;
     std::vector<ThemeCombo> themeCombos;
     json ToJson() const;

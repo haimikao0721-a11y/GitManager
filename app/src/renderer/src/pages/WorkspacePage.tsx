@@ -58,6 +58,7 @@ import { DiffView } from '@/components/DiffView'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
 import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
+import { matchesShortcut, normalizeShortcuts } from '@/lib/shortcuts'
 
 interface ConfirmState {
   title: string
@@ -72,6 +73,10 @@ export function WorkspacePage() {
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const config = useAppStore((state) => state.config)
+  const shortcuts = useMemo(
+    () => normalizeShortcuts(config?.settings.shortcuts),
+    [config?.settings.shortcuts]
+  )
   const status = useAppStore((state) => state.status)
   const branches = useAppStore((state) => state.branches)
   const stashes = useAppStore((state) => state.stashes)
@@ -252,16 +257,11 @@ export function WorkspacePage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'b') {
-        event.preventDefault()
-        toggleInspector()
-        return
-      }
       if (inspectedBranch && event.key === 'Escape' && !contextMenu) setInspectedBranch(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [contextMenu, inspectedBranch, toggleInspector])
+  }, [contextMenu, inspectedBranch])
 
   const localBranches = useMemo(() => branches.filter((branch) => branch.type === 'local'), [branches])
   const remoteBranches = useMemo(() => branches.filter((branch) => branch.type === 'remote'), [branches])
@@ -1208,7 +1208,7 @@ export function WorkspacePage() {
                         placeholder={t('commitPlaceholder')}
                         className="min-h-[68px] flex-1 resize-none"
                         onKeyDown={(event) => {
-                          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                          if (matchesShortcut(event, shortcuts.commit)) {
                             event.preventDefault()
                             submitCommit()
                           }

@@ -43,6 +43,8 @@ Content-Type: application/json
 
 配置 `settings.theme` 取值：`dark`（深色）、`light`（浅色）、`sepia`（护眼暖纸）。
 
+`settings.shortcuts` 为动作到按键组合的映射（例如 `{"toggleSidebar":"Ctrl+KeyB"}`），键名使用 `event.code`，空字符串表示禁用；前端会在读取时补齐默认值并处理冲突。
+
 账号字段：
 
 ```json
