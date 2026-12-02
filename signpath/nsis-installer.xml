@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the final NSIS installer.
+
+  The workflow uploads the installer as GitManager-x64-setup.exe (ASCII name)
+  so SignPath does not have to deal with the localized Tauri filename. The
+  signed file is renamed to the final release name after signing.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="GitManager-x64-setup.exe">
+      <authenticode-sign description="Git管理器 installer" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

@@ -61,3 +61,7 @@ The installer is written to
 `D:\dev\cargo-target\gitmanager-tauri-msvc\release\bundle\nsis\`.
 The Tauri bundle includes `dist/gitcore.exe` and `dist/web` as resources. The
 original `dist/启动.ps1` launcher remains unchanged.
+
+Signed releases are produced by `.github/workflows/release-windows.yml` using
+SignPath Foundation. See [`docs/code-signing.md`](../docs/code-signing.md) for
+the project setup and release flow.
