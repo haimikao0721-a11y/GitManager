@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Image as ImageIcon, Info, RotateCcw, SquareTerminal, Trash2, Upload } from 'lucide-react'
+import { Image as ImageIcon, Info, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import {
   DEFAULT_TERMINAL_APPEARANCE,
-  colorWithAlpha,
   normalizeTerminalAppearance,
   resolveTerminalTheme,
   terminalAppearanceIsDefault
 } from '@/lib/terminalAppearance'
-import { backgroundMediaUrl, normalizeHex } from '@/lib/appearance'
+import { normalizeHex, backgroundMediaUrl } from '@/lib/appearance'
 import { Button, Card, Field, Input, SectionTitle, Select, Tooltip } from '@/components/ui'
-import { cn } from '@/lib/utils'
 
 const FONT_OPTIONS = [
   {
@@ -184,7 +182,7 @@ function ColorControl({
   )
 }
 
-export function TerminalAppearanceSettings() {
+export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => void }) {
   const { language } = useI18n()
   const en = language === 'en'
   const config = useAppStore((state) => state.config)
@@ -285,52 +283,28 @@ export function TerminalAppearanceSettings() {
     })
   }
 
-  const previewStyle = {
-    backgroundColor: colorWithAlpha(
-      resolvedTheme.background || '#0f1013',
-      appearance.opacity / 100
-    ),
-    color: resolvedTheme.foreground,
-    fontFamily: appearance.fontFamily,
-    fontSize: appearance.fontSize,
-    lineHeight: appearance.lineHeight
-  }
-  const previewBackdrop = backgroundUrl
-    ? {
-        backgroundImage: `url("${backgroundUrl}")`,
-        backgroundSize: 'cover',
-        backgroundPosition: 'center',
-        backgroundRepeat: 'no-repeat'
-      }
-    : {
-        backgroundImage:
-          'linear-gradient(45deg, rgba(127,127,127,0.16) 25%, transparent 25%, transparent 75%, rgba(127,127,127,0.16) 75%), linear-gradient(45deg, rgba(127,127,127,0.16) 25%, transparent 25%, transparent 75%, rgba(127,127,127,0.16) 75%)',
-        backgroundSize: '12px 12px',
-        backgroundPosition: '0 0, 6px 6px'
-      }
-
   return (
     <Card className="p-4">
-      <SectionTitle
-        title={en ? 'Terminal Appearance' : '终端外观'}
-        action={
-          <Button size="sm" variant="ghost" disabled={isDefault} onClick={resetAll}>
-            <RotateCcw className="h-3.5 w-3.5" />
-            {en ? 'Reset' : '恢复默认'}
-          </Button>
-        }
-      />
+      <div onPointerDown={onPreview} onFocusCapture={onPreview}>
+        <SectionTitle
+          title={en ? 'Terminal Appearance' : '终端外观'}
+          action={
+            <Button size="sm" variant="ghost" disabled={isDefault} onClick={resetAll}>
+              <RotateCcw className="h-3.5 w-3.5" />
+              {en ? 'Reset' : '恢复默认'}
+            </Button>
+          }
+        />
 
-      <div className="mb-3 flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2 text-[11px] leading-4 text-[var(--muted)]">
-        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-        <span>
-          {en
-            ? 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.'
-            : '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。'}
-        </span>
-      </div>
+        <div className="mb-3 flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2 text-[11px] leading-4 text-[var(--muted)]">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
+          <span>
+            {en
+              ? 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.'
+              : '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。'}
+          </span>
+        </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
         <div className="space-y-3.5">
           <Field label={en ? 'Font family' : '字体'}>
             <>
@@ -499,45 +473,6 @@ export function TerminalAppearanceSettings() {
               className="hidden"
               onChange={(event) => void handleBackgroundFile(event)}
             />
-          </div>
-        </div>
-
-        <div className="min-w-0">
-          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
-            <SquareTerminal className="h-3 w-3" />
-            {en ? 'Preview' : '预览'}
-          </div>
-          <div className="overflow-hidden rounded-md border border-[var(--border)]">
-            <div className="flex h-6 items-center gap-2 border-b border-white/10 bg-black/20 px-2.5 text-[10px] text-white/60">
-              <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
-              <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
-              <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
-              <span className="ml-auto truncate">PowerShell</span>
-            </div>
-            <div style={previewBackdrop}>
-              <div className="max-h-[164px] min-h-[132px] overflow-hidden p-3" style={previewStyle}>
-                <div className="whitespace-pre-wrap break-all">
-                  <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span> git status
-                </div>
-                <div>On branch main</div>
-                <div>nothing to commit, working tree clean</div>
-                <div>
-                  <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span>{' '}
-                  <span
-                    className="inline-block h-[1em] w-[0.55em] align-text-bottom"
-                    style={{ backgroundColor: resolvedTheme.cursor }}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-[var(--faint)]">
-            <span className="code-font truncate">
-              {appearance.fontSize}px · {appearance.lineHeight}× · {appearance.opacity}%
-            </span>
-            <span className={cn('shrink-0', isDefault && 'text-[var(--muted)]')}>
-              {en ? 'Global · independent' : '全局 · 独立'}
-            </span>
           </div>
         </div>
       </div>
