@@ -70,6 +70,8 @@ jobs:
 
       - name: Build core, UI and portable dist
         shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
         run: python tools/pipeline/build.py --skip-tests
 
       - name: Build Tauri app and NSIS installer
