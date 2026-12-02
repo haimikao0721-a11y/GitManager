@@ -10,17 +10,46 @@ import {
   terminalAppearanceIsDefault
 } from '@/lib/terminalAppearance'
 import { backgroundMediaUrl, normalizeHex } from '@/lib/appearance'
-import { Button, Card, Field, Input, SectionTitle, Tooltip } from '@/components/ui'
+import { Button, Card, Field, Input, SectionTitle, Select, Tooltip } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
 const FONT_OPTIONS = [
-  "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
-  "'JetBrains Mono', Consolas, monospace",
-  'Consolas, monospace',
-  "'Fira Code', Consolas, monospace",
-  "'Sarasa Mono SC', 'Microsoft YaHei UI', monospace",
-  "'Cascadia Mono', Consolas, monospace"
+  {
+    label: 'OpenMono Nerd',
+    value: "'OpenMono Nerd', 'Microsoft YaHei UI', Consolas, monospace"
+  },
+  {
+    label: 'Cascadia Code',
+    value: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace"
+  },
+  {
+    label: 'Cascadia Mono',
+    value: "'Cascadia Mono', Consolas, monospace"
+  },
+  {
+    label: 'JetBrains Mono',
+    value: "'JetBrains Mono', Consolas, monospace"
+  },
+  {
+    label: 'Fira Code',
+    value: "'Fira Code', Consolas, monospace"
+  },
+  {
+    label: 'Consolas',
+    value: 'Consolas, monospace'
+  },
+  {
+    label: 'Sarasa Mono SC',
+    value: "'Sarasa Mono SC', 'Microsoft YaHei UI', monospace"
+  }
 ]
+
+const CUSTOM_FONT_OPTION = '__custom__'
+
+function primaryFontFamily(stack: string): string {
+  const first = (stack.split(',')[0] ?? '').trim()
+  return first.replace(/^['"]|['"]$/g, '').trim().toLowerCase()
+}
 
 function RangeRow({
   label,
@@ -172,7 +201,12 @@ export function TerminalAppearanceSettings() {
     [appearance, theme]
   )
   const isDefault = terminalAppearanceIsDefault(appearance)
+  const matchedFont = FONT_OPTIONS.find(
+    (option) =>
+      primaryFontFamily(option.value) === primaryFontFamily(appearance.fontFamily)
+  )
   const [fontDraft, setFontDraft] = useState(appearance.fontFamily)
+  const [customFont, setCustomFont] = useState(!matchedFont)
   const [uploadingBackground, setUploadingBackground] = useState(false)
   const backgroundInputRef = useRef<HTMLInputElement | null>(null)
   const backgroundUrl = useMemo(
@@ -182,6 +216,12 @@ export function TerminalAppearanceSettings() {
 
   useEffect(() => {
     setFontDraft(appearance.fontFamily)
+    setCustomFont(
+      !FONT_OPTIONS.some(
+        (option) =>
+          primaryFontFamily(option.value) === primaryFontFamily(appearance.fontFamily)
+      )
+    )
   }, [appearance.fontFamily])
 
   const commitFont = () => {
@@ -189,6 +229,21 @@ export function TerminalAppearanceSettings() {
     setFontDraft(next)
     if (next !== appearance.fontFamily) {
       void updateTerminalAppearance({ fontFamily: next })
+    }
+  }
+
+  const selectFont = (value: string) => {
+    if (value === CUSTOM_FONT_OPTION) {
+      setCustomFont(true)
+      setFontDraft(appearance.fontFamily)
+      return
+    }
+    const option = FONT_OPTIONS.find((item) => item.value === value)
+    if (!option) return
+    setCustomFont(false)
+    setFontDraft(option.value)
+    if (option.value !== appearance.fontFamily) {
+      void updateTerminalAppearance({ fontFamily: option.value })
     }
   }
 
@@ -279,22 +334,47 @@ export function TerminalAppearanceSettings() {
         <div className="space-y-3.5">
           <Field label={en ? 'Font family' : '字体'}>
             <>
-              <Input
-                list="terminal-font-family-options"
-                value={fontDraft}
-                onChange={(event) => setFontDraft(event.target.value)}
-                onBlur={commitFont}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur()
-                }}
-                placeholder={DEFAULT_TERMINAL_APPEARANCE.fontFamily}
-                className="code-font text-[11px]"
-              />
-              <datalist id="terminal-font-family-options">
-                {FONT_OPTIONS.map((font) => (
-                  <option key={font} value={font} />
+              <Select
+                value={
+                  customFont
+                    ? CUSTOM_FONT_OPTION
+                    : matchedFont?.value ?? CUSTOM_FONT_OPTION
+                }
+                onChange={(event) => selectFont(event.target.value)}
+                className="text-[12px]"
+                aria-label={en ? 'Font family' : '字体'}
+              >
+                {FONT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
                 ))}
-              </datalist>
+                <option value={CUSTOM_FONT_OPTION}>
+                  {en ? 'Custom…' : '自定义…'}
+                </option>
+              </Select>
+              {customFont ? (
+                <div className="mt-2 flex items-center gap-1.5">
+                  <Input
+                    value={fontDraft}
+                    onChange={(event) => setFontDraft(event.target.value)}
+                    onBlur={commitFont}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur()
+                    }}
+                    placeholder={DEFAULT_TERMINAL_APPEARANCE.fontFamily}
+                    className="code-font h-9 min-w-0 flex-1 text-[11px]"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="h-9 shrink-0"
+                    onClick={commitFont}
+                  >
+                    {en ? 'Apply' : '应用'}
+                  </Button>
+                </div>
+              ) : null}
             </>
           </Field>
 
