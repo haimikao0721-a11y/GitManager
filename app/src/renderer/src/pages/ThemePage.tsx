@@ -815,6 +815,9 @@ export function ThemePage() {
 
                 <div className="space-y-2">
                   <div className="text-[11px] font-medium text-[var(--muted)]">背景大小与位置</div>
+                  <div className="text-[10px] leading-4 text-[var(--faint)]">
+                    覆盖 / 拉伸模式下移动位置会自动放大，避免边缘露底。
+                  </div>
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
                     <SliderRow
                       label="背景缩放"
