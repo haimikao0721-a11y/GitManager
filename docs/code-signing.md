@@ -31,9 +31,15 @@ NSIS 卸载器由 Tauri 在打包时生成，目前没有单独送签。安装�
 - 项目的下载页面能说明功能和获取方式。
 - 没有恶意代码或专有组件。
 
-当前仓库已有 `v0.1.0-beta.3` 标签，但还没有 GitHub Release。申请前先创建
-一个公开 Release（可以是 pre-release），附上当前安装包或便携版 ZIP，并明确
-标注它是未签名版本。Release 页面就是申请时填写的下载页面。
+当前仓库已经有 `v0.1.0-beta.1`、`v0.1.0-beta.2`、`v0.1.0-beta.3` 的
+public pre-release，并且 `v0.1.0-beta.3` 附带了便携版 ZIP，已经满足
+“已经发布过”的条件。申请时的下载页面填写：
+
+<https://github.com/haimikao0721-a11y/GitManager/releases>
+
+以后申请新版本时，确保对应 tag 有公开 Release 即可。如果审核要求
+**Tauri 安装包本身**也已经发布，可以先创建一个 pre-release（例如
+`v0.1.0-beta.3-tauri.1`），附上当前未签名的 NSIS 安装包，再提交申请。
 
 然后：
 
@@ -84,6 +90,12 @@ NSIS 卸载器由 Tauri 在打包时生成，目前没有单独送签。安装�
 | `SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION_SLUG` | `nsis-installer` |
 
 工作流在构建前会检查这些值；缺少任意一项会直接失败，并提示缺少的名称。
+
+## 未签名构建检查
+
+在 SignPath 审核期间，可以先运行 **Build Windows (unsigned)** 工作流。它会
+用与签名发布相同的工具链构建核心、UI 和 NSIS 安装包，并把未签名安装包作为
+Actions artifact 上传，用于确认 CI 构建正常。
 
 ## 发布新版本
 
@@ -158,3 +170,5 @@ Get-AuthenticodeSignature '<安装目录>\gitcore.exe'
   签名后重新编译主程序。
 - 当前只发布 NSIS。以后如果增加 MSI，需要分别处理每种 bundle 的主程序
   签名和 updater 兼容性。
+- 这个流程只签 Tauri 安装包及其内部的 `gitmanager-tauri.exe` / `gitcore.exe`。
+  便携版 ZIP 和 Edge fallback 不在流程内，仍然是未签名文件。

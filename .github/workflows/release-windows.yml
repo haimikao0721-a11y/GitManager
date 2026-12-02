@@ -42,6 +42,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -114,6 +116,11 @@ jobs:
           }
           if ($tag -ne "v$version") {
             throw "Tag '$tag' does not match VERSION 'v$version'. Bump VERSION, tauri.conf.json, Cargo.toml and app/package.json first."
+          }
+
+          $tagCommit = git rev-list -n 1 $tag 2>$null
+          if ($LASTEXITCODE -eq 0 -and $tagCommit -ne $env:GITHUB_SHA) {
+            throw "Tag '$tag' points to $tagCommit, but this workflow is building $env:GITHUB_SHA."
           }
 
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
