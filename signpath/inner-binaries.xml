@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the two executables that must be signed
+  before the NSIS installer is packaged:
+  - gitmanager-tauri.exe (Tauri/WebView2 shell)
+  - gitcore.exe (C++ core sidecar)
+
+  Paste this into SignPath under the project's artifact configurations and use
+  the slug configured in SIGNPATH_INNER_ARTIFACT_CONFIGURATION_SLUG.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="gitmanager-tauri.exe">
+      <authenticode-sign description="Git管理器" />
+    </pe-file>
+    <pe-file path="gitcore.exe">
+      <authenticode-sign description="Git管理器 core" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

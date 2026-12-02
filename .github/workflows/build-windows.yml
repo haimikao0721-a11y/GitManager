@@ -1,0 +1,85 @@
+name: Build Windows (unsigned)
+
+# Unsigned build check. The signed release flow is
+# .github/workflows/release-windows.yml.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build NSIS installer
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Setup MSYS2 (MinGW g++)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Verify build toolchain
+        shell: pwsh
+        run: |
+          foreach ($tool in @('g++', 'cmake', 'ninja', 'rustc', 'cargo', 'python')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+              throw "Missing required tool: $tool"
+            }
+          }
+          g++ --version
+          cmake --version
+          ninja --version
+          rustc --version
+          cargo --version
+
+      - name: Build core, UI and portable dist
+        shell: pwsh
+        run: python tools/pipeline/build.py --skip-tests
+
+      - name: Build Tauri app and NSIS installer
+        shell: pwsh
+        run: pnpm dlx @tauri-apps/cli@2.13.0 build --ci --bundles nsis
+
+      - name: Upload unsigned installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
