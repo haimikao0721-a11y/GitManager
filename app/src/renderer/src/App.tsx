@@ -86,7 +86,6 @@ export default function App() {
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
   const bootstrap = useAppStore((state) => state.bootstrap)
   const scanRepos = useAppStore((state) => state.scanRepos)
-  const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const refreshHistory = useAppStore((state) => state.refreshHistory)
@@ -100,8 +99,8 @@ export default function App() {
   useEffect(() => {
     if (!config || didAutoScan.current) return
     didAutoScan.current = true
-    if (repos.length === 0) scanRepos()
-  }, [config, repos.length, scanRepos])
+    scanRepos()
+  }, [config, scanRepos])
 
   useEffect(() => {
     if (activePage === 'workspace' && selectedRepoPath) {

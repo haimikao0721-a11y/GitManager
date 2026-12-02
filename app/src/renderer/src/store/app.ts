@@ -153,7 +153,11 @@ function loadPersistedOpenRepos(): { openRepoPaths: string[]; selectedRepoPath: 
       : []
     const selectedRepoPath = typeof parsed.selectedRepoPath === 'string' ? parsed.selectedRepoPath : ''
     tabsClosedPreference = parsed.tabsClosed === true
-    return { openRepoPaths: [...new Set(openRepoPaths)], selectedRepoPath }
+    const uniqueOpen = [...new Set(openRepoPaths)]
+    if (selectedRepoPath && !uniqueOpen.includes(selectedRepoPath)) {
+      uniqueOpen.push(selectedRepoPath)
+    }
+    return { openRepoPaths: uniqueOpen, selectedRepoPath }
   } catch {
     tabsClosedPreference = false
     return { openRepoPaths: [], selectedRepoPath: '' }
@@ -171,6 +175,33 @@ function persistOpenRepos(
       OPEN_REPOS_STORAGE_KEY,
       JSON.stringify({ openRepoPaths, selectedRepoPath, tabsClosed })
     )
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+const REPOS_CACHE_KEY = 'gitmanager.repos.v1'
+
+function isCachedRepo(value: unknown): value is RepoInfo {
+  if (!value || typeof value !== 'object') return false
+  const repo = value as Partial<RepoInfo>
+  return typeof repo.path === 'string' && typeof repo.name === 'string'
+}
+
+function loadCachedRepos(): RepoInfo[] {
+  try {
+    const raw = window.localStorage.getItem(REPOS_CACHE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter(isCachedRepo) : []
+  } catch {
+    return []
+  }
+}
+
+function persistRepos(repos: RepoInfo[]): void {
+  try {
+    window.localStorage.setItem(REPOS_CACHE_KEY, JSON.stringify(repos))
   } catch {
     // Ignore storage quota or sandbox restrictions.
   }
@@ -456,6 +487,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   }
 
   const persistedRepos = loadPersistedOpenRepos()
+  const cachedRepos = loadCachedRepos()
 
   const snapshotCurrentRepo = (): Record<string, RepoWorkspaceSnapshot> => {
     const state = get()
@@ -481,7 +513,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     config: null,
     system: null,
     version: '0.1.0-beta.3',
-    repos: [],
+    repos: cachedRepos,
     openRepoPaths: persistedRepos.openRepoPaths,
     repoSnapshots: {},
     selectedRepoPath: persistedRepos.selectedRepoPath,
@@ -551,7 +583,13 @@ export const useAppStore = create<AppState>()((set, get) => {
           set({ activePage: 'repos' })
         } else {
           const first = get().repos[0]
-          if (!get().selectedRepoPath && first) set({ selectedRepoPath: first.path })
+          if (!get().selectedRepoPath && first) {
+            const nextTabs = get().openRepoPaths.includes(first.path)
+              ? get().openRepoPaths
+              : [...get().openRepoPaths, first.path]
+            set({ selectedRepoPath: first.path, openRepoPaths: nextTabs })
+            persistOpenRepos(nextTabs, first.path, false)
+          }
         }
       } catch (error) {
         set({ bootError: errorMessage(error) })
@@ -1001,6 +1039,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           'repos.scan',
           roots ? { roots } : {}
         )
+        persistRepos(result.repos)
         set((state) => {
           const keepClosed = tabsClosedPreference && state.openRepoPaths.length === 0
           const validPaths = new Set(result.repos.map((repo) => repo.path))
