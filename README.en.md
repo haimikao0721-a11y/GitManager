@@ -145,10 +145,10 @@ python tools/pipeline/build.py --skip-install --package
 
 The archive is written to `release\GitCore-v<version>-win-x64.zip` and excludes `dist\data`.
 
-### Windows installer and code signing
+### Windows installer and code signing (optional)
 
-The Tauri NSIS installer is built and signed by the `Release Windows (signed)`
-GitHub Actions workflow through SignPath Foundation. See
+The Tauri NSIS installer is built by the unsigned workflow. The SignPath signed
+release workflow is included but disabled by default. See
 [`docs/code-signing.md`](docs/code-signing.md) for setup and release steps.
 
 ## Project Layout

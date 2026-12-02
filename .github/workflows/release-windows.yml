@@ -34,6 +34,9 @@ permissions:
 jobs:
   release:
     name: Build, sign and release
+    # Disabled until SignPath is configured. Set the repository variable
+    # SIGNPATH_ENABLED=true when you are ready to use the signed release flow.
+    if: vars.SIGNPATH_ENABLED == 'true'
     runs-on: windows-latest
     env:
       CARGO_TERM_COLOR: always

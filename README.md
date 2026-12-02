@@ -145,11 +145,10 @@ python tools/pipeline/build.py --skip-install --package
 
 发布包会生成到 `release\GitCore-v<版本>-win-x64.zip`，不会包含 `dist\data` 用户数据。
 
-### Windows 安装包与代码签名
+### Windows 安装包与代码签名（预留）
 
-Tauri NSIS 安装包由 `Release Windows (signed)` GitHub Actions 工作流构建，
-并通过 SignPath Foundation 签名。申请和配置步骤见
-[`docs/code-signing.md`](docs/code-signing.md)。
+Tauri NSIS 安装包由未签名构建工作流生成；SignPath 签名发布工作流已经预留，
+默认关闭。启用和配置步骤见 [`docs/code-signing.md`](docs/code-signing.md)。
 
 ## 项目结构
 
