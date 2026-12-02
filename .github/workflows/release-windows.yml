@@ -158,6 +158,14 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/pipeline/build.py --skip-tests
 
+      - name: Check core version
+        shell: pwsh
+        run: |
+          $actual = (& core/build/gitcore.exe --version).Trim()
+          if ($actual -ne $env:RELEASE_VERSION) {
+            throw "Core reports '$actual' but VERSION is '$env:RELEASE_VERSION'. Run tools/pipeline/bump_version.py."
+          }
+
       - name: Build Tauri shell (no bundle)
         shell: pwsh
         run: pnpm dlx @tauri-apps/cli@2.13.0 build --no-bundle --ci
