@@ -15,6 +15,7 @@ import { TerminalPage } from '@/pages/TerminalPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
+import { toggleFullscreen } from '@/lib/fullscreen'
 
 const pages = {
   accounts: AccountsPage,
@@ -134,6 +135,11 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (event.key === 'F11') {
+        event.preventDefault()
+        void toggleFullscreen()
+        return
+      }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
         event.preventDefault()
         toggleSidebar()

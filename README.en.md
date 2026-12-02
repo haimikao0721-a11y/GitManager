@@ -94,6 +94,7 @@ On first launch:
 | `Ctrl+1` – `Ctrl+6` | Repositories / Workspace / Accounts / Appearance / Settings / Terminal |
 | `Ctrl+Enter` | Commit staged changes |
 | `Ctrl+S` | Save and stage in the conflict dialog |
+| `F11` | Enter / exit fullscreen |
 
 Shortcuts are fixed in this beta. Custom shortcut bindings are planned for a later release.
 
