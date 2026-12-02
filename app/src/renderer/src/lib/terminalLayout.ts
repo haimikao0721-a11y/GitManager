@@ -1,4 +1,5 @@
 export type TerminalSplitDirection = 'row' | 'column'
+export type TerminalDropZone = 'left' | 'right' | 'top' | 'bottom' | 'center'
 
 export type TerminalLayoutNode =
   | { type: 'leaf'; tabId: string }
@@ -64,6 +65,24 @@ export function splitTerminalLeaf(
   direction: TerminalSplitDirection,
   splitId: string
 ): TerminalLayoutNode {
+  return splitTerminalLeafAt(
+    node,
+    targetTabId,
+    newTabId,
+    direction,
+    false,
+    splitId
+  )
+}
+
+export function splitTerminalLeafAt(
+  node: TerminalLayoutNode,
+  targetTabId: string,
+  newTabId: string,
+  direction: TerminalSplitDirection,
+  newFirst: boolean,
+  splitId: string
+): TerminalLayoutNode {
   if (node.type === 'leaf') {
     if (node.tabId !== targetTabId) return node
     return {
@@ -71,18 +90,81 @@ export function splitTerminalLeaf(
       id: splitId,
       direction,
       ratio: 0.5,
-      first: node,
-      second: terminalLeaf(newTabId)
+      first: newFirst ? terminalLeaf(newTabId) : node,
+      second: newFirst ? node : terminalLeaf(newTabId)
     }
   }
 
-  const first = splitTerminalLeaf(node.first, targetTabId, newTabId, direction, splitId)
+  const first = splitTerminalLeafAt(
+    node.first,
+    targetTabId,
+    newTabId,
+    direction,
+    newFirst,
+    splitId
+  )
   if (first !== node.first) return { ...node, first }
 
-  const second = splitTerminalLeaf(node.second, targetTabId, newTabId, direction, splitId)
+  const second = splitTerminalLeafAt(
+    node.second,
+    targetTabId,
+    newTabId,
+    direction,
+    newFirst,
+    splitId
+  )
   if (second !== node.second) return { ...node, second }
 
   return node
+}
+
+export function swapTerminalLeaves(
+  node: TerminalLayoutNode,
+  firstTabId: string,
+  secondTabId: string
+): TerminalLayoutNode {
+  if (node.type === 'leaf') {
+    if (node.tabId === firstTabId) return terminalLeaf(secondTabId)
+    if (node.tabId === secondTabId) return terminalLeaf(firstTabId)
+    return node
+  }
+
+  const first = swapTerminalLeaves(node.first, firstTabId, secondTabId)
+  const second = swapTerminalLeaves(node.second, firstTabId, secondTabId)
+  if (first === node.first && second === node.second) return node
+  return { ...node, first, second }
+}
+
+export function moveTerminalLeaf(
+  node: TerminalLayoutNode,
+  sourceTabId: string,
+  targetTabId: string,
+  zone: TerminalDropZone,
+  splitId: string
+): TerminalLayoutNode {
+  if (sourceTabId === targetTabId) return node
+
+  const sourceVisible = terminalLayoutContains(node, sourceTabId)
+  if (zone === 'center') {
+    return sourceVisible
+      ? swapTerminalLeaves(node, sourceTabId, targetTabId)
+      : replaceTerminalLeaf(node, targetTabId, sourceTabId)
+  }
+
+  const direction: TerminalSplitDirection =
+    zone === 'left' || zone === 'right' ? 'row' : 'column'
+  const newFirst = zone === 'left' || zone === 'top'
+  const base = sourceVisible ? removeTerminalLeaf(node, sourceTabId) : node
+  if (!base) return node
+
+  return splitTerminalLeafAt(
+    base,
+    targetTabId,
+    sourceTabId,
+    direction,
+    newFirst,
+    splitId
+  )
 }
 
 export function replaceTerminalLeaf(

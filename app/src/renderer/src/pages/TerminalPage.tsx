@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Columns2,
   ExternalLink,
+  GripVertical,
   Plus,
   Rows2,
   SquareTerminal,
@@ -21,6 +22,7 @@ import {
 import {
   collectTerminalLeafIds,
   computeTerminalLayout,
+  moveTerminalLeaf,
   nextTerminalSplitId,
   removeTerminalLeaf,
   replaceTerminalLeaf,
@@ -29,7 +31,9 @@ import {
   terminalLeaf,
   updateTerminalSplitRatio,
   type TerminalDividerPlacement,
-  type TerminalLayoutNode
+  type TerminalDropZone,
+  type TerminalLayoutNode,
+  type TerminalLayoutRect
 } from '@/lib/terminalLayout'
 import { cn, shortPath } from '@/lib/utils'
 
@@ -39,6 +43,75 @@ const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalA
   { value: 'powershell', label: 'Windows PowerShell' },
   { value: 'cmd', label: 'cmd.exe' }
 ]
+
+const DROP_PREVIEW_CLASS: Record<TerminalDropZone, string> = {
+  left: 'left-0 top-0 h-full w-1/2',
+  right: 'right-0 top-0 h-full w-1/2',
+  top: 'left-0 top-0 h-1/2 w-full',
+  bottom: 'left-0 bottom-0 h-1/2 w-full',
+  center: 'inset-0'
+}
+
+function TerminalDropOverlay({
+  rect,
+  onDrop
+}: {
+  rect: TerminalLayoutRect
+  onDrop: (zone: TerminalDropZone) => void
+}) {
+  const [zone, setZone] = useState<TerminalDropZone | null>(null)
+
+  const detectZone = (event: React.DragEvent<HTMLDivElement>): TerminalDropZone => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const x = (event.clientX - bounds.left) / Math.max(1, bounds.width)
+    const y = (event.clientY - bounds.top) / Math.max(1, bounds.height)
+    if (x < 0.25) return 'left'
+    if (x > 0.75) return 'right'
+    if (y < 0.25) return 'top'
+    if (y > 0.75) return 'bottom'
+    return 'center'
+  }
+
+  return (
+    <div
+      className="absolute z-40 cursor-copy"
+      style={{
+        left: `${rect.left}%`,
+        top: `${rect.top}%`,
+        width: `${rect.width}%`,
+        height: `${rect.height}%`
+      }}
+      onDragOver={(event) => {
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        const next = detectZone(event)
+        if (next !== zone) setZone(next)
+      }}
+      onDragLeave={(event) => {
+        const related = event.relatedTarget as Node | null
+        if (!related || !event.currentTarget.contains(related)) setZone(null)
+      }}
+      onDrop={(event) => {
+        event.preventDefault()
+        const next = detectZone(event)
+        setZone(null)
+        onDrop(next)
+      }}
+    >
+      <div className="absolute inset-0 bg-black/10" />
+      {zone ? (
+        <div
+          className={cn(
+            'pointer-events-none absolute rounded-md border-2 border-[var(--accent)] bg-[var(--accent-soft)]',
+            DROP_PREVIEW_CLASS[zone]
+          )}
+        />
+      ) : (
+        <div className="pointer-events-none absolute inset-2 rounded-md border border-dashed border-[var(--border-strong)]" />
+      )}
+    </div>
+  )
+}
 
 export function TerminalPage({ active }: { active: boolean }) {
   const { t } = useI18n()
@@ -57,6 +130,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const [shell, setShell] = useState('auto')
   const [layout, setLayout] = useState<TerminalLayoutNode | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
   const autoCreatedRepos = useRef<Set<string>>(new Set())
   const cleanupDone = useRef(false)
   const layoutRef = useRef<HTMLDivElement | null>(null)
@@ -135,12 +209,14 @@ export function TerminalPage({ active }: { active: boolean }) {
   useEffect(() => {
     setLayout(null)
     setDragging(false)
+    setDraggingTabId(null)
   }, [selectedRepoPath])
 
   useEffect(() => {
     if (repoTabs.length === 0) {
       setLayout(null)
       setDragging(false)
+      setDraggingTabId(null)
     }
   }, [repoTabs.length])
 
@@ -220,6 +296,21 @@ export function TerminalPage({ active }: { active: boolean }) {
       const nextActive = remaining.includes(activeTab?.id ?? '') ? activeTab!.id : remaining[0]
       setActiveTerminal(repo.path, nextActive)
     }
+  }
+
+  const moveTerminalPane = (
+    sourceId: string,
+    targetId: string,
+    zone: TerminalDropZone
+  ) => {
+    if (!repo || sourceId === targetId) return
+    setLayout((current) =>
+      current
+        ? moveTerminalLeaf(current, sourceId, targetId, zone, nextTerminalSplitId())
+        : current
+    )
+    setActiveTerminal(repo.path, sourceId)
+    setDraggingTabId(null)
   }
 
   const startResize = (
@@ -396,10 +487,18 @@ export function TerminalPage({ active }: { active: boolean }) {
             >
               <button
                 type="button"
+                draggable
                 onClick={() => activateTerminal(tab.id)}
-                className="focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded-l-md px-2 text-[11px]"
-                title={`${tab.title} · ${tab.shell} · ${tab.cwd}`}
+                onDragStart={(event) => {
+                  setDraggingTabId(tab.id)
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('text/plain', tab.id)
+                }}
+                onDragEnd={() => setDraggingTabId(null)}
+                className="focus-ring group flex h-7 min-w-0 cursor-grab items-center gap-1.5 rounded-l-md px-2 text-[11px] active:cursor-grabbing"
+                title={`${tab.title} · ${tab.shell} · ${tab.cwd}\n${t('terminalDragHint')}`}
               >
+                <GripVertical className="h-3 w-3 shrink-0 text-[var(--faint)] opacity-50 transition-opacity group-hover:opacity-100" />
                 <span
                   className={cn(
                     'h-1.5 w-1.5 shrink-0 rounded-full',
@@ -500,6 +599,20 @@ export function TerminalPage({ active }: { active: boolean }) {
             />
           </div>
         ))}
+
+        {draggingTabId
+          ? layoutView?.leaves.map((leaf) => {
+              const sourceId = draggingTabId
+              if (!sourceId || leaf.tabId === sourceId) return null
+              return (
+                <TerminalDropOverlay
+                  key={`drop-${leaf.tabId}`}
+                  rect={leaf.rect}
+                  onDrop={(zone) => moveTerminalPane(sourceId, leaf.tabId, zone)}
+                />
+              )
+            })
+          : null}
 
         {repoTabs.length === 0 ? (
           <div className="absolute inset-0 flex items-center justify-center">
