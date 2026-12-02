@@ -298,7 +298,7 @@ export function TerminalAppearanceSettings() {
             </>
           </Field>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="space-y-3">
             <RangeRow
               label={en ? 'Global size' : '全局字号'}
               value={appearance.fontSize}
