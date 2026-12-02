@@ -55,6 +55,7 @@ import {
 } from '@/components/ui'
 import { HistoryView } from '@/components/HistoryView'
 import { DiffView } from '@/components/DiffView'
+import { RepoBar } from '@/components/RepoBar'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
 import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
@@ -581,6 +582,7 @@ export function WorkspacePage() {
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
+      <RepoBar />
       <div className="glass-surface flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div
