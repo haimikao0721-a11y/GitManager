@@ -73,7 +73,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 2. 双击解压目录中的 **`GitManager.cmd`**。
 3. 程序会启动本地核心，并打开 Edge 的 `Git管理器` 独立窗口。
 
-本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会调用 `dist\启动.ps1`。启动器不会额外拉起 `explorer.exe`，用于规避 `0xc0000142` 启动错误。
+本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会调用 `dist\start.ps1`。启动器不会额外拉起 `explorer.exe`，用于规避 `0xc0000142` 启动错误。如果快捷方式丢失，运行 `tools\pipeline\create_shortcut.ps1` 重建。
 
 首次启动后：
 
@@ -124,7 +124,7 @@ pnpm --dir app install
 python tools/pipeline/build.py
 ```
 
-生成的便携目录位于 `dist\`，可用 `dist\启动.ps1` 启动。
+生成的便携目录位于 `dist\`，可用 `dist\start.ps1` 启动。
 
 ### 单独构建
 

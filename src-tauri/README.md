@@ -7,7 +7,7 @@ stable fallback. The Tauri shell only replaces the desktop host:
 
 - starts the existing `gitcore.exe` with `--serve --no-open`
 - opens the existing React UI from the local core in a WebView2 window
-- debug builds reuse `dist/data`, matching `dist/启动.ps1`; installed builds
+- debug builds reuse `dist/data`, matching `dist/start.ps1`; installed builds
   use `%APPDATA%\GitAccountSwitcherV2`
 - reuses an already running core on the same runtime port
 - closes the shell when the core stops, and terminates a core it started when
@@ -60,7 +60,7 @@ pnpm dlx @tauri-apps/cli@2.13.0 build
 The installer is written to
 `D:\dev\cargo-target\gitmanager-tauri-msvc\release\bundle\nsis\`.
 The Tauri bundle includes `dist/gitcore.exe` and `dist/web` as resources. The
-original `dist/启动.ps1` launcher remains unchanged.
+original `dist/start.ps1` launcher remains unchanged.
 
 The optional signed release workflow is
 `.github/workflows/release-windows.yml`. It stays disabled until SignPath is
