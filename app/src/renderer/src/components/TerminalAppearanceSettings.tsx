@@ -280,7 +280,7 @@ export function TerminalAppearanceSettings() {
             <RangeRow
               label={en ? 'Terminal opacity' : '终端不透明度'}
               value={appearance.opacity}
-              min={0}
+              min={20}
               max={100}
               step={5}
               unit="%"

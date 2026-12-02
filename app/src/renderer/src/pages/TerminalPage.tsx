@@ -54,60 +54,37 @@ const DROP_PREVIEW_CLASS: Record<TerminalDropZone, string> = {
 
 function TerminalDropOverlay({
   rect,
-  onDrop
+  activeZone
 }: {
   rect: TerminalLayoutRect
-  onDrop: (zone: TerminalDropZone) => void
+  activeZone: TerminalDropZone | null
 }) {
-  const [zone, setZone] = useState<TerminalDropZone | null>(null)
-
-  const detectZone = (event: React.DragEvent<HTMLDivElement>): TerminalDropZone => {
-    const bounds = event.currentTarget.getBoundingClientRect()
-    const x = (event.clientX - bounds.left) / Math.max(1, bounds.width)
-    const y = (event.clientY - bounds.top) / Math.max(1, bounds.height)
-    if (x < 0.25) return 'left'
-    if (x > 0.75) return 'right'
-    if (y < 0.25) return 'top'
-    if (y > 0.75) return 'bottom'
-    return 'center'
-  }
-
   return (
     <div
-      className="absolute z-40 cursor-copy"
+      className="pointer-events-none absolute z-40"
       style={{
         left: `${rect.left}%`,
         top: `${rect.top}%`,
         width: `${rect.width}%`,
         height: `${rect.height}%`
       }}
-      onDragOver={(event) => {
-        event.preventDefault()
-        event.dataTransfer.dropEffect = 'move'
-        const next = detectZone(event)
-        if (next !== zone) setZone(next)
-      }}
-      onDragLeave={(event) => {
-        const related = event.relatedTarget as Node | null
-        if (!related || !event.currentTarget.contains(related)) setZone(null)
-      }}
-      onDrop={(event) => {
-        event.preventDefault()
-        const next = detectZone(event)
-        setZone(null)
-        onDrop(next)
-      }}
     >
-      <div className="absolute inset-0 bg-black/10" />
-      {zone ? (
+      <div className="absolute inset-0 bg-black/5" />
+      {activeZone ? (
         <div
           className={cn(
-            'pointer-events-none absolute rounded-md border-2 border-[var(--accent)] bg-[var(--accent-soft)]',
-            DROP_PREVIEW_CLASS[zone]
+            'absolute rounded-md border-2 border-[var(--accent)] bg-[var(--accent-soft)]',
+            DROP_PREVIEW_CLASS[activeZone]
           )}
         />
       ) : (
-        <div className="pointer-events-none absolute inset-2 rounded-md border border-dashed border-[var(--border-strong)]" />
+        <>
+          <div className="absolute inset-y-0 left-0 w-1/4 border-r border-dashed border-[var(--border-strong)]" />
+          <div className="absolute inset-y-0 right-0 w-1/4 border-l border-dashed border-[var(--border-strong)]" />
+          <div className="absolute left-1/4 top-0 h-1/4 w-1/2 border-b border-dashed border-[var(--border-strong)]" />
+          <div className="absolute bottom-0 left-1/4 h-1/4 w-1/2 border-t border-dashed border-[var(--border-strong)]" />
+          <div className="absolute left-1/4 top-1/4 h-1/2 w-1/2 rounded border border-dashed border-[var(--border-strong)]" />
+        </>
       )}
     </div>
   )
@@ -130,7 +107,10 @@ export function TerminalPage({ active }: { active: boolean }) {
   const [shell, setShell] = useState('auto')
   const [layout, setLayout] = useState<TerminalLayoutNode | null>(null)
   const [dragging, setDragging] = useState(false)
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
+  const [dragSourceId, setDragSourceId] = useState<string | null>(null)
+  const [dragHover, setDragHover] = useState<{ tabId: string; zone: TerminalDropZone } | null>(null)
+  const dragHoverRef = useRef<{ tabId: string; zone: TerminalDropZone } | null>(null)
+  const dragClickGuardRef = useRef(0)
   const autoCreatedRepos = useRef<Set<string>>(new Set())
   const cleanupDone = useRef(false)
   const layoutRef = useRef<HTMLDivElement | null>(null)
@@ -209,21 +189,39 @@ export function TerminalPage({ active }: { active: boolean }) {
   useEffect(() => {
     setLayout(null)
     setDragging(false)
-    setDraggingTabId(null)
+    setDragSourceId(null)
+    setDragHover(null)
+    dragHoverRef.current = null
   }, [selectedRepoPath])
 
   useEffect(() => {
     if (repoTabs.length === 0) {
       setLayout(null)
       setDragging(false)
-      setDraggingTabId(null)
+      setDragSourceId(null)
+      setDragHover(null)
+      dragHoverRef.current = null
     }
   }, [repoTabs.length])
 
   useEffect(() => {
     if (!activeTab) return
     setLayout((current) => current ?? terminalLeaf(activeTab.id))
-  }, [activeTab?.id])
+  }, [activeTab?.id, layout])
+
+  useEffect(() => {
+    const ids = new Set(repoTabs.map((tab) => tab.id))
+    setLayout((current) => {
+      if (!current) return current
+      const leaves = collectTerminalLeafIds(current)
+      if (leaves.every((id) => ids.has(id))) return current
+      let next: TerminalLayoutNode | null = current
+      for (const id of leaves) {
+        if (!ids.has(id) && next) next = removeTerminalLeaf(next, id)
+      }
+      return next
+    })
+  }, [repoTabs])
 
   useEffect(
     () => () => {
@@ -310,7 +308,98 @@ export function TerminalPage({ active }: { active: boolean }) {
         : current
     )
     setActiveTerminal(repo.path, sourceId)
-    setDraggingTabId(null)
+  }
+
+  const startTabDrag = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    tabId: string
+  ) => {
+    if (event.button !== 0) return
+    const startX = event.clientX
+    const startY = event.clientY
+    const pointerId = event.pointerId
+    let active = false
+    let frame = 0
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('blur', cleanup)
+      if (frame) window.cancelAnimationFrame(frame)
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+      setDragSourceId(null)
+      setDragHover(null)
+      dragHoverRef.current = null
+    }
+
+    const updateHover = (moveEvent: PointerEvent) => {
+      const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
+      const pane =
+        target instanceof Element
+          ? target.closest<HTMLElement>('[data-terminal-pane-id]')
+          : null
+      const targetId = pane?.dataset.terminalPaneId
+      if (!targetId || targetId === tabId) {
+        if (dragHoverRef.current) {
+          dragHoverRef.current = null
+          setDragHover(null)
+        }
+        return
+      }
+      const rect = pane.getBoundingClientRect()
+      const x = (moveEvent.clientX - rect.left) / Math.max(1, rect.width)
+      const y = (moveEvent.clientY - rect.top) / Math.max(1, rect.height)
+      const zone: TerminalDropZone =
+        x < 0.25
+          ? 'left'
+          : x > 0.75
+            ? 'right'
+            : y < 0.25
+              ? 'top'
+              : y > 0.75
+                ? 'bottom'
+                : 'center'
+      const next = { tabId: targetId, zone }
+      dragHoverRef.current = next
+      setDragHover(next)
+    }
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return
+      if (!active) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 6) {
+          return
+        }
+        active = true
+        setDragSourceId(tabId)
+        document.body.style.userSelect = 'none'
+        document.body.style.cursor = 'grabbing'
+        updateHover(moveEvent)
+        return
+      }
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        updateHover(moveEvent)
+      })
+    }
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return
+      const hover = dragHoverRef.current
+      if (active) {
+        dragClickGuardRef.current = Date.now()
+        if (hover) moveTerminalPane(tabId, hover.tabId, hover.zone)
+      }
+      cleanup()
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('blur', cleanup)
   }
 
   const startResize = (
@@ -323,24 +412,30 @@ export function TerminalPage({ active }: { active: boolean }) {
     event.stopPropagation()
     const rect = container.getBoundingClientRect()
     setDragging(true)
+    let frame = 0
 
     const onMove = (moveEvent: PointerEvent) => {
-      const ratio =
-        divider.direction === 'row'
-          ? (moveEvent.clientX -
-              rect.left -
-              (divider.area.left / 100) * rect.width) /
-            ((divider.area.width / 100) * rect.width)
-          : (moveEvent.clientY -
-              rect.top -
-              (divider.area.top / 100) * rect.height) /
-            ((divider.area.height / 100) * rect.height)
-      setLayout((current) =>
-        current ? updateTerminalSplitRatio(current, divider.id, ratio) : current
-      )
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        const ratio =
+          divider.direction === 'row'
+            ? (moveEvent.clientX -
+                rect.left -
+                (divider.area.left / 100) * rect.width) /
+              ((divider.area.width / 100) * rect.width)
+            : (moveEvent.clientY -
+                rect.top -
+                (divider.area.top / 100) * rect.height) /
+              ((divider.area.height / 100) * rect.height)
+        setLayout((current) =>
+          current ? updateTerminalSplitRatio(current, divider.id, ratio) : current
+        )
+      })
     }
 
     const cleanup = () => {
+      if (frame) window.cancelAnimationFrame(frame)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', cleanup)
       document.body.style.cursor = ''
@@ -487,14 +582,11 @@ export function TerminalPage({ active }: { active: boolean }) {
             >
               <button
                 type="button"
-                draggable
-                onClick={() => activateTerminal(tab.id)}
-                onDragStart={(event) => {
-                  setDraggingTabId(tab.id)
-                  event.dataTransfer.effectAllowed = 'move'
-                  event.dataTransfer.setData('text/plain', tab.id)
+                onClick={() => {
+                  if (Date.now() - dragClickGuardRef.current < 250) return
+                  activateTerminal(tab.id)
                 }}
-                onDragEnd={() => setDraggingTabId(null)}
+                onPointerDown={(event) => startTabDrag(event, tab.id)}
                 className="focus-ring group flex h-7 min-w-0 cursor-grab items-center gap-1.5 rounded-l-md px-2 text-[11px] active:cursor-grabbing"
                 title={`${tab.title} · ${tab.shell} · ${tab.cwd}\n${t('terminalDragHint')}`}
               >
@@ -600,15 +692,15 @@ export function TerminalPage({ active }: { active: boolean }) {
           </div>
         ))}
 
-        {draggingTabId
+        {dragSourceId
           ? layoutView?.leaves.map((leaf) => {
-              const sourceId = draggingTabId
+              const sourceId = dragSourceId
               if (!sourceId || leaf.tabId === sourceId) return null
               return (
                 <TerminalDropOverlay
                   key={`drop-${leaf.tabId}`}
                   rect={leaf.rect}
-                  onDrop={(zone) => moveTerminalPane(sourceId, leaf.tabId, zone)}
+                  activeZone={dragHover?.tabId === leaf.tabId ? dragHover.zone : null}
                 />
               )
             })

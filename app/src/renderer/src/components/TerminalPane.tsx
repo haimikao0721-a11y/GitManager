@@ -97,6 +97,7 @@ export function TerminalPane({
       if (rect.width <= 0 || rect.height <= 0) return
       try {
         fit.fit()
+        term.refresh(0, Math.max(0, term.rows - 1))
       } catch {
         // The element can be between layout passes while a tab is switching.
       }
@@ -221,6 +222,7 @@ export function TerminalPane({
 
   return (
     <div
+      data-terminal-pane-id={tab.id}
       className={cn(
         'terminal-transparent absolute',
         rect ? undefined : 'inset-0',
