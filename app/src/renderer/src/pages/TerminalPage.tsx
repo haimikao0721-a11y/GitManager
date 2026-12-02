@@ -669,15 +669,15 @@ export function TerminalPage({ active }: { active: boolean }) {
               divider.direction === 'row'
                 ? {
                     left: `calc(${divider.boundary}% - 3px)`,
-                    top: 0,
+                    top: `${divider.area.top}%`,
                     width: 6,
-                    height: '100%'
+                    height: `${divider.area.height}%`
                   }
                 : {
                     top: `calc(${divider.boundary}% - 3px)`,
-                    left: 0,
+                    left: `${divider.area.left}%`,
                     height: 6,
-                    width: '100%'
+                    width: `${divider.area.width}%`
                   }
             }
           >
