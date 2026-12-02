@@ -180,7 +180,7 @@ function createHttpApi(): ElectronApi {
         void run().catch((error) => {
           if (cancelled) return
           const message = error instanceof Error ? error.message : String(error)
-          if (message.includes('终端不存在')) {
+          if (message.includes('终端不存在') || message.includes('Terminal not found')) {
             handlers.onEnd?.()
             return
           }

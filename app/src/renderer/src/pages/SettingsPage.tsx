@@ -176,11 +176,10 @@ export function SettingsPage() {
         <div className="space-y-4">
           <Card className="p-4">
             <SectionTitle
-              title={language === 'en' ? 'General' : '常规设置'}
+              title={t('generalSection')}
               action={
                 <Button size="sm" variant="ghost" onClick={() => setActivePage('theme')}>
-                  <Palette className="h-3.5 w-3.5" />{' '}
-                  {language === 'en' ? 'Appearance' : '外观设置'}
+                  <Palette className="h-3.5 w-3.5" /> {t('appearanceSettingsBtn')}
                 </Button>
               }
             />

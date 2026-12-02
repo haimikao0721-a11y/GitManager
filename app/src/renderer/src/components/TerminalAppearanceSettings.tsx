@@ -156,8 +156,7 @@ function ColorControl({
 }
 
 export function TerminalAppearanceSettings() {
-  const { language } = useI18n()
-  const en = language === 'en'
+  const { t } = useI18n()
   const config = useAppStore((state) => state.config)
   const updateTerminalAppearance = useAppStore((state) => state.updateTerminalAppearance)
   const toast = useAppStore((state) => state.toast)
@@ -187,13 +186,7 @@ export function TerminalAppearanceSettings() {
 
   const resetAll = () => {
     void updateTerminalAppearance(DEFAULT_TERMINAL_APPEARANCE, { saveNow: true }).then(() => {
-      toast(
-        'success',
-        en ? 'Terminal appearance reset' : '终端外观已恢复默认',
-        en
-          ? 'Colors follow the current theme again.'
-          : '颜色重新跟随当前主题。'
-      )
+      toast('success', t('terminalAppearanceResetTitle'), t('terminalAppearanceResetDesc'))
     })
   }
 
@@ -217,27 +210,23 @@ export function TerminalAppearanceSettings() {
   return (
     <Card className="p-4">
       <SectionTitle
-        title={en ? 'Terminal Appearance' : '终端外观'}
+        title={t('terminalAppearanceTitle')}
         action={
           <Button size="sm" variant="ghost" disabled={isDefault} onClick={resetAll}>
             <RotateCcw className="h-3.5 w-3.5" />
-            {en ? 'Reset' : '恢复默认'}
+            {t('resetToDefault')}
           </Button>
         }
       />
 
       <div className="mb-3 flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2 text-[11px] leading-4 text-[var(--muted)]">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-        <span>
-          {en
-            ? 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.'
-            : '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。'}
-        </span>
+        <span>{t('terminalAppearanceNote')}</span>
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_330px]">
         <div className="space-y-3.5">
-          <Field label={en ? 'Font family' : '字体'}>
+          <Field label={t('terminalFontFamily')}>
             <>
               <Input
                 list="terminal-font-family-options"
@@ -260,7 +249,7 @@ export function TerminalAppearanceSettings() {
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             <RangeRow
-              label={en ? 'Global size' : '全局字号'}
+              label={t('terminalFontSize')}
               value={appearance.fontSize}
               min={12}
               max={48}
@@ -269,7 +258,7 @@ export function TerminalAppearanceSettings() {
               onChange={(fontSize) => void updateTerminalAppearance({ fontSize })}
             />
             <RangeRow
-              label={en ? 'Line height' : '行高'}
+              label={t('terminalLineHeight')}
               value={appearance.lineHeight}
               min={1}
               max={2}
@@ -278,7 +267,7 @@ export function TerminalAppearanceSettings() {
               onChange={(lineHeight) => void updateTerminalAppearance({ lineHeight })}
             />
             <RangeRow
-              label={en ? 'Terminal opacity' : '终端不透明度'}
+              label={t('terminalOpacity')}
               value={appearance.opacity}
               min={0}
               max={100}
@@ -290,35 +279,35 @@ export function TerminalAppearanceSettings() {
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <ColorControl
-              label={en ? 'Text color' : '字体颜色'}
+              label={t('terminalTextColor')}
               value={appearance.foreground}
               fallback={resolvedTheme.foreground ?? '#d4d7dd'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(foreground) => void updateTerminalAppearance({ foreground })}
             />
             <ColorControl
-              label={en ? 'Background' : '终端背景'}
+              label={t('terminalBgColor')}
               value={appearance.background}
               fallback={resolvedTheme.background ?? '#0f1013'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(background) => void updateTerminalAppearance({ background })}
             />
             <ColorControl
-              label={en ? 'Cursor' : '光标颜色'}
+              label={t('terminalCursorColor')}
               value={appearance.cursor}
               fallback={resolvedTheme.cursor ?? '#f3f4f6'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(cursor) => void updateTerminalAppearance({ cursor })}
             />
             <ColorControl
-              label={en ? 'Selection' : '选中背景'}
+              label={t('terminalSelectionColor')}
               value={appearance.selectionBackground}
               fallback={resolvedTheme.selectionBackground ?? '#3e424d'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(selectionBackground) =>
                 void updateTerminalAppearance({ selectionBackground })
               }
@@ -329,7 +318,7 @@ export function TerminalAppearanceSettings() {
         <div className="min-w-0">
           <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
             <SquareTerminal className="h-3 w-3" />
-            {en ? 'Preview' : '预览'}
+            {t('terminalPreviewLabel')}
           </div>
           <div className="overflow-hidden rounded-md border border-[var(--border)]">
             <div className="flex h-6 items-center gap-2 border-b border-white/10 bg-black/20 px-2.5 text-[10px] text-white/60">
@@ -360,7 +349,7 @@ export function TerminalAppearanceSettings() {
               {appearance.fontSize}px · {appearance.lineHeight}× · {appearance.opacity}%
             </span>
             <span className={cn('shrink-0', isDefault && 'text-[var(--muted)]')}>
-              {en ? 'Global · independent' : '全局 · 独立'}
+              {t('terminalGlobalIndependent')}
             </span>
           </div>
         </div>

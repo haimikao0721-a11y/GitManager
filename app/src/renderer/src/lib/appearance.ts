@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import type { MessageKey } from '@/lib/i18n'
 import type { AppearanceSettings, BackgroundFit, Theme } from '@/types/api'
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
@@ -104,7 +105,7 @@ const BASE_THEME_TOKENS: Record<Theme, BaseThemeTokens> = {
 
 export interface BackgroundPreset {
   id: string
-  label: string
+  labelKey: MessageKey
   tone: 'dark' | 'light' | 'neutral'
   preview: string
   backgroundImage: string
@@ -114,14 +115,14 @@ export interface BackgroundPreset {
 export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   {
     id: '',
-    label: '无底图',
+    labelKey: 'bgPresetNone',
     tone: 'neutral',
     preview: 'linear-gradient(135deg, var(--panel-soft), var(--panel))',
     backgroundImage: 'none'
   },
   {
     id: 'preset:aurora',
-    label: '极光幻彩',
+    labelKey: 'bgPresetAurora',
     tone: 'dark',
     preview:
       'radial-gradient(circle at 18% 22%, rgba(56,189,248,0.65), transparent 52%), radial-gradient(circle at 82% 28%, rgba(168,85,247,0.62), transparent 54%), radial-gradient(circle at 50% 85%, rgba(16,185,129,0.48), transparent 55%), #0c1220',
@@ -130,7 +131,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   },
   {
     id: 'preset:ocean',
-    label: '深海微光',
+    labelKey: 'bgPresetOcean',
     tone: 'dark',
     preview:
       'radial-gradient(circle at 20% 80%, rgba(14,165,233,0.6), transparent 55%), radial-gradient(circle at 85% 20%, rgba(37,99,235,0.65), transparent 55%), #081224',
@@ -139,7 +140,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   },
   {
     id: 'preset:sunset',
-    label: '落日余晖',
+    labelKey: 'bgPresetSunset',
     tone: 'dark',
     preview:
       'radial-gradient(circle at 25% 25%, rgba(251,146,60,0.65), transparent 55%), radial-gradient(circle at 80% 75%, rgba(244,63,94,0.6), transparent 55%), #1e131a',
@@ -148,7 +149,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   },
   {
     id: 'preset:sakura',
-    label: '樱落柔光',
+    labelKey: 'bgPresetSakura',
     tone: 'light',
     preview:
       'radial-gradient(circle at 22% 24%, rgba(244,114,182,0.55), transparent 52%), radial-gradient(circle at 80% 78%, rgba(251,191,36,0.42), transparent 54%), #fdf2f8',
@@ -157,7 +158,7 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
   },
   {
     id: 'preset:grid',
-    label: '几何网格',
+    labelKey: 'bgPresetGrid',
     tone: 'neutral',
     preview:
       'linear-gradient(rgba(148,163,184,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.22) 1px, transparent 1px), #111622',
@@ -168,25 +169,25 @@ export const BACKGROUND_PRESETS: BackgroundPreset[] = [
 ]
 
 export interface AccentPreset {
-  label: string
+  labelKey: MessageKey
   color: string
 }
 
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { label: '主题默认', color: '' },
-  { label: '天空蓝', color: '#3b82f6' },
-  { label: '青碧蓝', color: '#06b6d4' },
-  { label: '翡翠绿', color: '#10b981' },
-  { label: '琥珀金', color: '#f59e0b' },
-  { label: '玫瑰红', color: '#f43f5e' },
-  { label: '极光紫', color: '#8b5cf6' },
-  { label: '樱花粉', color: '#ec4899' }
+  { labelKey: 'accentDefault', color: '' },
+  { labelKey: 'accentSky', color: '#3b82f6' },
+  { labelKey: 'accentCyan', color: '#06b6d4' },
+  { labelKey: 'accentEmerald', color: '#10b981' },
+  { labelKey: 'accentAmber', color: '#f59e0b' },
+  { labelKey: 'accentRose', color: '#f43f5e' },
+  { labelKey: 'accentViolet', color: '#8b5cf6' },
+  { labelKey: 'accentPink', color: '#ec4899' }
 ]
 
 export interface ThemeSchemePreset {
   id: string
-  name: string
-  description: string
+  nameKey: MessageKey
+  descriptionKey: MessageKey
   theme: Theme
   appearance: Partial<AppearanceSettings>
 }
@@ -194,15 +195,15 @@ export interface ThemeSchemePreset {
 export const THEME_SCHEMES: ThemeSchemePreset[] = [
   {
     id: 'default-dark',
-    name: '经典极简',
-    description: '高对比中性暗色',
+    nameKey: 'schemeClassicName',
+    descriptionKey: 'schemeClassicDesc',
     theme: 'dark',
     appearance: { ...DEFAULT_APPEARANCE }
   },
   {
     id: 'aurora-glass',
-    name: '极光毛玻璃',
-    description: '幻彩底图与通透磨砂',
+    nameKey: 'schemeAuroraName',
+    descriptionKey: 'schemeAuroraDesc',
     theme: 'dark',
     appearance: {
       backgroundImage: 'preset:aurora',
@@ -222,8 +223,8 @@ export const THEME_SCHEMES: ThemeSchemePreset[] = [
   },
   {
     id: 'ocean-night',
-    name: '深海幽蓝',
-    description: '蓝青冷色调与沉浸微光',
+    nameKey: 'schemeOceanName',
+    descriptionKey: 'schemeOceanDesc',
     theme: 'dark',
     appearance: {
       backgroundImage: 'preset:ocean',
@@ -243,8 +244,8 @@ export const THEME_SCHEMES: ThemeSchemePreset[] = [
   },
   {
     id: 'amber-noir',
-    name: '黑金质感',
-    description: '温暖琥珀主色配暗金底纹',
+    nameKey: 'schemeAmberName',
+    descriptionKey: 'schemeAmberDesc',
     theme: 'dark',
     appearance: {
       backgroundImage: 'preset:sunset',
@@ -264,8 +265,8 @@ export const THEME_SCHEMES: ThemeSchemePreset[] = [
   },
   {
     id: 'sakura-light',
-    name: '樱落浅玻',
-    description: '清透浅色磨砂配柔粉光晕',
+    nameKey: 'schemeSakuraName',
+    descriptionKey: 'schemeSakuraDesc',
     theme: 'light',
     appearance: {
       backgroundImage: 'preset:sakura',
@@ -285,8 +286,8 @@ export const THEME_SCHEMES: ThemeSchemePreset[] = [
   },
   {
     id: 'sepia-warm',
-    name: '温润纸感',
-    description: '柔和暖米护眼配色',
+    nameKey: 'schemeSepiaName',
+    descriptionKey: 'schemeSepiaDesc',
     theme: 'sepia',
     appearance: {
       backgroundImage: '',

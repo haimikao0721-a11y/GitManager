@@ -314,12 +314,12 @@ export function Sidebar() {
             </Tooltip>
 
             <Tooltip
-              content={language === 'en' ? 'Appearance & Preview' : '外观设置与预览'}
+              content={t('appearanceAndPreview')}
               side="right"
             >
               <button
                 type="button"
-                aria-label={language === 'en' ? 'Appearance' : '外观'}
+                aria-label={t('appearanceTitle')}
                 onClick={() => setActivePage('theme')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -400,7 +400,7 @@ export function Sidebar() {
                 onClick={() => updateSettings({ language: nextLanguage })}
                 className="focus-ring flex h-7 w-full items-center justify-center rounded-md border border-[var(--border)] bg-[var(--panel)] text-[10px] font-semibold text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
               >
-                {language === 'en' ? 'EN' : '中'}
+                {t('langSwitchCompact')}
               </button>
             </Tooltip>
           </div>
@@ -735,12 +735,12 @@ export function Sidebar() {
                     onClick={() => updateSettings({ language: nextLanguage })}
                     className="focus-ring flex h-7 shrink-0 items-center whitespace-nowrap rounded-md border border-[var(--border)] bg-[var(--panel)] px-2 text-[10.5px] font-medium text-[var(--muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-strong)]"
                   >
-                    {language === 'en' ? 'EN' : '中文'}
+                    {t('langSwitchShort')}
                   </button>
                 </Tooltip>
               </div>
 
-              <Tooltip content={language === 'en' ? 'Appearance & Preview' : '打开外观设置与预览'}>
+              <Tooltip content={t('openAppearanceAndPreview')}>
                 <button
                   type="button"
                   onClick={() => setActivePage('theme')}
@@ -752,7 +752,7 @@ export function Sidebar() {
                   )}
                 >
                   <Palette className="h-3 w-3" />
-                  <span>{language === 'en' ? 'Style' : '外观'}</span>
+                  <span>{t('appearanceShort')}</span>
                 </button>
               </Tooltip>
             </div>
@@ -893,9 +893,7 @@ export function Sidebar() {
                   )}
                 >
                   <Palette className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
-                  <span className="min-w-0 flex-1">
-                    {language === 'en' ? 'Appearance & Preview' : '外观设置与预览'}
-                  </span>
+                  <span className="min-w-0 flex-1">{t('appearanceAndPreview')}</span>
                 </button>
 
                 <button

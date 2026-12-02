@@ -21,6 +21,7 @@ import {
   Wand2
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
+import { useI18n, type MessageKey } from '@/lib/i18n'
 import type { BackgroundFit, Theme } from '@/types/api'
 import {
   ACCENT_PRESETS,
@@ -43,17 +44,22 @@ import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/u
 import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 import { cn } from '@/lib/utils'
 
-const THEME_OPTIONS: Array<{ id: Theme; label: string; desc: string; icon: typeof Moon }> = [
-  { id: 'dark', label: '深色', desc: '高对比中性暗色', icon: Moon },
-  { id: 'light', label: '浅色', desc: '清爽高亮日间模式', icon: Sun },
-  { id: 'sepia', label: '护眼', desc: '柔和暖米纸感', icon: Leaf }
+const THEME_OPTIONS: Array<{
+  id: Theme
+  labelKey: MessageKey
+  descKey: MessageKey
+  icon: typeof Moon
+}> = [
+  { id: 'dark', labelKey: 'themeDark', descKey: 'themeDarkDesc', icon: Moon },
+  { id: 'light', labelKey: 'themeLight', descKey: 'themeLightDesc', icon: Sun },
+  { id: 'sepia', labelKey: 'themeSepia', descKey: 'themeSepiaDesc', icon: Leaf }
 ]
 
-const FIT_OPTIONS: Array<{ id: BackgroundFit; label: string }> = [
-  { id: 'cover', label: '铺满裁剪' },
-  { id: 'contain', label: '完整适应' },
-  { id: 'fill', label: '拉伸填充' },
-  { id: 'tile', label: '平铺纹理' }
+const FIT_OPTIONS: Array<{ id: BackgroundFit; labelKey: MessageKey }> = [
+  { id: 'cover', labelKey: 'bgFitCover' },
+  { id: 'contain', labelKey: 'bgFitContain' },
+  { id: 'fill', labelKey: 'bgFitFill' },
+  { id: 'tile', labelKey: 'bgFitTile' }
 ]
 
 const EMBED_PROVIDER_LABELS: Record<BackgroundEmbedProvider, string> = {
@@ -113,15 +119,16 @@ function ColorFieldRow({
   label,
   value,
   fallbackHex,
-  placeholder = '跟随当前主题',
+  placeholder,
   onChange
 }: ColorFieldRowProps) {
+  const { t } = useI18n()
   const pickerValue = normalizeHex(value) || fallbackHex
   return (
     <Field label={label}>
       <div className="flex items-center gap-1.5">
         <label
-          title="点击拾色器"
+          title={t('clickColorPicker')}
           className="relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-[var(--border)] bg-[var(--panel-soft)]"
         >
           <span
@@ -138,7 +145,7 @@ function ColorFieldRow({
         </label>
         <Input
           value={value}
-          placeholder={placeholder}
+          placeholder={placeholder ?? t('followCurrentTheme')}
           onChange={(event) => {
             const raw = event.target.value.trim()
             if (!raw) {
@@ -151,8 +158,8 @@ function ColorFieldRow({
           className="code-font flex-1"
         />
         {value ? (
-          <Button size="sm" variant="ghost" title="恢复默认" onClick={() => onChange('', true)}>
-            重置
+          <Button size="sm" variant="ghost" title={t('resetToDefault')} onClick={() => onChange('', true)}>
+            {t('resetShort')}
           </Button>
         ) : null}
       </div>
@@ -161,6 +168,7 @@ function ColorFieldRow({
 }
 
 export function ThemePage() {
+  const { t } = useI18n()
   const config = useAppStore((state) => state.config)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const switchBaseTheme = useAppStore((state) => state.switchBaseTheme)
@@ -204,22 +212,25 @@ export function ThemePage() {
     )
   }, [appearance.backgroundImage])
 
+  const matchedBgPreset = BACKGROUND_PRESETS.find((item) => item.id === appearance.backgroundImage)
   const currentBgLabel = !hasAnyBackground
-    ? '无背景'
+    ? t('bgNoImage')
     : hasCustomBackground
       ? currentBackgroundKind === 'video'
-        ? '自定义视频'
+        ? t('bgCustomVideo')
         : currentBackgroundKind === 'web'
-          ? '网页动态壁纸'
-          : '自定义底图'
-      : BACKGROUND_PRESETS.find((item) => item.id === appearance.backgroundImage)?.label ?? '内置背景'
+          ? t('bgWebWallpaper')
+          : t('bgCustomImage')
+      : matchedBgPreset
+        ? t(matchedBgPreset.labelKey)
+        : t('bgBuiltinFallback')
 
   const fallbackTokens =
     theme === 'light'
-      ? { bg: '#f5f5f7', panel: '#ffffff', text: '#2c3038', border: '#e4e6eb', accent: '#3b82f6' }
+      ? { bg: '#f5f5f7', panel: '#ffffff', text: '#2c3038', border: '#e4e6eb', accent: '#18191c' }
       : theme === 'sepia'
-        ? { bg: '#f1ece1', panel: '#f8f4ec', text: '#383128', border: '#ddd4c1', accent: '#b45309' }
-        : { bg: '#0f1013', panel: '#191b20', text: '#d4d7dd', border: '#2c2f37', accent: '#3b82f6' }
+        ? { bg: '#f1ece1', panel: '#f8f4ec', text: '#383128', border: '#ddd4c1', accent: '#423528' }
+        : { bg: '#0f1013', panel: '#191b20', text: '#d4d7dd', border: '#2c2f37', accent: '#eceef2' }
 
   const activeScheme = THEME_SCHEMES.find(
     (scheme) =>
@@ -229,12 +240,12 @@ export function ThemePage() {
       appearance.customPaletteEnabled === Boolean(scheme.appearance.customPaletteEnabled)
   )
 
-  const themeLabel = THEME_OPTIONS.find((item) => item.id === theme)?.label ?? '深色'
+  const themeLabel = t(THEME_OPTIONS.find((item) => item.id === theme)?.labelKey ?? 'themeDark')
   const modeSummary = activeScheme
-    ? `方案 · ${activeScheme.name}`
+    ? t('modeSummaryScheme', { name: t(activeScheme.nameKey) })
     : appearance.customPaletteEnabled
-      ? `${themeLabel} · 自定义色板`
-      : `${themeLabel} · 标准模式`
+      ? t('modeSummaryCustomPalette', { theme: themeLabel })
+      : t('modeSummaryStandard', { theme: themeLabel })
 
   const handleNativePick = async () => {
     setPicking(true)
@@ -244,7 +255,7 @@ export function ThemePage() {
         await setBackgroundFromPath(picked)
       }
     } catch (error) {
-      toast('error', '打开媒体选择框失败', error instanceof Error ? error.message : String(error))
+      toast('error', t('pickMediaFailed'), error instanceof Error ? error.message : String(error))
     } finally {
       setPicking(false)
     }
@@ -257,11 +268,7 @@ export function ThemePage() {
       file.type.startsWith('video/') ||
       /\.(png|jpe?g|webp|avif|gif|bmp|svg|mp4|m4v|webm|ogv|ogg)$/i.test(file.name)
     if (!allowedFile) {
-      toast(
-        'error',
-        '请选择图片或视频文件',
-        '支持 PNG、JPG、WebP、AVIF、GIF、SVG、BMP、MP4、WebM、OGV 格式'
-      )
+      toast('error', t('invalidMediaFileTitle'), t('invalidMediaFileDesc'))
       return
     }
     await uploadBackgroundFile(file)
@@ -282,19 +289,15 @@ export function ThemePage() {
     try {
       parsed = new URL(value)
     } catch {
-      toast('error', '背景 URL 格式不正确')
+      toast('error', t('bgUrlInvalid'))
       return
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      toast('error', '背景 URL 仅支持 http / https')
+      toast('error', t('bgUrlHttpOnly'))
       return
     }
     if (isTwitterUrl(value) && !isSocialStatusUrl(value)) {
-      toast(
-        'error',
-        '请使用 X/Twitter 帖子链接',
-        '链接需要包含 /status/<帖子 ID>，例如 https://x.com/user/status/123'
-      )
+      toast('error', t('twitterPostRequiredTitle'), t('twitterPostRequiredDesc'))
       return
     }
     setResolvingUrl(true)
@@ -310,15 +313,11 @@ export function ThemePage() {
       await updateAppearance({ backgroundImage: resolvedUrl }, { saveNow: true })
       toast(
         'success',
-        social ? '已解析并应用帖子媒体' : '动态壁纸已应用',
+        social ? t('socialMediaApplied') : t('dynamicWallpaperApplied'),
         social ? title.slice(0, 100) : undefined
       )
     } catch (error) {
-      toast(
-        'error',
-        '无法导入该链接',
-        error instanceof Error ? error.message : String(error)
-      )
+      toast('error', t('importUrlFailed'), error instanceof Error ? error.message : String(error))
     } finally {
       setResolvingUrl(false)
     }
@@ -328,18 +327,18 @@ export function ThemePage() {
     ? resolveBackgroundEmbed(backgroundUrlDraft)
     : null
   const backgroundUrlHint = !backgroundUrlDraft.trim()
-    ? '支持图片/GIF、视频直链、X/Twitter 帖子、Instagram/TikTok/YouTube/Vimeo/Bilibili 链接和可嵌入网页'
+    ? t('bgUrlHintDefault')
     : isSocialStatusUrl(backgroundUrlDraft)
-      ? 'X/Twitter 帖子：会自动解析为帖子内的 GIF/视频；解析服务由第三方提供'
+      ? t('bgUrlHintTwitterPost')
       : isTwitterUrl(backgroundUrlDraft)
-        ? '这是 X/Twitter 页面；请使用具体帖子链接（包含 /status/...）'
+        ? t('bgUrlHintTwitterNeedPost')
         : backgroundKind(backgroundUrlDraft) === 'video'
-          ? '检测为视频直链，将静音循环播放'
+          ? t('bgUrlHintVideo')
           : backgroundKind(backgroundUrlDraft) === 'image'
-            ? '检测为图片/GIF 直链'
+            ? t('bgUrlHintImage')
             : backgroundEmbed?.provider
-              ? `检测为 ${EMBED_PROVIDER_LABELS[backgroundEmbed.provider]} 链接，将使用内嵌播放器；部分内容可能要求登录`
-              : '检测为网页壁纸；目标网站必须允许 iframe 嵌入，否则不会显示'
+              ? t('bgUrlHintEmbed', { provider: EMBED_PROVIDER_LABELS[backgroundEmbed.provider] })
+              : t('bgUrlHintIframe')
 
   const handleAutoMatchFromBackground = async () => {
     if (!appearance.backgroundImage) return
@@ -347,7 +346,7 @@ export function ThemePage() {
     try {
       const suggestion = await extractThemeSuggestionFromBackground(appearance.backgroundImage)
       if (!suggestion) {
-        toast('error', '无法分析当前底图配色')
+        toast('error', t('extractColorsFailed'))
         return
       }
       await applyThemeScheme(
@@ -384,36 +383,33 @@ export function ThemePage() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-[var(--text-strong)]">
-                外观
+                {t('appearanceTitle')}
               </h1>
               <span className="rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 {modeSummary}
               </span>
             </div>
-            <p className="mt-1 text-xs text-[var(--muted)]">
-              统一管理基础主题、预设视觉方案、动态背景、毛玻璃通透度与终端外观，支持实时预览。
-            </p>
+            <p className="mt-1 text-xs text-[var(--muted)]">{t('themePageDesc')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="ghost" onClick={() => setActivePage('settings')}>
-              <Settings2 className="h-3.5 w-3.5" /> 系统设置
+              <Settings2 className="h-3.5 w-3.5" /> {t('systemSettingsBtn')}
             </Button>
             <Button size="sm" variant="secondary" onClick={() => void resetAppearance()}>
-              <RotateCcw className="h-3.5 w-3.5" /> 恢复默认主题
+              <RotateCcw className="h-3.5 w-3.5" /> {t('resetDefaultThemeBtn')}
             </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
-          {/* 左侧：独立主题配置 */}
           <div className="space-y-4">
-            {/* 1. 基础主题与预设搭配（可自由与当前底图组合） */}
             <Card className="p-4">
               <SectionTitle
-                title="背景 × 主题自由组合"
+                title={t('bgThemeComboTitle')}
                 action={
                   <span className="text-[11px] text-[var(--muted)]">
-                    当前组合：<strong className="text-[var(--text-strong)]">{currentBgLabel}</strong> ×{' '}
+                    {t('currentComboPrefix')}
+                    <strong className="text-[var(--text-strong)]">{currentBgLabel}</strong> ×{' '}
                     <strong className="text-[var(--text-strong)]">{themeLabel}</strong>
                   </span>
                 }
@@ -423,22 +419,20 @@ export function ThemePage() {
                 <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-2 text-xs">
                   <div className="flex items-center gap-2 text-[var(--text-strong)]">
                     <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-                    <span>
-                      当前启用了自定义色板并覆盖了基础配色；点击下方「深色 / 浅色 / 护眼」将自动切回标准主题，且会保留你当前的背景底图。
-                    </span>
+                    <span>{t('customPaletteBanner')}</span>
                   </div>
                   <Button
                     size="sm"
                     variant="secondary"
                     onClick={() => void updateAppearance({ customPaletteEnabled: false }, { saveNow: true })}
                   >
-                    关闭自定义色板
+                    {t('disableCustomPalette')}
                   </Button>
                 </div>
               ) : null}
 
               <div className="space-y-4">
-                <Field label="基础主题（保留当前背景，任意搭配）">
+                <Field label={t('baseThemeFieldLabel')}>
                   <div className="grid grid-cols-3 gap-2">
                     {THEME_OPTIONS.map((item) => {
                       const Icon = item.icon
@@ -465,8 +459,8 @@ export function ThemePage() {
                             )}
                           />
                           <div className="min-w-0">
-                            <div className="text-xs font-semibold">{item.label}</div>
-                            <div className="truncate text-[10.5px] text-[var(--faint)]">{item.desc}</div>
+                            <div className="text-xs font-semibold">{t(item.labelKey)}</div>
+                            <div className="truncate text-[10.5px] text-[var(--faint)]">{t(item.descKey)}</div>
                           </div>
                         </button>
                       )
@@ -476,7 +470,7 @@ export function ThemePage() {
 
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--text)]">主题配色与质感方案</span>
+                    <span className="text-xs font-medium text-[var(--text)]">{t('themeSchemesHeading')}</span>
                     <div className="flex flex-wrap items-center gap-2">
                       {hasAnyBackground ? (
                         <>
@@ -487,7 +481,7 @@ export function ThemePage() {
                               onChange={(event) => setPreserveBgOnScheme(event.target.checked)}
                               className="h-3.5 w-3.5 accent-[var(--accent)]"
                             />
-                            保留当前背景（仅套用配色）
+                            {t('preserveBgOnScheme')}
                           </label>
                           {canMatchBackground ? (
                             <Button
@@ -496,7 +490,7 @@ export function ThemePage() {
                               loading={matching}
                               onClick={() => void handleAutoMatchFromBackground()}
                             >
-                              <Wand2 className="h-3.5 w-3.5" /> 按底图自动配色
+                              <Wand2 className="h-3.5 w-3.5" /> {t('autoMatchFromBg')}
                             </Button>
                           ) : null}
                         </>
@@ -538,10 +532,10 @@ export function ThemePage() {
                           </span>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-medium text-[var(--text-strong)]">
-                              {scheme.name}
+                              {t(scheme.nameKey)}
                             </div>
                             <div className="truncate text-[10.5px] text-[var(--faint)]">
-                              {scheme.description}
+                              {t(scheme.descriptionKey)}
                             </div>
                           </div>
                         </button>
@@ -550,15 +544,12 @@ export function ThemePage() {
                   </div>
                 </div>
 
-                {/* 我的组合收藏 */}
                 <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-semibold text-[var(--text-strong)]">
-                      我的背景 + 主题组合（{savedCombos.length}）
+                      {t('myCombosTitle', { count: savedCombos.length })}
                     </div>
-                    <span className="text-[11px] text-[var(--muted)]">
-                      收藏后切换其他壁纸或主题也不会丢失当前组合
-                    </span>
+                    <span className="text-[11px] text-[var(--muted)]">{t('myCombosDesc')}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
@@ -567,7 +558,7 @@ export function ThemePage() {
                       onKeyDown={(event) => {
                         if (event.key === 'Enter') void handleSaveCombo()
                       }}
-                      placeholder={`组合名称（默认：${currentBgLabel} × ${themeLabel}）`}
+                      placeholder={t('comboNamePlaceholder', { bg: currentBgLabel, theme: themeLabel })}
                       className="min-w-[200px] flex-1"
                     />
                     <Button
@@ -576,7 +567,7 @@ export function ThemePage() {
                       loading={savingCombo}
                       onClick={() => void handleSaveCombo()}
                     >
-                      <BookmarkPlus className="h-3.5 w-3.5" /> 收藏当前组合
+                      <BookmarkPlus className="h-3.5 w-3.5" /> {t('saveComboBtn')}
                     </Button>
                   </div>
 
@@ -603,6 +594,12 @@ export function ThemePage() {
                           appearance.panelOpacity === combo.appearance.panelOpacity &&
                           appearance.accentColor === combo.appearance.accentColor &&
                           appearance.customPaletteEnabled === combo.appearance.customPaletteEnabled
+                        const comboThemeLabel =
+                          combo.theme === 'dark'
+                            ? t('themeDark')
+                            : combo.theme === 'light'
+                              ? t('themeLight')
+                              : t('themeSepia')
                         return (
                           <div
                             key={combo.id}
@@ -632,7 +629,7 @@ export function ThemePage() {
                                   {combo.name}
                                 </div>
                                 <div className="truncate text-[10.5px] text-[var(--faint)]">
-                                  {combo.theme === 'dark' ? '深色' : combo.theme === 'light' ? '浅色' : '护眼'} · 面板 {combo.appearance.panelOpacity}%
+                                  {t('comboMeta', { theme: comboThemeLabel, opacity: combo.appearance.panelOpacity })}
                                 </div>
                               </div>
                             </button>
@@ -640,7 +637,7 @@ export function ThemePage() {
                               size="icon"
                               variant="ghost"
                               className="h-7 w-7 shrink-0 text-[var(--muted)] hover:text-[var(--danger)]"
-                              aria-label={`删除组合 ${combo.name}`}
+                              aria-label={t('deleteComboAria', { name: combo.name })}
                               onClick={() => void deleteThemeCombo(combo.id)}
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -654,10 +651,9 @@ export function ThemePage() {
               </div>
             </Card>
 
-            {/* 2. 背景底图与毛玻璃 */}
             <Card className="p-4">
               <SectionTitle
-                title="背景媒体与通透度"
+                title={t('bgMediaSectionTitle')}
                 action={
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
@@ -666,14 +662,14 @@ export function ThemePage() {
                       loading={picking}
                       onClick={() => void handleNativePick()}
                     >
-                      <ImageIcon className="h-3.5 w-3.5" /> 选择本地媒体
+                      <ImageIcon className="h-3.5 w-3.5" /> {t('pickLocalMedia')}
                     </Button>
                     <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
-                      <Upload className="h-3.5 w-3.5" /> 上传媒体
+                      <Upload className="h-3.5 w-3.5" /> {t('uploadMedia')}
                     </Button>
                     {hasAnyBackground ? (
                       <Button size="sm" variant="ghost" onClick={() => void clearBackground()}>
-                        <Trash2 className="h-3.5 w-3.5" /> 清除背景
+                        <Trash2 className="h-3.5 w-3.5" /> {t('clearBgBtn')}
                       </Button>
                     ) : null}
                     <input
@@ -707,11 +703,11 @@ export function ThemePage() {
                   )}
                 >
                   {hasCustomBackground
-                    ? `当前使用自定义背景：${appearance.backgroundImage}（可拖放图片或视频直接替换）`
-                    : '支持拖放图片、GIF、MP4 / WebM 视频，或在下方粘贴动态壁纸 URL'}
+                    ? t('bgDropzoneActive', { source: appearance.backgroundImage })
+                    : t('bgDropzoneIdle')}
                 </div>
 
-                <Field label="动态壁纸 URL">
+                <Field label={t('bgUrlFieldLabel')}>
                   <div className="flex items-center gap-2">
                     <Input
                       value={backgroundUrlDraft}
@@ -736,10 +732,10 @@ export function ThemePage() {
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       {isSocialStatusUrl(backgroundUrlDraft)
-                        ? '解析并应用'
+                        ? t('bgUrlApplyParse')
                         : isTwitterUrl(backgroundUrlDraft)
-                          ? '需帖子链接'
-                          : '应用'}
+                          ? t('bgUrlNeedPost')
+                          : t('apply')}
                     </Button>
                   </div>
                   <p className="mt-1 text-[10px] leading-4 text-[var(--faint)]">
@@ -748,7 +744,7 @@ export function ThemePage() {
                 </Field>
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">内置背景预设</div>
+                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">{t('builtinBgPresets')}</div>
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                     {BACKGROUND_PRESETS.map((preset) => {
                       const active = appearance.backgroundImage === preset.id
@@ -778,7 +774,7 @@ export function ThemePage() {
                             ) : null}
                           </div>
                           <div className="truncate bg-[var(--panel-soft)] px-1.5 py-1 text-center text-[11px] text-[var(--text)]">
-                            {preset.label}
+                            {t(preset.labelKey)}
                           </div>
                         </button>
                       )
@@ -787,7 +783,7 @@ export function ThemePage() {
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">背景填充方式</div>
+                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">{t('bgFitModeLabel')}</div>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {FIT_OPTIONS.map((fit) => {
                       const active = appearance.backgroundFit === fit.id
@@ -806,7 +802,7 @@ export function ThemePage() {
                               : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
                           )}
                         >
-                          {fit.label}
+                          {t(fit.labelKey)}
                         </button>
                       )
                     })}
@@ -814,13 +810,11 @@ export function ThemePage() {
                 </div>
 
                 <div className="space-y-2">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">背景大小与位置</div>
-                  <div className="text-[10px] leading-4 text-[var(--faint)]">
-                    覆盖 / 拉伸模式下移动位置会自动放大，避免边缘露底。
-                  </div>
+                  <div className="text-[11px] font-medium text-[var(--muted)]">{t('bgSizePosLabel')}</div>
+                  <div className="text-[10px] leading-4 text-[var(--faint)]">{t('bgSizePosHint')}</div>
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
                     <SliderRow
-                      label="背景缩放"
+                      label={t('bgScaleLabel')}
                       value={appearance.backgroundScale}
                       min={50}
                       max={200}
@@ -829,7 +823,7 @@ export function ThemePage() {
                       onChange={(val) => void updateAppearance({ backgroundScale: val })}
                     />
                     <SliderRow
-                      label="水平位置"
+                      label={t('bgPosXLabel')}
                       value={appearance.backgroundPositionX}
                       min={0}
                       max={100}
@@ -838,7 +832,7 @@ export function ThemePage() {
                       onChange={(val) => void updateAppearance({ backgroundPositionX: val })}
                     />
                     <SliderRow
-                      label="垂直位置"
+                      label={t('bgPosYLabel')}
                       value={appearance.backgroundPositionY}
                       min={0}
                       max={100}
@@ -851,7 +845,7 @@ export function ThemePage() {
 
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
                   <SliderRow
-                    label="背景不透明度"
+                    label={t('bgOpacityLabel')}
                     value={appearance.backgroundOpacity}
                     min={0}
                     max={100}
@@ -860,7 +854,7 @@ export function ThemePage() {
                     onChange={(val) => void updateAppearance({ backgroundOpacity: val })}
                   />
                   <SliderRow
-                    label="背景模糊度"
+                    label={t('bgBlurLabel')}
                     value={appearance.backgroundBlur}
                     min={0}
                     max={32}
@@ -869,7 +863,7 @@ export function ThemePage() {
                     onChange={(val) => void updateAppearance({ backgroundBlur: val })}
                   />
                   <SliderRow
-                    label="背景遮罩浓度"
+                    label={t('bgOverlayLabel')}
                     value={appearance.backgroundOverlayOpacity}
                     min={0}
                     max={90}
@@ -878,8 +872,8 @@ export function ThemePage() {
                     onChange={(val) => void updateAppearance({ backgroundOverlayOpacity: val })}
                   />
                   <SliderRow
-                    label="面板不透明度"
-                    hint={!hasAnyBackground ? '需先启用底图' : undefined}
+                    label={t('panelOpacityLabel')}
+                    hint={!hasAnyBackground ? t('needBgHint') : undefined}
                     value={appearance.panelOpacity}
                     min={0}
                     max={100}
@@ -888,8 +882,8 @@ export function ThemePage() {
                     onChange={(val) => void updateAppearance({ panelOpacity: val })}
                   />
                   <SliderRow
-                    label="毛玻璃模糊度"
-                    hint={!hasAnyBackground ? '需先启用底图' : undefined}
+                    label={t('panelBlurLabel')}
+                    hint={!hasAnyBackground ? t('needBgHint') : undefined}
                     value={appearance.panelBlur}
                     min={0}
                     max={24}
@@ -899,49 +893,14 @@ export function ThemePage() {
                   />
                 </div>
 
-                <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-medium text-[var(--text)]">背景声音</div>
-                      <div className="text-[11px] text-[var(--muted)]">
-                        仅对本地/远程视频背景生效；网页播放器声音由平台控制。
-                      </div>
-                    </div>
-                    <Switch
-                      checked={!appearance.backgroundMuted}
-                      disabled={!hasVideoBackground}
-                      onCheckedChange={(checked) =>
-                        void updateAppearance({ backgroundMuted: !checked })
-                      }
-                    />
-                  </div>
-                  <div className="mt-3">
-                    <SliderRow
-                      label="音量"
-                      value={appearance.backgroundVolume}
-                      min={0}
-                      max={100}
-                      unit="%"
-                      disabled={
-                        appearance.backgroundMuted ||
-                        !hasVideoBackground ||
-                        !hasAnyBackground
-                      }
-                      onChange={(val) =>
-                        void updateAppearance({ backgroundVolume: val })
-                      }
-                    />
-                  </div>
-                </div>
-
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[11px] text-[var(--muted)]">面板通透度快捷调节：</span>
+                  <span className="mr-1 text-[11px] text-[var(--muted)]">{t('panelOpacityQuickLabel')}</span>
                   {[
-                    { label: '极透 20%', value: 20 },
-                    { label: '通透 45%', value: 45 },
-                    { label: '均衡 72%', value: 72 },
-                    { label: '高可读 88%', value: 88 },
-                    { label: '实底 100%', value: 100 }
+                    { labelKey: 'opacityPresetUltra' as const, value: 20 },
+                    { labelKey: 'opacityPresetAiry' as const, value: 45 },
+                    { labelKey: 'opacityPresetBalanced' as const, value: 72 },
+                    { labelKey: 'opacityPresetReadable' as const, value: 88 },
+                    { labelKey: 'opacityPresetSolid' as const, value: 100 }
                   ].map((item) => {
                     const active = appearance.panelOpacity === item.value
                     return (
@@ -959,36 +918,74 @@ export function ThemePage() {
                             : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
                         )}
                       >
-                        {item.label}
+                        {t(item.labelKey)}
                       </button>
                     )
                   })}
                 </div>
+
+                <div
+                  className={cn(
+                    'rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3.5 transition-opacity',
+                    !hasVideoBackground && 'pointer-events-none opacity-55'
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text)]">{t('bgAudioTitle')}</div>
+                      <div className="text-[11px] text-[var(--muted)]">{t('bgAudioDesc')}</div>
+                    </div>
+                    <Switch
+                      checked={!appearance.backgroundMuted}
+                      disabled={!hasVideoBackground}
+                      onCheckedChange={(checked) =>
+                        void updateAppearance({ backgroundMuted: !checked })
+                      }
+                    />
+                  </div>
+                  <div className="mt-3">
+                    <SliderRow
+                      label={t('bgVolumeLabel')}
+                      value={appearance.backgroundVolume}
+                      min={0}
+                      max={100}
+                      unit="%"
+                      disabled={
+                        appearance.backgroundMuted ||
+                        !hasVideoBackground ||
+                        !hasAnyBackground
+                      }
+                      onChange={(val) =>
+                        void updateAppearance({ backgroundVolume: val })
+                      }
+                    />
+                  </div>
+                </div>
               </div>
             </Card>
 
-            {/* 3. 强调色与自定义调色盘 */}
             <Card className="p-4">
               <SectionTitle
-                title="强调色与自定义色板"
+                title={t('accentAndPaletteTitle')}
                 action={
                   <span className="inline-flex items-center gap-1 text-[11px] text-[var(--muted)]">
-                    <Palette className="h-3.5 w-3.5 text-[var(--accent)]" /> 实时同步全局控件
+                    <Palette className="h-3.5 w-3.5 text-[var(--accent)]" /> {t('syncControlsLive')}
                   </span>
                 }
               />
 
               <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-                <Field label="预设强调色">
+                <Field label={t('presetAccentLabel')}>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {ACCENT_PRESETS.map((preset) => {
                       const active =
                         appearance.accentColor.toLowerCase() === preset.color.toLowerCase()
+                      const presetLabel = t(preset.labelKey)
                       return (
                         <button
-                          key={preset.label}
+                          key={preset.labelKey}
                           type="button"
-                          title={preset.label}
+                          title={presetLabel}
                           onClick={() =>
                             void updateAppearance({ accentColor: preset.color }, { saveNow: true })
                           }
@@ -1006,7 +1003,7 @@ export function ThemePage() {
                               opacity: preset.color ? 1 : 0.4
                             }}
                           />
-                          {preset.label}
+                          {presetLabel}
                         </button>
                       )
                     })}
@@ -1014,10 +1011,10 @@ export function ThemePage() {
                 </Field>
 
                 <ColorFieldRow
-                  label="自定义强调色（Hex）"
+                  label={t('customAccentHexLabel')}
                   value={appearance.accentColor}
                   fallbackHex={fallbackTokens.accent}
-                  placeholder="默认（跟随主题）"
+                  placeholder={t('defaultFollowTheme')}
                   onChange={(hex, saveNow) =>
                     void updateAppearance({ accentColor: hex }, { saveNow })
                   }
@@ -1027,10 +1024,10 @@ export function ThemePage() {
               <div className="mt-3.5 flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
                 <div>
                   <div className="text-xs font-medium text-[var(--text)]">
-                    自定义完整底色色板
+                    {t('customFullPaletteTitle')}
                   </div>
                   <div className="text-[11px] text-[var(--muted)]">
-                    独立覆盖窗口背景、卡片底色、文字与边框颜色，并自动推导语义与悬停色阶。
+                    {t('customFullPaletteDesc')}
                   </div>
                 </div>
                 <Switch
@@ -1053,13 +1050,13 @@ export function ThemePage() {
               {appearance.customPaletteEnabled ? (
                 <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
                   <ColorFieldRow
-                    label="窗口背景色"
+                    label={t('windowBgColorLabel')}
                     value={appearance.bgColor}
                     fallbackHex={fallbackTokens.bg}
                     onChange={(hex, saveNow) => void updateAppearance({ bgColor: hex }, { saveNow })}
                   />
                   <ColorFieldRow
-                    label="卡片/面板底色"
+                    label={t('panelBgColorLabel')}
                     value={appearance.panelColor}
                     fallbackHex={fallbackTokens.panel}
                     onChange={(hex, saveNow) =>
@@ -1067,7 +1064,7 @@ export function ThemePage() {
                     }
                   />
                   <ColorFieldRow
-                    label="主文字颜色"
+                    label={t('mainTextColorLabel')}
                     value={appearance.textColor}
                     fallbackHex={fallbackTokens.text}
                     onChange={(hex, saveNow) =>
@@ -1075,7 +1072,7 @@ export function ThemePage() {
                     }
                   />
                   <ColorFieldRow
-                    label="边框线颜色"
+                    label={t('borderColorLabel')}
                     value={appearance.borderColor}
                     fallbackHex={fallbackTokens.border}
                     onChange={(hex, saveNow) =>
@@ -1089,13 +1086,12 @@ export function ThemePage() {
             <TerminalAppearanceSettings />
           </div>
 
-          {/* 右侧（窄屏顶部/宽屏吸顶）：实时主题预览 */}
           <div className="xl:sticky xl:top-6">
             <Card className="p-4">
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
                   <Eye className="h-4 w-4 text-[var(--accent)]" />
-                  主题预览
+                  {t('themePreviewTitle')}
                 </div>
                 <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-0.5 text-[11px]">
                   <button
@@ -1108,7 +1104,7 @@ export function ThemePage() {
                         : 'text-[var(--muted)] hover:text-[var(--text)]'
                     )}
                   >
-                    工作区视图
+                    {t('previewSceneWorkspace')}
                   </button>
                   <button
                     type="button"
@@ -1120,19 +1116,17 @@ export function ThemePage() {
                         : 'text-[var(--muted)] hover:text-[var(--text)]'
                     )}
                   >
-                    弹窗与控件
+                    {t('previewSceneDialog')}
                   </button>
                 </div>
               </div>
 
-              {/* 模拟完整窗口微缩图 */}
               <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
                 {bgPreview.active ? (
                   <BackgroundMedia theme={theme} appearance={appearance} silent />
                 ) : null}
 
                 <div className="relative z-10 flex h-[286px] flex-col">
-                  {/* Mini TitleBar */}
                   <div className="glass-surface flex h-8 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elevated)] px-2.5">
                     <div className="flex items-center gap-1.5">
                       <span className="h-2 w-2 rounded-full bg-[var(--danger)]/75" />
@@ -1148,11 +1142,9 @@ export function ThemePage() {
                     </span>
                   </div>
 
-                  {/* Mini Shell Body */}
                   <div className="flex min-h-0 flex-1">
-                    {/* Mini Sidebar */}
                     <div className="glass-surface flex w-[104px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)] p-2">
-                      <div className="mb-1.5 text-[10px] font-semibold text-[var(--faint)]">仓库</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-[var(--faint)]">{t('sidebarReposTitle')}</div>
                       <div className="space-y-1">
                         <div className="relative flex items-center gap-1.5 rounded bg-[var(--accent-soft)] px-1.5 py-1 text-[10.5px] font-medium text-[var(--text-strong)]">
                           <span className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r bg-[var(--accent)]" />
@@ -1165,30 +1157,29 @@ export function ThemePage() {
                         </div>
                       </div>
                       <div className="mt-auto flex items-center justify-between border-t border-[var(--border)] pt-1.5 text-[9.5px] text-[var(--faint)]">
-                        <span>默认账号</span>
+                        <span>{t('previewDefaultAccount')}</span>
                         <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                       </div>
                     </div>
 
-                    {/* Mini Main */}
                     <div className="relative flex min-w-0 flex-1 flex-col gap-2 p-2.5">
                       {previewScene === 'workspace' ? (
                         <>
                           <div className="panel p-2.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] font-semibold text-[var(--text-strong)]">
-                                工作区变更
+                                {t('changesTitle')}
                               </span>
                               <span className="rounded border border-[var(--success-border)] bg-[var(--success-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--success)]">
-                                身份一致
+                                {t('previewIdentityMatch')}
                               </span>
                             </div>
                             <div className="mt-2 space-y-1 text-[10px]">
                               <div className="rounded px-1.5 py-0.5 font-mono text-[var(--text)]" style={{ background: 'var(--diff-add-bg)' }}>
-                                + appearance: glass &amp; palette
+                                {t('previewDiffAdded')}
                               </div>
                               <div className="rounded px-1.5 py-0.5 font-mono text-[var(--muted)]" style={{ background: 'var(--diff-del-bg)' }}>
-                                - static hardcoded theme
+                                {t('previewDiffRemoved')}
                               </div>
                             </div>
                           </div>
@@ -1197,14 +1188,14 @@ export function ThemePage() {
                             <div className="flex items-center gap-1.5 text-[10px]">
                               <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                               <span className="font-medium text-[var(--text-strong)]">feat/custom-theme</span>
-                              <span className="ml-auto text-[var(--faint)]">刚刚</span>
+                              <span className="ml-auto text-[var(--faint)]">{t('previewJustNow')}</span>
                             </div>
                             <div className="flex items-center justify-between gap-1.5 pt-2">
                               <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1 text-[10px] text-[var(--text)]">
-                                暂存全部
+                                {t('stageAll')}
                               </span>
                               <span className="rounded bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-[var(--accent-fg)]">
-                                提交并推送
+                                {t('commitAndPush')}
                               </span>
                             </div>
                           </div>
@@ -1212,10 +1203,10 @@ export function ThemePage() {
                       ) : (
                         <div className="glass-surface my-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-3 shadow-lg">
                           <div className="text-[11px] font-semibold text-[var(--text-strong)]">
-                            切换仓库账号确认
+                            {t('previewDialogTitle')}
                           </div>
                           <div className="mt-1 text-[10px] leading-4 text-[var(--muted)]">
-                            检验弹窗实体背景、输入框对比度与状态提示色在当前主题下的可读性。
+                            {t('previewDialogDesc')}
                           </div>
                           <div className="mt-2 rounded border border-[var(--border)] bg-[var(--input-bg)] px-2 py-1 text-[10px] text-[var(--text)]">
                             git@github.com:owner/repo.git
@@ -1223,14 +1214,14 @@ export function ThemePage() {
                           <div className="mt-2.5 flex items-center justify-between">
                             <span className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--danger)]">
                               <AlertTriangle className="h-2.5 w-2.5" />
-                              高危提示
+                              {t('previewDangerBadge')}
                             </span>
                             <div className="flex gap-1.5">
                               <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-0.5 text-[10px] text-[var(--text)]">
-                                取消
+                                {t('cancel')}
                               </span>
                               <span className="rounded bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
-                                确认
+                                {t('confirm')}
                               </span>
                             </div>
                           </div>
@@ -1238,15 +1229,14 @@ export function ThemePage() {
                       )}
                     </div>
 
-                    {/* Mini Right Inspector */}
                     {previewScene === 'workspace' ? (
                       <div className="glass-surface flex w-[84px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-elevated)] p-2">
-                        <div className="text-[10px] font-semibold text-[var(--text-strong)]">详情</div>
+                        <div className="text-[10px] font-semibold text-[var(--text-strong)]">{t('previewDetailsTitle')}</div>
                         <div className="mt-1.5 space-y-1 text-[9.5px] text-[var(--muted)]">
                           <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-1">
-                            提交 3abd
+                            {t('previewCommitItem')}
                           </div>
-                          <div className="truncate text-[var(--faint)]">文件树 265</div>
+                          <div className="truncate text-[var(--faint)]">{t('previewTreeItem')}</div>
                         </div>
                       </div>
                     ) : null}
@@ -1254,33 +1244,32 @@ export function ThemePage() {
                 </div>
               </div>
 
-              {/* 实时参数摘要 */}
               <div className="mt-3 space-y-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5 text-[11px]">
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">基础模式</span>
+                  <span className="text-[var(--muted)]">{t('summaryBaseMode')}</span>
                   <span className="font-medium text-[var(--text-strong)]">{themeLabel}</span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">自定义色板</span>
+                  <span className="text-[var(--muted)]">{t('summaryCustomPalette')}</span>
                   <span className="font-medium text-[var(--text-strong)]">
-                    {appearance.customPaletteEnabled ? '已启用（覆盖基础色阶）' : '未启用'}
+                    {appearance.customPaletteEnabled ? t('summaryEnabledPalette') : t('summaryDisabled')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">背景媒体</span>
+                  <span className="text-[var(--muted)]">{t('summaryBgMedia')}</span>
                   <span className="max-w-[200px] truncate font-medium text-[var(--text-strong)]">
                     {hasAnyBackground
                       ? `${currentBgLabel} · ${appearance.backgroundOpacity}%`
-                      : '无（纯色卡片 100% 不透明）'}
+                      : t('summaryNoBg')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="text-[var(--muted)]">毛玻璃面板</span>
+                  <span className="text-[var(--muted)]">{t('summaryGlassPanel')}</span>
                   <span className="inline-flex items-center gap-1 font-medium text-[var(--text-strong)]">
                     <Layers className="h-3 w-3 text-[var(--accent)]" />
                     {hasAnyBackground
-                      ? `不透明度 ${appearance.panelOpacity}% · 模糊 ${appearance.panelBlur}px`
-                      : '启用底图后自动激活'}
+                      ? t('summaryGlassActive', { opacity: appearance.panelOpacity, blur: appearance.panelBlur })
+                      : t('summaryGlassInactive')}
                   </span>
                 </div>
               </div>

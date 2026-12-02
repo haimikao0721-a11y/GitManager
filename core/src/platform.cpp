@@ -230,7 +230,7 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
     components.dwUrlPathLength = static_cast<DWORD>(-1);
     components.dwExtraInfoLength = static_cast<DWORD>(-1);
     if (!WinHttpCrackUrl(wideUrl.c_str(), static_cast<DWORD>(wideUrl.size()), 0, &components)) {
-        throw std::runtime_error("无法解析 GitHub API 地址。");
+        throw std::runtime_error(UiText("无法解析 GitHub API 地址。", "Failed to parse GitHub API URL."));
     }
     std::wstring host(components.lpszHostName ? components.lpszHostName : L"",
                       components.dwHostNameLength);
@@ -245,8 +245,9 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
                                  WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                  WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session.handle) {
-        throw std::runtime_error("初始化 WinHTTP 失败：" +
-                                 std::system_category().message(static_cast<int>(GetLastError())));
+        std::string sysMsg = std::system_category().message(static_cast<int>(GetLastError()));
+        throw std::runtime_error(UiText("初始化 WinHTTP 失败：" + sysMsg,
+                                        "Failed to initialize WinHTTP: " + sysMsg));
     }
     WinHttpSetTimeouts(session.handle, 15000, 15000, 15000, 30000);
 
@@ -254,8 +255,10 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
     connect.handle = WinHttpConnect(session.handle, host.c_str(), components.nPort, 0);
     if (!connect.handle) {
         DWORD error = GetLastError();
-        throw std::runtime_error("连接网络服务失败（" + std::to_string(error) + "）：" +
-                                 std::system_category().message(static_cast<int>(error)));
+        std::string sysMsg = std::system_category().message(static_cast<int>(error));
+        throw std::runtime_error(UiText(
+            "连接网络服务失败（" + std::to_string(error) + "）：" + sysMsg,
+            "Failed to connect to network service (" + std::to_string(error) + "): " + sysMsg));
     }
 
     DWORD flags = components.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
@@ -263,7 +266,9 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
     request.handle = WinHttpOpenRequest(connect.handle, Utf8ToWide(method).c_str(),
                                         path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                         WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-    if (!request.handle) throw std::runtime_error("创建 GitHub API 请求失败。");
+    if (!request.handle) {
+        throw std::runtime_error(UiText("创建 GitHub API 请求失败。", "Failed to create GitHub API request."));
+    }
 
     std::wstring headers =
         L"User-Agent: GitAccountSwitcherV2/2.0\r\n" L"Accept: " +
@@ -279,12 +284,14 @@ HttpResponse HttpRequest(const std::string& method, const std::string& url,
         body.empty() ? nullptr : const_cast<char*>(body.data()),
         static_cast<DWORD>(body.size()), static_cast<DWORD>(body.size()), 0);
     if (!sent) {
-        throw std::runtime_error("发送 GitHub API 请求失败：" +
-                                 std::system_category().message(static_cast<int>(GetLastError())));
+        std::string sysMsg = std::system_category().message(static_cast<int>(GetLastError()));
+        throw std::runtime_error(UiText("发送 GitHub API 请求失败：" + sysMsg,
+                                        "Failed to send GitHub API request: " + sysMsg));
     }
     if (!WinHttpReceiveResponse(request.handle, nullptr)) {
-        throw std::runtime_error("读取 GitHub API 响应失败：" +
-                                 std::system_category().message(static_cast<int>(GetLastError())));
+        std::string sysMsg = std::system_category().message(static_cast<int>(GetLastError()));
+        throw std::runtime_error(UiText("读取 GitHub API 响应失败：" + sysMsg,
+                                        "Failed to read GitHub API response: " + sysMsg));
     }
 
     HttpResponse response;
@@ -320,7 +327,9 @@ json ParseGitHubResponse(const HttpResponse& response) {
             }
         } catch (...) {
         }
-        throw std::runtime_error("GitHub API 返回 " + std::to_string(response.status) + "：" + message);
+        throw std::runtime_error(UiText(
+            "GitHub API 返回 " + std::to_string(response.status) + "：" + message,
+            "GitHub API returned " + std::to_string(response.status) + ": " + message));
     }
     if (response.body.empty()) return json::object();
     return json::parse(response.body);
@@ -354,13 +363,15 @@ json SimplifyRepo(const json& repo) {
 json HttpGetJson(const std::string& url) {
     HttpResponse response = HttpRequest("GET", url, "", "", "application/json");
     if (response.status < 200 || response.status >= 300) {
-        throw std::runtime_error("网络请求返回 " + std::to_string(response.status));
+        throw std::runtime_error(UiText(
+            "网络请求返回 " + std::to_string(response.status),
+            "HTTP request returned " + std::to_string(response.status)));
     }
     if (response.body.empty()) return json::object();
     try {
         return json::parse(response.body);
     } catch (...) {
-        throw std::runtime_error("远程响应不是有效 JSON。");
+        throw std::runtime_error(UiText("远程响应不是有效 JSON。", "Remote response is not valid JSON."));
     }
 }
 
@@ -413,13 +424,15 @@ json ResolveSocialMediaUrl(const std::string& rawUrl) {
     std::string url = Trim(rawUrl);
     std::string host = UrlHost(url);
     if (!IsHostOrSubdomain(host, "x.com") && !IsHostOrSubdomain(host, "twitter.com")) {
-        throw std::runtime_error("该链接不是 X/Twitter 帖子链接。");
+        throw std::runtime_error(UiText("该链接不是 X/Twitter 帖子链接。",
+                                        "URL is not an X/Twitter post link."));
     }
 
     std::string lower = ToLower(url);
     size_t statusPos = lower.find("/status/");
     if (statusPos == std::string::npos) {
-        throw std::runtime_error("X/Twitter 链接里没有帖子 ID。");
+        throw std::runtime_error(UiText("X/Twitter 链接里没有帖子 ID。",
+                                        "X/Twitter link does not contain a post ID."));
     }
     size_t idStart = statusPos + 8;
     size_t idEnd = idStart;
@@ -427,7 +440,8 @@ json ResolveSocialMediaUrl(const std::string& rawUrl) {
         ++idEnd;
     }
     if (idEnd == idStart) {
-        throw std::runtime_error("X/Twitter 帖子 ID 无效。");
+        throw std::runtime_error(UiText("X/Twitter 帖子 ID 无效。",
+                                        "Invalid X/Twitter post ID."));
     }
     std::string id = url.substr(idStart, idEnd - idStart);
 
@@ -505,7 +519,8 @@ json ResolveSocialMediaUrl(const std::string& rawUrl) {
         if (firstError.empty()) firstError = error.what();
     }
 
-    std::string message = "无法解析该 X/Twitter 帖子中的图片或视频。";
+    std::string message = UiText("无法解析该 X/Twitter 帖子中的图片或视频。",
+                               "Unable to resolve image or video from this X/Twitter post.");
     if (!firstError.empty()) message += " " + firstError;
     throw std::runtime_error(message);
 }
@@ -535,8 +550,9 @@ json CredentialsList() {
     if (!CredEnumerateW(nullptr, 0, &count, &credentials)) {
         DWORD error = GetLastError();
         if (error == ERROR_NOT_FOUND) return json{{"credentials", json::array()}, {"count", 0}};
-        throw std::runtime_error("枚举 Windows 凭据失败：" +
-                                 std::system_category().message(static_cast<int>(error)));
+        std::string sysMsg = std::system_category().message(static_cast<int>(error));
+        throw std::runtime_error(UiText("枚举 Windows 凭据失败：" + sysMsg,
+                                        "Failed to enumerate Windows credentials: " + sysMsg));
     }
 
     json list = json::array();
@@ -571,8 +587,9 @@ json CredentialGet(const std::string& target) {
     PCREDENTIALW credential = nullptr;
     if (!CredReadW(targetWide.c_str(), CRED_TYPE_GENERIC, 0, &credential)) {
         DWORD error = GetLastError();
-        throw std::runtime_error("读取凭据失败：" +
-                                 std::system_category().message(static_cast<int>(error)));
+        std::string sysMsg = std::system_category().message(static_cast<int>(error));
+        throw std::runtime_error(UiText("读取凭据失败：" + sysMsg,
+                                        "Failed to read credential: " + sysMsg));
     }
     std::vector<unsigned char> blob;
     if (credential->CredentialBlob && credential->CredentialBlobSize > 0) {
@@ -612,8 +629,9 @@ void CredentialDelete(const std::string& target) {
     if (!CredDeleteW(targetWide.c_str(), type, 0)) {
         DWORD error = GetLastError();
         if (error != ERROR_NOT_FOUND) {
-            throw std::runtime_error("删除凭据失败：" +
-                                     std::system_category().message(static_cast<int>(error)));
+            std::string sysMsg = std::system_category().message(static_cast<int>(error));
+            throw std::runtime_error(UiText("删除凭据失败：" + sysMsg,
+                                            "Failed to delete credential: " + sysMsg));
         }
     }
 }
@@ -623,7 +641,8 @@ void CredentialsClearGitHub() {
     DWORD count = 0;
     if (!CredEnumerateW(nullptr, 0, &count, &credentials)) {
         if (GetLastError() == ERROR_NOT_FOUND) return;
-        throw std::runtime_error("枚举 Windows 凭据失败。");
+        throw std::runtime_error(UiText("枚举 Windows 凭据失败。",
+                                        "Failed to enumerate Windows credentials."));
     }
     std::vector<std::pair<std::wstring, DWORD>> targets;
     for (DWORD i = 0; i < count; ++i) {
@@ -653,8 +672,9 @@ void CredentialStore(const std::string& target, const std::string& userName,
     credential.Persist = localMachine ? CRED_PERSIST_LOCAL_MACHINE : CRED_PERSIST_SESSION;
     credential.Comment = const_cast<LPWSTR>(L"Managed by Git Account Switcher v2");
     if (!CredWriteW(&credential, 0)) {
-        throw std::runtime_error("写入凭据失败：" +
-                                 std::system_category().message(static_cast<int>(GetLastError())));
+        std::string sysMsg = std::system_category().message(static_cast<int>(GetLastError()));
+        throw std::runtime_error(UiText("写入凭据失败：" + sysMsg,
+                                        "Failed to write credential: " + sysMsg));
     }
 }
 
@@ -675,9 +695,15 @@ void GitProxySet(const std::string& url) {
         return;
     }
     auto http = RunGitGlobal({"config", "--global", "--replace-all", "http.proxy", url}, 15000);
-    if (!http.ok) throw std::runtime_error("设置 Git http.proxy 失败：" + http.Text());
+    if (!http.ok) {
+        throw std::runtime_error(UiText("设置 Git http.proxy 失败：" + http.Text(),
+                                        "Failed to set Git http.proxy: " + http.Text()));
+    }
     auto https = RunGitGlobal({"config", "--global", "--replace-all", "https.proxy", url}, 15000);
-    if (!https.ok) throw std::runtime_error("设置 Git https.proxy 失败：" + https.Text());
+    if (!https.ok) {
+        throw std::runtime_error(UiText("设置 Git https.proxy 失败：" + https.Text(),
+                                        "Failed to set Git https.proxy: " + https.Text()));
+    }
 }
 
 void GitProxyClear() {
@@ -694,7 +720,10 @@ void SystemProxySet(const std::string& server) {
     }
     BackupSystemProxy("set");
     HKEY key = OpenInternetSettings(true);
-    if (!key) throw std::runtime_error("打开 Windows 系统代理注册表失败。");
+    if (!key) {
+        throw std::runtime_error(UiText("打开 Windows 系统代理注册表失败。",
+                                        "Failed to open Windows system proxy registry key."));
+    }
     DWORD enabled = 1;
     std::wstring serverWide = Utf8ToWide(server);
     LONG setEnabled = RegSetValueExW(key, L"ProxyEnable", 0, REG_DWORD,
@@ -706,14 +735,18 @@ void SystemProxySet(const std::string& server) {
     RegCloseKey(key);
     RefreshInternetSettings();
     if (setEnabled != ERROR_SUCCESS || setServer != ERROR_SUCCESS) {
-        throw std::runtime_error("写入 Windows 系统代理失败。");
+        throw std::runtime_error(UiText("写入 Windows 系统代理失败。",
+                                        "Failed to write Windows system proxy settings."));
     }
 }
 
 void SystemProxyClear() {
     BackupSystemProxy("clear");
     HKEY key = OpenInternetSettings(true);
-    if (!key) throw std::runtime_error("打开 Windows 系统代理注册表失败。");
+    if (!key) {
+        throw std::runtime_error(UiText("打开 Windows 系统代理注册表失败。",
+                                        "Failed to open Windows system proxy registry key."));
+    }
     DWORD enabled = 0;
     RegSetValueExW(key, L"ProxyEnable", 0, REG_DWORD,
                    reinterpret_cast<const BYTE*>(&enabled), sizeof(enabled));
@@ -765,10 +798,10 @@ json SshList() {
 
 json SshGenerate(const std::string& keyPath, const std::string& comment, bool overwrite) {
     std::string path = ExpandHome(keyPath);
-    if (path.empty()) throw std::runtime_error("SSH Key 路径不能为空。");
+    if (path.empty()) throw std::runtime_error(UiText("SSH Key 路径不能为空。", "SSH key path cannot be empty."));
     fs::path keyFile = PathFromUtf8(path);
     if (fs::exists(keyFile) && !overwrite) {
-        throw std::runtime_error("SSH Key 已存在：" + path);
+        throw std::runtime_error(UiText("SSH Key 已存在：" + path, "SSH key already exists: " + path));
     }
     if (keyFile.has_parent_path()) EnsureDirectory(keyFile.parent_path());
 
@@ -790,19 +823,26 @@ json SshGenerate(const std::string& keyPath, const std::string& comment, bool ov
     if (overwrite) {
         fs::path backupDir = PathFromUtf8(Config::DataDir()) / L"backups" / L"ssh-keys";
         if (!EnsureDirectory(backupDir)) {
-            throw std::runtime_error("无法创建 SSH Key 备份目录。");
+            throw std::runtime_error(UiText("无法创建 SSH Key 备份目录。",
+                                            "Failed to create SSH key backup directory."));
         }
         std::string stamp = TimestampForFile() + "-" + RandomHexToken(4);
         std::error_code ec;
         if (fs::exists(keyFile, ec)) {
             keyBackup = backupDir / (keyFile.filename().wstring() + L".bak-" + Utf8ToWide(stamp));
             fs::copy_file(keyFile, keyBackup, fs::copy_options::overwrite_existing, ec);
-            if (ec) throw std::runtime_error("备份现有 SSH 私钥失败，已中止覆盖。");
+            if (ec) {
+                throw std::runtime_error(UiText("备份现有 SSH 私钥失败，已中止覆盖。",
+                                                "Failed to back up existing SSH private key; overwrite aborted."));
+            }
         }
         if (fs::exists(pubFile, ec)) {
             pubBackup = backupDir / (pubFile.filename().wstring() + L".bak-" + Utf8ToWide(stamp));
             fs::copy_file(pubFile, pubBackup, fs::copy_options::overwrite_existing, ec);
-            if (ec) throw std::runtime_error("备份现有 SSH 公钥失败，已中止覆盖。");
+            if (ec) {
+                throw std::runtime_error(UiText("备份现有 SSH 公钥失败，已中止覆盖。",
+                                                "Failed to back up existing SSH public key; overwrite aborted."));
+            }
         }
         if (fs::exists(pubFile, ec)) fs::remove(pubFile, ec);
         if (fs::exists(keyFile, ec)) fs::remove(keyFile, ec);
@@ -817,8 +857,9 @@ json SshGenerate(const std::string& keyPath, const std::string& comment, bool ov
     auto result = RunProcess(L"ssh-keygen.exe", args, L"", 30000);
     if (!result.launched || result.exitCode != 0) {
         restoreBackups();
-        throw std::runtime_error("生成 SSH Key 失败：" + Trim(result.output) +
-                                 (result.timedOut ? "（超时）" : ""));
+        throw std::runtime_error(UiText(
+            "生成 SSH Key 失败：" + Trim(result.output) + (result.timedOut ? "（超时）" : ""),
+            "Failed to generate SSH key: " + Trim(result.output) + (result.timedOut ? " (timed out)" : "")));
     }
     std::string publicKey = Trim(ReadFileUtf8(pubFile));
     return json{
@@ -851,19 +892,21 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
     static const std::regex userPattern(R"(^[A-Za-z0-9._-]{1,64}$)");
 
     if (HasControlOrNewline(cleanHost) || !std::regex_match(cleanHost, hostPattern)) {
-        throw std::runtime_error("SSH Host 别名格式无效（仅允许字母、数字及 ._-）。");
+        throw std::runtime_error(UiText(
+            "SSH Host 别名格式无效（仅允许字母、数字及 ._-）。",
+            "Invalid SSH Host alias (only letters, digits, and ._- allowed)."));
     }
     if (!cleanHostName.empty() &&
         (HasControlOrNewline(cleanHostName) || !std::regex_match(cleanHostName, hostNamePattern))) {
-        throw std::runtime_error("SSH HostName 格式无效。");
+        throw std::runtime_error(UiText("SSH HostName 格式无效。", "Invalid SSH HostName format."));
     }
     if (!cleanUser.empty() &&
         (HasControlOrNewline(cleanUser) || !std::regex_match(cleanUser, userPattern))) {
-        throw std::runtime_error("SSH User 格式无效。");
+        throw std::runtime_error(UiText("SSH User 格式无效。", "Invalid SSH User format."));
     }
     if (!cleanIdentity.empty() &&
         (HasControlOrNewline(cleanIdentity) || cleanIdentity.find('"') != std::string::npos)) {
-        throw std::runtime_error("IdentityFile 路径包含非法字符。");
+        throw std::runtime_error(UiText("IdentityFile 路径包含非法字符。", "IdentityFile path contains invalid characters."));
     }
 
     fs::path sshDir = PathFromUtf8(HomeDir()) / L".ssh";
@@ -928,12 +971,17 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
         fs::path backup = sshDir / PathFromUtf8("config.backup-" + TimestampForFile());
         std::error_code ec;
         fs::copy_file(configPath, backup, fs::copy_options::overwrite_existing, ec);
-        if (ec) throw std::runtime_error("备份 SSH 配置失败，已中止写入。");
+        if (ec) {
+            throw std::runtime_error(UiText("备份 SSH 配置失败，已中止写入。",
+                                            "Failed to back up SSH config; write aborted."));
+        }
     }
 
     std::string content;
     for (const auto& line : output) content += line + "\r\n";
-    if (!WriteFileUtf8(configPath, content)) throw std::runtime_error("写入 SSH 配置失败。");
+    if (!WriteFileUtf8(configPath, content)) {
+        throw std::runtime_error(UiText("写入 SSH 配置失败。", "Failed to write SSH config."));
+    }
 
     return json{
         {"path", PathToUtf8(configPath)},
@@ -965,7 +1013,7 @@ json SshTest(const std::string& host) {
 }
 
 json GitHubTest(const std::string& token) {
-    if (Trim(token).empty()) throw std::runtime_error("GitHub Token 不能为空。");
+    if (Trim(token).empty()) throw std::runtime_error(UiText("GitHub Token 不能为空。", "GitHub token cannot be empty."));
     HttpResponse response = HttpRequest("GET", "https://api.github.com/user", Trim(token), "");
     json user = ParseGitHubResponse(response);
     return json{
@@ -980,7 +1028,7 @@ json GitHubTest(const std::string& token) {
 }
 
 json GitHubListRepos(const std::string& token) {
-    if (Trim(token).empty()) throw std::runtime_error("GitHub Token 不能为空。");
+    if (Trim(token).empty()) throw std::runtime_error(UiText("GitHub Token 不能为空。", "GitHub token cannot be empty."));
     HttpResponse response = HttpRequest(
         "GET",
         "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
@@ -995,8 +1043,8 @@ json GitHubListRepos(const std::string& token) {
 
 json GitHubCreateRepo(const std::string& token, const std::string& name, bool isPrivate,
                       const std::string& description, bool autoInit) {
-    if (Trim(token).empty()) throw std::runtime_error("GitHub Token 不能为空。");
-    if (Trim(name).empty()) throw std::runtime_error("仓库名不能为空。");
+    if (Trim(token).empty()) throw std::runtime_error(UiText("GitHub Token 不能为空。", "GitHub token cannot be empty."));
+    if (Trim(name).empty()) throw std::runtime_error(UiText("仓库名不能为空。", "Repository name cannot be empty."));
     json body{
         {"name", Trim(name)},
         {"private", isPrivate},

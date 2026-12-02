@@ -123,19 +123,22 @@ Config SnapshotConfig() {
 void SaveConfigLockedOrThrow() {
     g_config.Normalize();
     if (!g_config.Save(g_configPath)) {
-        throw std::runtime_error("保存配置失败：" + g_configPath);
+        throw std::runtime_error(UiText("保存配置失败：" + g_configPath,
+                                        "Failed to save configuration: " + g_configPath));
     }
 }
 
 void EnsureRepo(const std::string& path) {
-    if (path.empty()) throw std::runtime_error("仓库路径为空。");
+    if (path.empty()) throw std::runtime_error(UiText("仓库路径为空。", "Repository path is empty."));
     fs::path repo = PathFromUtf8(path);
     std::error_code ec;
     if (!fs::exists(repo, ec) || !fs::is_directory(repo, ec)) {
-        throw std::runtime_error("仓库路径不存在：" + path);
+        throw std::runtime_error(UiText("仓库路径不存在：" + path,
+                                        "Repository path does not exist: " + path));
     }
     if (!fs::exists(repo / L".git", ec)) {
-        throw std::runtime_error("不是 Git 仓库：" + path);
+        throw std::runtime_error(UiText("不是 Git 仓库：" + path,
+                                        "Not a Git repository: " + path));
     }
 }
 
@@ -144,21 +147,32 @@ json RunChecked(const std::string& path, const std::vector<std::string>& args,
     auto result = RunGit(path, args, allowPrompt, timeoutMs);
     if (!result.ok) {
         std::string message = result.Text();
-        if (message.empty()) message = "Git 命令失败（exit " + std::to_string(result.exitCode) + "）";
+        if (message.empty()) {
+            message = UiText("Git 命令失败（exit " + std::to_string(result.exitCode) + "）",
+                             "Git command failed (exit " + std::to_string(result.exitCode) + ")");
+        }
         if (IsIndexLockError(message)) {
             json lock = RepoLockStatusJson(path);
             std::string reason;
             if (lock.value("exists", false)) {
                 long long ageMs = lock.value("ageMs", 0LL);
-                reason = "检测到 index.lock（已存在 " + std::to_string(ageMs / 1000) +
-                         " 秒，held=" + (lock.value("held", false) ? "true" : "false") +
-                         "，活跃 git 进程 " + std::to_string(lock.value("activeGit", 0)) +
-                         " 个）：\n" + lock.value("path", std::string{});
+                std::string ageSec = std::to_string(ageMs / 1000);
+                std::string heldStr = lock.value("held", false) ? "true" : "false";
+                std::string activeGitStr = std::to_string(lock.value("activeGit", 0));
+                std::string lockPath = lock.value("path", std::string{});
+                reason = UiText(
+                    "检测到 index.lock（已存在 " + ageSec + " 秒，held=" + heldStr +
+                        "，活跃 git 进程 " + activeGitStr + " 个）：\n" + lockPath,
+                    "Detected index.lock (age " + ageSec + "s, held=" + heldStr +
+                        ", active git processes: " + activeGitStr + "):\n" + lockPath);
             } else {
-                reason = "Git 无法创建 index.lock，但锁文件并不存在。这通常不是 IDE 占用，"
-                         "而是 .git 目录只读/权限拒绝或安全软件拦截。";
+                reason = UiText(
+                    "Git 无法创建 index.lock，但锁文件并不存在。这通常不是 IDE 占用，"
+                    "而是 .git 目录只读/权限拒绝或安全软件拦截。",
+                    "Git could not create index.lock even though no lock file exists. This is usually "
+                    "a read-only/permission issue on .git or interference from security software.");
             }
-            message = reason + "\n已自动等待并重试。\n\n" + message;
+            message = reason + UiText("\n已自动等待并重试。\n\n", "\nWaited and retried automatically.\n\n") + message;
         }
         throw std::runtime_error(message);
     }
@@ -193,7 +207,7 @@ json Dispatch(const std::string& method, const json& params) {
     }
     if (method == "config.save") {
         if (!params.contains("config") || !params["config"].is_object()) {
-            throw std::runtime_error("缺少 config 参数。");
+            throw std::runtime_error(UiText("缺少 config 参数。", "Missing config parameter."));
         }
         std::lock_guard<std::mutex> lock(g_configMutex);
         g_config = Config::FromJson(params["config"]);
@@ -204,13 +218,15 @@ json Dispatch(const std::string& method, const json& params) {
 
     if (method == "accounts.save") {
         if (!params.contains("account") || !params["account"].is_object()) {
-            throw std::runtime_error("缺少 account 参数。");
+            throw std::runtime_error(UiText("缺少 account 参数。", "Missing account parameter."));
         }
         Account account = Account::FromJson(params["account"]);
         bool makeDefault = B(params, "makeDefault", false);
         if (account.id.empty()) account.id = RandomId();
         if (account.name.empty()) {
-            account.name = account.githubUser.empty() ? "未命名账号" : account.githubUser;
+            account.name = account.githubUser.empty()
+                               ? UiText("未命名账号", "Unnamed Account")
+                               : account.githubUser;
         }
         if (account.sshHost.empty()) account.sshHost = "github.com";
 
@@ -231,7 +247,7 @@ json Dispatch(const std::string& method, const json& params) {
     }
     if (method == "accounts.delete") {
         std::string id = S(params, "id");
-        if (id.empty()) throw std::runtime_error("缺少账号 id。");
+        if (id.empty()) throw std::runtime_error(UiText("缺少账号 id。", "Missing account id."));
         std::lock_guard<std::mutex> lock(g_configMutex);
         auto& accounts = g_config.accounts;
         accounts.erase(std::remove_if(accounts.begin(), accounts.end(),
@@ -249,7 +265,9 @@ json Dispatch(const std::string& method, const json& params) {
             account.isDefault = account.id == id;
             found = found || account.isDefault;
         }
-        if (!found) throw std::runtime_error("账号不存在：" + id);
+        if (!found) {
+            throw std::runtime_error(UiText("账号不存在：" + id, "Account not found: " + id));
+        }
         SaveConfigLockedOrThrow();
         return json{{"config", g_config.ToJson()}};
     }
@@ -356,7 +374,10 @@ json Dispatch(const std::string& method, const json& params) {
         const Account* account = snapshot.FindAccount(accountId);
         if (!account) {
             account = snapshot.DefaultAccount();
-            if (!account) throw std::runtime_error("没有可用账号，请先创建账号。");
+            if (!account) {
+                throw std::runtime_error(UiText("没有可用账号，请先创建账号。",
+                                                "No available account. Create an account first."));
+            }
         }
         json result = SwitchRepoAccount(path, *account, S(params, "protocol", ""));
         result["repo"] = RepoInfoJson(path, snapshot, false);
@@ -417,7 +438,7 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         if (!params.contains("files") || !params["files"].is_array()) {
-            throw std::runtime_error("缺少 files 参数。");
+            throw std::runtime_error(UiText("缺少 files 参数。", "Missing files parameter."));
         }
         json outputs = json::array();
         for (const auto& file : params["files"]) {
@@ -431,7 +452,8 @@ json Dispatch(const std::string& method, const json& params) {
             auto result = RunGit(path, args, false, 60000);
             outputs.push_back(json{{"path", relative}, {"ok", result.ok}, {"output", result.Text()}});
             if (!result.ok) {
-                throw std::runtime_error("丢弃修改失败：" + relative + "\n" + result.Text());
+                throw std::runtime_error(UiText("丢弃修改失败：" + relative + "\n" + result.Text(),
+                                                "Failed to discard changes: " + relative + "\n" + result.Text()));
             }
         }
         return json{{"results", outputs}};
@@ -440,7 +462,9 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string message = S(params, "message");
-        if (Trim(message).empty()) throw std::runtime_error("提交说明不能为空。");
+        if (Trim(message).empty()) {
+            throw std::runtime_error(UiText("提交说明不能为空。", "Commit message cannot be empty."));
+        }
         std::vector<std::string> args = {"commit", "-m", message};
         if (B(params, "amend", false)) args.push_back("--amend");
         return RunChecked(path, args, true, 60000);
@@ -448,7 +472,7 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "repo.stash.push") {
         std::string path = S(params, "path");
         EnsureRepo(path);
-        std::string message = S(params, "message", "Git管理器");
+        std::string message = S(params, "message", UiText("Git管理器", "Git Manager"));
         std::vector<std::string> args = {"stash", "push", "-m", message};
         if (B(params, "includeUntracked", false)) args.push_back("--include-untracked");
         return RunChecked(path, args, false, 60000);
@@ -465,7 +489,9 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string name = Trim(S(params, "name"));
-        if (name.empty()) throw std::runtime_error("分支名不能为空。");
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
         std::string base = Trim(S(params, "base"));
         bool switchTo = B(params, "switch", true);
         std::vector<std::string> args = switchTo ? std::vector<std::string>{"switch", "-c", name}
@@ -477,7 +503,9 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string name = Trim(S(params, "name"));
-        if (name.empty()) throw std::runtime_error("分支名不能为空。");
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
         auto localCheck = RunGit(path, {"show-ref", "--verify", "--quiet", "refs/heads/" + name}, false, 15000);
         if (localCheck.ok) {
             return RunChecked(path, {"switch", name}, false, 60000);
@@ -493,7 +521,9 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string name = Trim(S(params, "name"));
-        if (name.empty()) throw std::runtime_error("分支名不能为空。");
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
         bool force = B(params, "force", false);
         return RunChecked(path, {"branch", force ? "-D" : "-d", name}, false, 60000);
     }
@@ -501,14 +531,18 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string target = Trim(S(params, "target"));
-        if (target.empty()) throw std::runtime_error("缺少签出目标。");
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少签出目标。", "Missing checkout target."));
+        }
         return RunChecked(path, {"checkout", target}, false, 60000);
     }
     if (method == "repo.merge") {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string target = Trim(S(params, "target"));
-        if (target.empty()) throw std::runtime_error("缺少合并目标分支。");
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少合并目标分支。", "Missing merge target branch."));
+        }
         std::vector<std::string> args = {"merge"};
         if (B(params, "noFf", false)) args.push_back("--no-ff");
         args.push_back(target);
@@ -537,7 +571,9 @@ json Dispatch(const std::string& method, const json& params) {
         EnsureRepo(path);
         std::string target = Trim(S(params, "hash"));
         if (target.empty()) target = Trim(S(params, "target"));
-        if (target.empty()) throw std::runtime_error("缺少 Cherry-pick 目标提交。");
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少 Cherry-pick 目标提交。", "Missing cherry-pick target commit."));
+        }
         auto result = RunGit(path, {"cherry-pick", target}, false, 120000);
         if (result.ok) {
             return json{{"ok", true}, {"conflicted", false}, {"output", result.Text()}};
@@ -573,8 +609,10 @@ json Dispatch(const std::string& method, const json& params) {
         EnsureRepo(path);
         std::string file = S(params, "file");
         std::string side = S(params, "side", "ours");
-        if (file.empty()) throw std::runtime_error("缺少文件路径。");
-        if (side != "ours" && side != "theirs") throw std::runtime_error("side 只能是 ours 或 theirs。");
+        if (file.empty()) throw std::runtime_error(UiText("缺少文件路径。", "Missing file path."));
+        if (side != "ours" && side != "theirs") {
+            throw std::runtime_error(UiText("side 只能是 ours 或 theirs。", "side must be ours or theirs."));
+        }
         auto checkout = RunGit(path, {"checkout", "--" + side, "--", file}, false, 60000);
         if (!checkout.ok) throw std::runtime_error(checkout.Text());
         return RunChecked(path, {"add", "--", file}, false, 60000);
@@ -583,19 +621,20 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string file = S(params, "file");
-        if (file.empty()) throw std::runtime_error("缺少文件路径。");
+        if (file.empty()) throw std::runtime_error(UiText("缺少文件路径。", "Missing file path."));
         // Re-create the unmerged entries from the active merge/cherry-pick state.
         // This works after the file was resolved and added, as long as the
         // operation has not been committed or aborted yet.
         auto result = RunGit(path, {"checkout", "-m", "--", file}, false, 60000);
         if (!result.ok) {
-            throw std::runtime_error("撤销冲突解决失败：" + result.Text());
+            throw std::runtime_error(UiText("撤销冲突解决失败：" + result.Text(),
+                                            "Failed to undo conflict resolution: " + result.Text()));
         }
         return json{{"restored", true}, {"output", result.Text()}};
     }
     if (method == "repo.init") {
         std::string path = S(params, "path");
-        if (path.empty()) throw std::runtime_error("路径不能为空。");
+        if (path.empty()) throw std::runtime_error(UiText("路径不能为空。", "Path cannot be empty."));
         fs::path dir = PathFromUtf8(path);
         EnsureDirectory(dir);
         if (!fs::exists(dir / L".git")) {
@@ -621,18 +660,21 @@ json Dispatch(const std::string& method, const json& params) {
         json results = json::array();
         fs::path backupDir = PathFromUtf8(g_dataDir) / L"backups";
         if (!EnsureDirectory(backupDir)) {
-            throw std::runtime_error("无法创建备份目录，已中止清理。");
+            throw std::runtime_error(UiText("无法创建备份目录，已中止清理。",
+                                            "Failed to create backup directory; cleanup aborted."));
         }
         auto backupFile = [&](const fs::path& source, const std::string& name) {
             if (GetFileAttributesW(source.c_str()) == INVALID_FILE_ATTRIBUTES) return;
             fs::path target = backupDir / PathFromUtf8(name + "-" + TimestampForFile() + source.extension().string());
             if (!CopyFileW(source.c_str(), target.c_str(), FALSE)) {
-                throw std::runtime_error("备份现有文件失败，已中止清理：" + PathToUtf8(source));
+                throw std::runtime_error(UiText("备份现有文件失败，已中止清理：" + PathToUtf8(source),
+                                                "Failed to back up existing file; cleanup aborted: " + PathToUtf8(source)));
             }
         };
 
         CredentialsClearGitHub();
-        results.push_back("已清除 GitHub 相关 Windows 凭据");
+        results.push_back(UiText("已清除 GitHub 相关 Windows 凭据",
+                                 "Cleared GitHub-related Windows credentials"));
 
         fs::path home = PathFromUtf8(HomeDir());
         fs::path gitCredentials = home / L".git-credentials";
@@ -646,9 +688,11 @@ json Dispatch(const std::string& method, const json& params) {
             std::string next = Join(kept, "\n");
             if (!next.empty()) next += "\n";
             WriteFileUtf8(gitCredentials, next);
-            results.push_back("已清理 ~/.git-credentials 的 GitHub 行");
+            results.push_back(UiText("已清理 ~/.git-credentials 的 GitHub 行",
+                                     "Cleaned GitHub entries from ~/.git-credentials"));
         } else {
-            results.push_back("没有 ~/.git-credentials，跳过");
+            results.push_back(UiText("没有 ~/.git-credentials，跳过",
+                                     "No ~/.git-credentials found; skipped"));
         }
 
         fs::path gitConfig = home / L".gitconfig";
@@ -657,10 +701,11 @@ json Dispatch(const std::string& method, const json& params) {
         }
         RunGitGlobal({"config", "--global", "--unset-all", "user.name"}, 15000);
         RunGitGlobal({"config", "--global", "--unset-all", "user.email"}, 15000);
-        results.push_back("已清除全局 user.name / user.email");
+        results.push_back(UiText("已清除全局 user.name / user.email",
+                                 "Cleared global user.name / user.email"));
 
         GitProxyClear();
-        results.push_back("已清除全局 Git 代理");
+        results.push_back(UiText("已清除全局 Git 代理", "Cleared global Git proxy"));
 
         return json{{"results", results}};
     }
@@ -724,36 +769,40 @@ json Dispatch(const std::string& method, const json& params) {
     // Appearance ------------------------------------------------------
     if (method == "appearance.resolveBackgroundUrl") {
         std::string url = Trim(S(params, "url"));
-        if (url.empty()) throw std::runtime_error("请填写背景链接。");
-        if (url.size() > 2048) throw std::runtime_error("背景链接过长。");
+        if (url.empty()) throw std::runtime_error(UiText("请填写背景链接。", "Please enter a background URL."));
+        if (url.size() > 2048) throw std::runtime_error(UiText("背景链接过长。", "Background URL is too long."));
         return ResolveSocialMediaUrl(url);
     }
     if (method == "appearance.setBackground") {
         std::string sourcePath = Trim(S(params, "sourcePath"));
         if (sourcePath.empty()) sourcePath = Trim(S(params, "path"));
-        if (sourcePath.empty()) throw std::runtime_error("请选择背景图片路径。");
+        if (sourcePath.empty()) {
+            throw std::runtime_error(UiText("请选择背景图片路径。", "Please select a background media path."));
+        }
         fs::path src = PathFromUtf8(sourcePath);
         std::error_code ec;
         if (!fs::exists(src, ec) || !fs::is_regular_file(src, ec)) {
-            throw std::runtime_error("找不到所选图片文件。");
+            throw std::runtime_error(UiText("找不到所选图片文件。", "Selected media file was not found."));
         }
         std::string ext = ToLower(PathToUtf8(src.extension()));
         if (!IsAllowedBackgroundExt(ext)) {
-            throw std::runtime_error(
-                "仅支持 PNG、JPG、WebP、AVIF、GIF、BMP、SVG、MP4、WebM 或 OGV 背景。");
+            throw std::runtime_error(UiText(
+                "仅支持 PNG、JPG、WebP、AVIF、GIF、BMP、SVG、MP4、WebM 或 OGV 背景。",
+                "Only PNG, JPG, WebP, AVIF, GIF, BMP, SVG, MP4, WebM, or OGV backgrounds are supported."));
         }
         auto fileSize = fs::file_size(src, ec);
         if (ec || fileSize > BackgroundFileLimit(ext)) {
             throw std::runtime_error(
-                IsVideoBackgroundExt(ext) ? "背景视频大小不能超过 100 MB。"
-                                          : "背景图片大小不能超过 25 MB。");
+                IsVideoBackgroundExt(ext)
+                    ? UiText("背景视频大小不能超过 100 MB。", "Background video size cannot exceed 100 MB.")
+                    : UiText("背景图片大小不能超过 25 MB。", "Background image size cannot exceed 25 MB."));
         }
         fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
         EnsureDirectory(dir);
         std::string fileName = MakeBackgroundFileName(ext);
         fs::path dst = dir / PathFromUtf8(fileName);
         fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-        if (ec) throw std::runtime_error("保存背景文件失败。");
+        if (ec) throw std::runtime_error(UiText("保存背景文件失败。", "Failed to save background file."));
         std::lock_guard<std::mutex> lock(g_configMutex);
         g_config.settings.appearance.backgroundImage = fileName;
         SaveConfigLockedOrThrow();
@@ -781,7 +830,9 @@ json Dispatch(const std::string& method, const json& params) {
                                    : g_config.settings.appearance;
         }
         combo.Normalize();
-        if (combo.name.empty()) throw std::runtime_error("请输入组合名称。");
+        if (combo.name.empty()) {
+            throw std::runtime_error(UiText("请输入组合名称。", "Please enter a combo name."));
+        }
         if (combo.id.empty()) combo.id = RandomId();
         bool updated = false;
         for (auto& existing : g_config.settings.themeCombos) {
@@ -800,7 +851,7 @@ json Dispatch(const std::string& method, const json& params) {
     }
     if (method == "appearance.deleteCombo") {
         std::string id = Trim(S(params, "id"));
-        if (id.empty()) throw std::runtime_error("缺少组合 id。");
+        if (id.empty()) throw std::runtime_error(UiText("缺少组合 id。", "Missing combo id."));
         std::lock_guard<std::mutex> lock(g_configMutex);
         auto& combos = g_config.settings.themeCombos;
         combos.erase(std::remove_if(combos.begin(), combos.end(),
@@ -811,7 +862,7 @@ json Dispatch(const std::string& method, const json& params) {
         return json{{"config", g_config.ToJson()}};
     }
 
-    throw std::runtime_error("未知方法：" + method);
+    throw std::runtime_error(UiText("未知方法：" + method, "Unknown method: " + method));
 }
 
 void WriteResponse(const json& response) {
@@ -1020,12 +1071,17 @@ std::string PickPath(bool folder, bool imageOnly = false) {
         options |= folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
         dialog->SetOptions(options);
         if (!folder && imageOnly) {
-            static const COMDLG_FILTERSPEC kImageFilters[] = {
+            static const COMDLG_FILTERSPEC kImageFiltersZh[] = {
                 {L"背景媒体 (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v)",
                  L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v"},
                 {L"所有文件 (*.*)", L"*.*"},
             };
-            dialog->SetFileTypes(2, kImageFilters);
+            static const COMDLG_FILTERSPEC kImageFiltersEn[] = {
+                {L"Background Media (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v"},
+                {L"All Files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, IsEnglishUi() ? kImageFiltersEn : kImageFiltersZh);
             dialog->SetFileTypeIndex(1);
         }
 
@@ -1367,6 +1423,7 @@ BOOL CALLBACK CloseAppWindowProc(HWND hwnd, LPARAM) {
     GetWindowTextW(hwnd, title, 512);
     std::wstring text(title);
     if (text.find(L"Git管理器") != std::wstring::npos ||
+        text.find(L"Git Manager") != std::wstring::npos ||
         text.find(L"Git 账户切换器") != std::wstring::npos ||
         text.find(L"Git Account Switcher") != std::wstring::npos) {
         DWORD pid = 0;
@@ -1395,6 +1452,7 @@ BOOL CALLBACK TerminateAppWindowProc(HWND hwnd, LPARAM) {
     GetWindowTextW(hwnd, title, 512);
     std::wstring text(title);
     if (text.find(L"Git管理器") == std::wstring::npos &&
+        text.find(L"Git Manager") == std::wstring::npos &&
         text.find(L"Git 账户切换器") == std::wstring::npos &&
         text.find(L"Git Account Switcher") == std::wstring::npos) {
         return TRUE;
@@ -1475,10 +1533,12 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         json id = nullptr;
         try {
             json request = ParseBody(req);
-            if (!request.is_object()) throw std::runtime_error("请求必须是 JSON 对象。");
+            if (!request.is_object()) {
+                throw std::runtime_error(UiText("请求必须是 JSON 对象。", "Request must be a JSON object."));
+            }
             if (request.contains("id")) id = request["id"];
             std::string method = request.value("method", "");
-            if (method.empty()) throw std::runtime_error("缺少 method。");
+            if (method.empty()) throw std::runtime_error(UiText("缺少 method。", "Missing method."));
             json params = request.value("params", json::object());
             json result = Dispatch(method, params);
             JsonReply(res, json{{"id", id}, {"ok", true}, {"result", result}});
@@ -1505,27 +1565,28 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     server.Post("/app/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
         try {
-            if (req.body.empty()) throw std::runtime_error("背景内容为空。");
+            if (req.body.empty()) throw std::runtime_error(UiText("背景内容为空。", "Background payload is empty."));
             std::string ext = ToLower(Trim(req.get_header_value("X-Image-Ext")));
             if (ext.empty()) ext = ".png";
             if (ext.front() != '.') ext = "." + ext;
             if (!IsAllowedBackgroundExt(ext)) {
-                throw std::runtime_error("不支持的背景格式。");
+                throw std::runtime_error(UiText("不支持的背景格式。", "Unsupported background format."));
             }
             if (req.body.size() > BackgroundFileLimit(ext)) {
                 throw std::runtime_error(
-                    IsVideoBackgroundExt(ext) ? "背景视频大小不能超过 100 MB。"
-                                              : "背景图片大小不能超过 25 MB。");
+                    IsVideoBackgroundExt(ext)
+                        ? UiText("背景视频大小不能超过 100 MB。", "Background video size cannot exceed 100 MB.")
+                        : UiText("背景图片大小不能超过 25 MB。", "Background image size cannot exceed 25 MB."));
             }
             fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
             EnsureDirectory(dir);
             std::string fileName = MakeBackgroundFileName(ext);
             fs::path dst = dir / PathFromUtf8(fileName);
             std::ofstream out(dst, std::ios::binary | std::ios::trunc);
-            if (!out) throw std::runtime_error("写入背景文件失败。");
+            if (!out) throw std::runtime_error(UiText("写入背景文件失败。", "Failed to write background file."));
             out.write(req.body.data(), static_cast<std::streamsize>(req.body.size()));
             out.close();
-            if (!out) throw std::runtime_error("写入背景文件失败。");
+            if (!out) throw std::runtime_error(UiText("写入背景文件失败。", "Failed to write background file."));
             std::lock_guard<std::mutex> lock(g_configMutex);
             g_config.settings.appearance.backgroundImage = fileName;
             SaveConfigLockedOrThrow();
@@ -1631,11 +1692,11 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             std::string data = body.value("data", "");
             auto session = TerminalManager::Instance().Find(id);
             if (!session) {
-                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                JsonReply(res, json{{"ok", false}, {"error", UiText("终端不存在。", "Terminal not found.")}}, 404);
                 return;
             }
             if (!session->Write(data)) {
-                JsonReply(res, json{{"ok", false}, {"error", "终端已退出。"}}, 409);
+                JsonReply(res, json{{"ok", false}, {"error", UiText("终端已退出。", "Terminal has exited.")}}, 409);
                 return;
             }
             JsonReply(res, json{{"ok", true}});
@@ -1652,11 +1713,11 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             int rows = body.value("rows", 0);
             auto session = TerminalManager::Instance().Find(id);
             if (!session) {
-                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                JsonReply(res, json{{"ok", false}, {"error", UiText("终端不存在。", "Terminal not found.")}}, 404);
                 return;
             }
             if (!session->Resize(cols, rows)) {
-                JsonReply(res, json{{"ok", false}, {"error", "调整终端尺寸失败。"}}, 409);
+                JsonReply(res, json{{"ok", false}, {"error", UiText("调整终端尺寸失败。", "Failed to resize terminal.")}}, 409);
                 return;
             }
             JsonReply(res, json{{"ok", true}});
@@ -1693,7 +1754,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             if (timeoutMs > 30000) timeoutMs = 30000;
             auto session = TerminalManager::Instance().Find(id);
             if (!session) {
-                JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+                JsonReply(res, json{{"ok", false}, {"error", UiText("终端不存在。", "Terminal not found.")}}, 404);
                 return;
             }
             std::string data;
@@ -1713,11 +1774,11 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         std::string id = Trim(req.get_param_value("id"));
         auto session = TerminalManager::Instance().Find(id);
         if (!session) {
-            JsonReply(res, json{{"ok", false}, {"error", "终端不存在。"}}, 404);
+            JsonReply(res, json{{"ok", false}, {"error", UiText("终端不存在。", "Terminal not found.")}}, 404);
             return;
         }
         if (!session->TryAttach()) {
-            JsonReply(res, json{{"ok", false}, {"error", "终端已经有活动的输出连接。"}}, 409);
+            JsonReply(res, json{{"ok", false}, {"error", UiText("终端已经有活动的输出连接。", "Terminal already has an active output stream.")}}, 409);
             return;
         }
         res.set_header("Cache-Control", "no-store");
@@ -1961,10 +2022,12 @@ int main(int argc, char** argv) {
         json id = nullptr;
         try {
             json request = json::parse(line);
-            if (!request.is_object()) throw std::runtime_error("请求必须是 JSON 对象。");
+            if (!request.is_object()) {
+                throw std::runtime_error(UiText("请求必须是 JSON 对象。", "Request must be a JSON object."));
+            }
             if (request.contains("id")) id = request["id"];
             std::string method = request.value("method", "");
-            if (method.empty()) throw std::runtime_error("缺少 method。");
+            if (method.empty()) throw std::runtime_error(UiText("缺少 method。", "Missing method."));
             json params = request.value("params", json::object());
             json result = Dispatch(method, params);
             WriteResponse(json{{"id", id}, {"ok", true}, {"result", result}});

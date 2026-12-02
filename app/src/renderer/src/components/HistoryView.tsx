@@ -230,7 +230,7 @@ export function HistoryView({
                           ...(onCherryPickCommit
                             ? [
                                 {
-                                  label: `Cherry-pick 此提交 (${row.hash})`,
+                                  label: t('cherryPickCommitCtx', { hash: row.hash }),
                                   icon: <CopyPlus className="h-3.5 w-3.5" />,
                                   onSelect: () => onCherryPickCommit(row.hash)
                                 }

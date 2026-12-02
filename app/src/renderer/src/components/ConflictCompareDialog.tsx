@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react'
 import type { RepoConflictInspectResult, RepoOperation, StatusFile } from '@/types/api'
+import { useI18n, type MessageKey } from '@/lib/i18n'
 import { Badge, Button, Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -74,7 +75,7 @@ function parseConflictText(text: string): {
     const line = lines[i]
     if (line.startsWith('<<<<<<<')) {
       const start = i
-      const oursLabel = line.slice(7).trim() || '当前分支 (Ours)'
+      const oursLabel = line.slice(7).trim()
       const ours: string[] = []
       const base: string[] = []
       const theirs: string[] = []
@@ -103,7 +104,7 @@ function parseConflictText(text: string): {
 
       if (end !== -1) {
         flushContext()
-        const theirsLabel = lines[end].slice(7).trim() || '传入分支 (Theirs)'
+        const theirsLabel = lines[end].slice(7).trim()
         segments.push({
           kind: 'conflict',
           id: id++,
@@ -158,12 +159,12 @@ function hasRemainingMarkers(text: string): boolean {
   return /^(<{7}|={7}|>{7})(?:\s|$)/m.test(text)
 }
 
-const CHOICE_LABEL: Record<ConflictChoice, string> = {
-  unresolved: '待处理',
-  ours: '已选左侧 (Ours)',
-  theirs: '已选右侧 (Theirs)',
-  both: '保留双方',
-  'theirs-first': '传入优先'
+const CHOICE_LABEL_KEY: Record<ConflictChoice, MessageKey> = {
+  unresolved: 'conflictChoiceUnresolved',
+  ours: 'conflictChoiceOurs',
+  theirs: 'conflictChoiceTheirs',
+  both: 'conflictChoiceBoth',
+  'theirs-first': 'conflictChoiceTheirsFirst'
 }
 
 export function ConflictCompareDialog({
@@ -199,6 +200,7 @@ export function ConflictCompareDialog({
   canUndoResolve?: (file: string) => boolean
   onUndoResolve?: (file: string) => Promise<boolean>
 }) {
+  const { t } = useI18n()
   const conflictedFiles = useMemo(
     () => statusFiles.filter((file) => file.conflicted).map((file) => file.path),
     [statusFiles]
@@ -302,7 +304,12 @@ export function ConflictCompareDialog({
   const draftHasMarkers = hasRemainingMarkers(draft)
   const isCurrentFileConflicted = conflictedFiles.includes(selectedFile)
   const activeOp = operation === 'merge' || operation === 'cherry-pick' ? operation : null
-  const opLabel = activeOp === 'cherry-pick' ? 'Cherry-pick' : activeOp === 'merge' ? '合并分支' : '冲突处理'
+  const opLabel =
+    activeOp === 'cherry-pick'
+      ? t('conflictOpCherryPick')
+      : activeOp === 'merge'
+        ? t('conflictOpMerge')
+        : t('conflictOpDefault')
   const displayFiles = trackedFiles.length > 0 ? trackedFiles : conflictedFiles
 
   const handleSave = useCallback(async () => {
@@ -347,10 +354,12 @@ export function ConflictCompareDialog({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleSave, open])
 
-  const incomingColumnTitle =
-    conflictSegments[0]?.theirsLabel && conflictSegments[0].theirsLabel !== '传入分支 (Theirs)'
-      ? `传入版本 (Theirs · ${conflictSegments[0].theirsLabel})`
-      : '传入版本 (Theirs)'
+  const incomingColumnTitle = conflictSegments[0]?.theirsLabel
+    ? t('conflictIncomingWithLabel', { label: conflictSegments[0].theirsLabel })
+    : t('conflictIncomingLabel')
+  const currentColumnTitle = branchName
+    ? t('currentColumnWithBranch', { branch: branchName })
+    : t('currentColumnDefault')
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -368,19 +377,19 @@ export function ConflictCompareDialog({
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <DialogPrimitive.Title className="text-sm font-semibold text-[var(--text-strong)]">
-                    左右对比冲突解决视窗
+                    {t('conflictDialogTitle')}
                   </DialogPrimitive.Title>
                   <Badge variant={conflictedFiles.length > 0 ? 'warning' : 'success'}>
                     {opLabel}
                   </Badge>
                   {conflictedFiles.length > 0 ? (
                     <span className="text-xs text-[var(--warning)]">
-                      待解决 {conflictedFiles.length} 个文件
+                      {t('conflictPendingFilesCount', { count: conflictedFiles.length })}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs text-[var(--success)]">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      所有冲突文件已解决
+                      {t('conflictAllFilesResolved')}
                     </span>
                   )}
                 </div>
@@ -390,7 +399,7 @@ export function ConflictCompareDialog({
                   </DialogPrimitive.Description>
                 ) : (
                   <DialogPrimitive.Description className="mt-0.5 text-[11px] text-[var(--faint)]">
-                    左侧为当前分支 (Ours)，右侧为传入分支 (Theirs)，选择保留方案后保存并暂存即可继续提交。
+                    {t('conflictDialogDefaultDesc')}
                   </DialogPrimitive.Description>
                 )}
               </div>
@@ -408,7 +417,7 @@ export function ConflictCompareDialog({
                       if (ok) onOpenChange(false)
                     }}
                   >
-                    中止 {activeOp === 'cherry-pick' ? 'Cherry-pick' : '合并'}
+                    {activeOp === 'cherry-pick' ? t('abortCherryPickBtn') : t('abortMergeBtn')}
                   </Button>
                   <Button
                     size="sm"
@@ -421,14 +430,14 @@ export function ConflictCompareDialog({
                     }}
                   >
                     <GitMerge className="h-3.5 w-3.5" />
-                    完成并提交
+                    {t('completeAndCommitBtn')}
                   </Button>
                 </>
               ) : null}
               <DialogPrimitive.Close asChild>
                 <button
                   type="button"
-                  aria-label="关闭"
+                  aria-label={t('close')}
                   className="focus-ring flex h-7 w-7 items-center justify-center rounded-md text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
                 >
                   <X className="h-4 w-4" />
@@ -440,12 +449,12 @@ export function ConflictCompareDialog({
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="flex w-[228px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)]">
               <div className="border-b border-[var(--border)] px-3 py-2 text-[11px] font-semibold text-[var(--muted)]">
-                冲突文件 ({conflictedFiles.length} 未解决)
+                {t('conflictFilesSidebarHeader', { count: conflictedFiles.length })}
               </div>
               <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
                 {displayFiles.length === 0 ? (
                   <div className="px-2 py-8 text-center text-xs text-[var(--faint)]">
-                    当前没有冲突文件
+                    {t('noConflictedFiles')}
                   </div>
                 ) : (
                   displayFiles.map((filePath) => {
@@ -491,7 +500,7 @@ export function ConflictCompareDialog({
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                   <CheckCircle2 className="h-8 w-8 text-[var(--success)]" />
                   <div className="text-sm font-medium text-[var(--text-strong)]">
-                    所有冲突已处理完成
+                    {t('allConflictsDoneTitle')}
                   </div>
                   {activeOp ? (
                     <Button
@@ -503,7 +512,7 @@ export function ConflictCompareDialog({
                       }}
                     >
                       <GitMerge className="h-3.5 w-3.5" />
-                      完成并提交 {activeOp === 'cherry-pick' ? 'Cherry-pick' : '合并'}
+                      {t('completeAndCommitOp', { op: opLabel })}
                     </Button>
                   ) : null}
                 </div>
@@ -517,13 +526,16 @@ export function ConflictCompareDialog({
                       {isCurrentFileConflicted ? (
                         conflictSegments.length > 0 ? (
                           <Badge variant={draftHasMarkers ? 'warning' : 'success'}>
-                            共 {conflictSegments.length} 处冲突 · 已选 {resolvedConflictCount}
+                            {t('conflictProgressBadge', {
+                              total: conflictSegments.length,
+                              resolved: resolvedConflictCount
+                            })}
                           </Badge>
                         ) : (
-                          <Badge variant="warning">无内联标记（请直接选择版本）</Badge>
+                          <Badge variant="warning">{t('noInlineMarkersBadge')}</Badge>
                         )
                       ) : (
-                        <Badge variant="success">已标记解决并暂存</Badge>
+                        <Badge variant="success">{t('resolvedAndStagedBadge')}</Badge>
                       )}
                     </div>
 
@@ -531,10 +543,10 @@ export function ConflictCompareDialog({
                       {conflictSegments.length > 0 ? (
                         <>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => pickAll('ours')}>
-                            全部采用左侧 (Ours)
+                            {t('useAllOursBtn')}
                           </Button>
                           <Button size="sm" variant="secondary" disabled={busy} onClick={() => pickAll('theirs')}>
-                            全部采用右侧 (Theirs)
+                            {t('useAllTheirsBtn')}
                           </Button>
                           <Button
                             size="sm"
@@ -543,7 +555,7 @@ export function ConflictCompareDialog({
                             onClick={() => pickAll('unresolved')}
                           >
                             <RotateCcw className="h-3 w-3" />
-                            重置
+                            {t('resetShort')}
                           </Button>
                         </>
                       ) : null}
@@ -552,11 +564,11 @@ export function ConflictCompareDialog({
                           size="sm"
                           variant="secondary"
                           disabled={busy}
-                          title="恢复为未解决冲突状态，重新选择 Ours / Theirs"
+                          title={t('undoConflictBtnTooltip')}
                           onClick={() => void handleUndo()}
                         >
                           <Undo2 className="h-3.5 w-3.5" />
-                          撤销并重新选择
+                          {t('undoConflictSelection')}
                         </Button>
                       ) : null}
                       {isCurrentFileConflicted && inspectData && !inspectData.binary ? (
@@ -565,11 +577,11 @@ export function ConflictCompareDialog({
                           variant="primary"
                           loading={busy}
                           disabled={draftHasMarkers || busy}
-                          title={draftHasMarkers ? '仍存在未处理的冲突标记 (<<<<<<<)' : 'Ctrl+S 保存并暂存'}
+                          title={draftHasMarkers ? t('saveConflictDisabledTooltip') : t('saveConflictReadyTooltip')}
                           onClick={() => void handleSave()}
                         >
                           <Save className="h-3.5 w-3.5" />
-                          保存并标记已解决
+                          {t('saveAndMarkResolvedBtn')}
                         </Button>
                       ) : null}
                     </div>
@@ -588,18 +600,18 @@ export function ConflictCompareDialog({
                       <AlertTriangle className="h-7 w-7 text-[var(--warning)]" />
                       <div className="text-center">
                         <div className="text-sm font-medium text-[var(--text-strong)]">
-                          二进制文件冲突无法逐行对比
+                          {t('binaryConflictTitle')}
                         </div>
                         <div className="mt-1 text-xs text-[var(--muted)]">
-                          请直接选择保留当前分支版本或采用传入分支版本：
+                          {t('binaryConflictDesc')}
                         </div>
                       </div>
                       <div className="flex gap-2">
                         <Button variant="secondary" loading={busy} onClick={() => void handleResolveSide('ours')}>
-                          保留当前版本 (Ours)
+                          {t('keepOursBtn')}
                         </Button>
                         <Button variant="primary" loading={busy} onClick={() => void handleResolveSide('theirs')}>
-                          采用传入版本 (Theirs)
+                          {t('takeTheirsBtn')}
                         </Button>
                       </div>
                     </div>
@@ -608,10 +620,10 @@ export function ConflictCompareDialog({
                       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
                         <CheckCircle2 className="h-8 w-8 text-[var(--success)]" />
                         <div className="text-sm font-medium text-[var(--text-strong)]">
-                          该文件已标记解决并暂存
+                          {t('fileMarkedResolvedTitle')}
                         </div>
                         <div className="max-w-md text-xs text-[var(--muted)]">
-                          如需改选其他版本，点击上方“撤销并重新选择”，即可恢复冲突状态重新选择。
+                          {t('fileMarkedResolvedDesc')}
                         </div>
                       </div>
                       {inspectData.worktree ? (
@@ -624,7 +636,7 @@ export function ConflictCompareDialog({
                     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                       <div className="grid shrink-0 grid-cols-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] font-semibold">
                         <div className="flex items-center justify-between border-r border-[var(--border)] px-3 py-1.5 text-[var(--success)]">
-                          <span>当前版本 (Ours{branchName ? ` · ${branchName}` : ''})</span>
+                          <span>{currentColumnTitle}</span>
                           {inspectData.hasOurs ? (
                             <Button
                               size="sm"
@@ -632,10 +644,10 @@ export function ConflictCompareDialog({
                               disabled={busy}
                               onClick={() => void handleResolveSide('ours')}
                             >
-                              采用当前 (Ours)
+                              {t('acceptOursBtn')}
                             </Button>
                           ) : (
-                            <span className="text-[10px] text-[var(--faint)]">此侧无文件内容</span>
+                            <span className="text-[10px] text-[var(--faint)]">{t('noFileContentOnSide')}</span>
                           )}
                         </div>
                         <div className="flex items-center justify-between px-3 py-1.5 text-[var(--warning)]">
@@ -647,19 +659,19 @@ export function ConflictCompareDialog({
                               disabled={busy}
                               onClick={() => void handleResolveSide('theirs')}
                             >
-                              采用传入 (Theirs)
+                              {t('acceptTheirsBtn')}
                             </Button>
                           ) : (
-                            <span className="text-[10px] text-[var(--faint)]">此侧无文件内容</span>
+                            <span className="text-[10px] text-[var(--faint)]">{t('noFileContentOnSide')}</span>
                           )}
                         </div>
                       </div>
                       <div className="grid min-h-0 flex-1 grid-cols-2 overflow-auto code-font text-[11px] leading-5">
                         <pre className="m-0 border-r border-[var(--border)] bg-[var(--diff-add-bg)] p-3 whitespace-pre-wrap break-all text-[var(--text)]">
-                          {inspectData.hasOurs ? inspectData.ours : '(当前分支中该文件不存在 / 已删除)'}
+                          {inspectData.hasOurs ? inspectData.ours : t('missingInOursPlaceholder')}
                         </pre>
                         <pre className="m-0 bg-[var(--diff-del-bg)] p-3 whitespace-pre-wrap break-all text-[var(--text)]">
-                          {inspectData.hasTheirs ? inspectData.theirs : '(传入分支中该文件不存在 / 已删除)'}
+                          {inspectData.hasTheirs ? inspectData.theirs : t('missingInTheirsPlaceholder')}
                         </pre>
                       </div>
                     </div>
@@ -668,9 +680,7 @@ export function ConflictCompareDialog({
                       <div className="grid shrink-0 grid-cols-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] font-semibold">
                         <div className="flex items-center gap-2 border-r border-[var(--border)] px-3 py-1.5 text-[var(--success)]">
                           <span className="h-2 w-2 rounded-full bg-[var(--success)]" />
-                          <span className="truncate">
-                            当前版本 (Ours{branchName ? ` · ${branchName}` : ''})
-                          </span>
+                          <span className="truncate">{currentColumnTitle}</span>
                         </div>
                         <div className="flex items-center gap-2 px-3 py-1.5 text-[var(--danger)]">
                           <span className="h-2 w-2 rounded-full bg-[var(--danger)]" />
@@ -717,7 +727,7 @@ export function ConflictCompareDialog({
                               <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--border)] bg-[var(--diff-hunk-bg)] px-3 py-1">
                                 <div className="flex items-center gap-2 text-[11px]">
                                   <span className="font-semibold text-[var(--text-strong)]">
-                                    冲突 #{seg.conflictIndex}
+                                    {t('conflictHunkIndex', { index: seg.conflictIndex })}
                                   </span>
                                   <Badge
                                     variant={
@@ -726,7 +736,7 @@ export function ConflictCompareDialog({
                                         : 'success'
                                     }
                                   >
-                                    {CHOICE_LABEL[choice]}
+                                    {t(CHOICE_LABEL_KEY[choice])}
                                   </Badge>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1">
@@ -736,7 +746,7 @@ export function ConflictCompareDialog({
                                     onClick={() => pickChoice(seg.id, 'ours')}
                                   >
                                     {choice === 'ours' ? <Check className="h-3 w-3" /> : null}
-                                    采用 Ours
+                                    {t('pickOursShort')}
                                   </Button>
                                   <Button
                                     size="sm"
@@ -744,21 +754,21 @@ export function ConflictCompareDialog({
                                     onClick={() => pickChoice(seg.id, 'theirs')}
                                   >
                                     {choice === 'theirs' ? <Check className="h-3 w-3" /> : null}
-                                    采用 Theirs
+                                    {t('pickTheirsShort')}
                                   </Button>
                                   <Button
                                     size="sm"
                                     variant={choice === 'both' ? 'primary' : 'secondary'}
                                     onClick={() => pickChoice(seg.id, 'both')}
                                   >
-                                    双方保留
+                                    {t('keepBothShort')}
                                   </Button>
                                   <Button
                                     size="sm"
                                     variant={choice === 'theirs-first' ? 'primary' : 'secondary'}
                                     onClick={() => pickChoice(seg.id, 'theirs-first')}
                                   >
-                                    传入优先
+                                    {t('theirsFirstShort')}
                                   </Button>
                                   {choice !== 'unresolved' ? (
                                     <Button
@@ -766,7 +776,7 @@ export function ConflictCompareDialog({
                                       variant="ghost"
                                       onClick={() => pickChoice(seg.id, 'unresolved')}
                                     >
-                                      重置
+                                      {t('resetShort')}
                                     </Button>
                                   ) : null}
                                 </div>
@@ -839,14 +849,14 @@ export function ConflictCompareDialog({
                         className="flex w-full items-center justify-between px-3.5 py-1.5 text-left text-xs font-medium text-[var(--text-strong)] hover:bg-[var(--panel-soft)]"
                       >
                         <div className="flex items-center gap-2">
-                          <span>最终合并结果（非对比视图，点击展开手动微调）</span>
-                          {manualEdited ? <Badge variant="accent">已手动编辑</Badge> : null}
+                          <span>{t('mergedResultEditorHeader')}</span>
+                          {manualEdited ? <Badge variant="accent">{t('manuallyEditedBadge')}</Badge> : null}
                           {draftHasMarkers ? (
                             <span className="text-[11px] text-[var(--warning)]">
-                              仍包含未解决的冲突标记，请完成选择或手动删除 &lt;&lt;&lt;&lt;&lt;&lt;&lt; / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt;
+                              {t('remainingMarkersWarning')}
                             </span>
                           ) : (
-                            <span className="text-[11px] text-[var(--success)]">无冲突标记，可保存</span>
+                            <span className="text-[11px] text-[var(--success)]">{t('noMarkersReady')}</span>
                           )}
                         </div>
                         {editorExpanded ? (

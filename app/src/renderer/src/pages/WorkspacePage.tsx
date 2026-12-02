@@ -360,7 +360,7 @@ export function WorkspacePage() {
 
   const handleMergeBranch = async (target: string, noFf = false) => {
     if (!target.trim()) {
-      useAppStore.getState().toast('error', '请选择要合并的分支')
+      useAppStore.getState().toast('error', t('selectMergeBranchErr'))
       return
     }
     const outcome = await mergeBranch(target.trim(), noFf)
@@ -422,7 +422,7 @@ export function WorkspacePage() {
         onSelect: () => handleSwitchBranch(branch.shortName)
       })
       items.push({
-        label: `合并到当前分支 (${branch.shortName})`,
+        label: t('mergeIntoCurrentCtx', { name: branch.shortName }),
         icon: <GitMerge className="h-3.5 w-3.5" />,
         onSelect: () => void handleMergeBranch(branch.shortName, false)
       })
@@ -455,7 +455,7 @@ export function WorkspacePage() {
           onSelect: () => handleCheckoutNode(row.hash)
         },
         {
-          label: `Cherry-pick 此提交 (${row.hash})`,
+          label: t('cherryPickCommitCtx', { hash: row.hash }),
           icon: <CopyPlus className="h-3.5 w-3.5" />,
           onSelect: () => void handleCherryPick(row.hash)
         },
@@ -674,7 +674,7 @@ export function WorkspacePage() {
             disabled={loading.mutation || branches.filter((item) => !item.isCurrent).length === 0}
             onClick={() => startMergeDialog()}
           >
-            <GitMerge className="h-3.5 w-3.5" /> 合并
+            <GitMerge className="h-3.5 w-3.5" /> {t('mergeBtn')}
           </Button>
           <Button variant="secondary" size="sm" loading={loading.mutation} onClick={fetchRepo}>
             <Download className="h-3.5 w-3.5" /> {t('fetchBtn')}
@@ -743,10 +743,10 @@ export function WorkspacePage() {
               <div className="min-w-0">
                 <span className="font-medium">
                   {status?.hasConflicts
-                    ? `存在 ${conflicted.length} 个冲突文件`
+                    ? t('conflictsCountBanner', { count: conflicted.length })
                     : status?.operation === 'cherry-pick'
-                      ? 'Cherry-pick 冲突已全部解决，可继续提交'
-                      : '合并冲突已全部解决，可继续提交'}
+                      ? t('cherryPickConflictsResolvedBanner')
+                      : t('mergeConflictsResolvedBanner')}
                 </span>
                 {status?.operationMessage ? (
                   <span className="ml-2 text-[11px] opacity-85">({status.operationMessage})</span>
@@ -767,7 +767,7 @@ export function WorkspacePage() {
               ) : null}
               <Button size="sm" variant="secondary" onClick={() => openConflictWindow(conflicted[0]?.path ?? '')}>
                 <Columns2 className="h-3.5 w-3.5" />
-                {status?.hasConflicts ? '左右对比解决冲突' : '查看对比视窗'}
+                {status?.hasConflicts ? t('openConflictCompareBtn') : t('openCompareModalBtn')}
               </Button>
               {status?.operation === 'merge' || status?.operation === 'cherry-pick' ? (
                 <>
@@ -779,7 +779,7 @@ export function WorkspacePage() {
                       onClick={() => void continueOperation(status.operation as 'merge' | 'cherry-pick')}
                     >
                       <GitMerge className="h-3.5 w-3.5" />
-                      完成并提交
+                      {t('completeAndCommitBtn')}
                     </Button>
                   ) : null}
                   <Button
@@ -789,9 +789,9 @@ export function WorkspacePage() {
                     onClick={() => {
                       const op = status.operation as 'merge' | 'cherry-pick'
                       setConfirm({
-                        title: op === 'cherry-pick' ? '中止 Cherry-pick' : '中止合并',
-                        description: '确定放弃当前操作并还原工作区吗？',
-                        confirmLabel: '确认中止',
+                        title: op === 'cherry-pick' ? t('abortCherryPickTitle') : t('abortMergeTitle'),
+                        description: t('abortOpConfirmDesc'),
+                        confirmLabel: t('confirmAbortBtn'),
                         danger: true,
                         action: async () => {
                           await abortOperation(op)
@@ -799,7 +799,7 @@ export function WorkspacePage() {
                       })
                     }}
                   >
-                    中止操作
+                    {t('abortOpBtn')}
                   </Button>
                 </>
               ) : null}
@@ -1408,13 +1408,13 @@ export function WorkspacePage() {
       <Dialog
         open={mergeDialog}
         onOpenChange={setMergeDialog}
-        title="合并分支到当前分支"
-        description={`当前分支：${branchLabel}`}
+        title={t('mergeDialogTitle')}
+        description={t('currentBranchSubtitle', { branch: branchLabel })}
         width="max-w-md"
         footer={
           <>
             <Button variant="ghost" onClick={() => setMergeDialog(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
@@ -1423,25 +1423,25 @@ export function WorkspacePage() {
               onClick={() => void handleMergeBranch(mergeTarget, mergeNoFf)}
             >
               <GitMerge className="h-3.5 w-3.5" />
-              开始合并
+              {t('startMergeBtn')}
             </Button>
           </>
         }
       >
-        <Field label="选择要合并进来的源分支">
+        <Field label={t('mergeSourceBranchLabel')}>
           <Select value={mergeTarget} onChange={(event) => setMergeTarget(event.target.value)}>
             {branches
               .filter((item) => !item.isCurrent)
               .map((item) => (
                 <option key={item.refName} value={item.shortName}>
-                  {item.shortName} ({item.type === 'remote' ? '远程' : '本地'})
+                  {item.shortName} ({item.type === 'remote' ? t('remoteLabel') : t('localLabel')})
                 </option>
               ))}
           </Select>
         </Field>
         <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
           <span className="text-xs font-medium text-[var(--text)]">
-            禁用快进合并（始终生成 Merge 提交 --no-ff）
+            {t('mergeNoFfLabel')}
           </span>
           <Switch checked={mergeNoFf} onCheckedChange={setMergeNoFf} />
         </div>
@@ -1794,12 +1794,12 @@ function FileRow({
             <Button
               size="sm"
               variant="secondary"
-              title="打开左右对比冲突解决窗口"
+              title={t('openConflictCompareTooltip')}
               onClick={onOpenConflictCompare}
               disabled={disabled}
             >
               <Columns2 className="h-3 w-3" />
-              左右对比
+              {t('sideBySideShort')}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => onResolve('ours')} disabled={disabled}>
               {t('useOurs')}

@@ -26,7 +26,7 @@ function driveTag(path: string): string {
 }
 
 export function TitleBar() {
-  const { language, t } = useI18n()
+  const { t } = useI18n()
   const fullscreen = useFullscreenState()
   const activePage = useAppStore((state) => state.activePage)
   const setActivePage = useAppStore((state) => state.setActivePage)
@@ -286,12 +286,12 @@ export function TitleBar() {
             {!loading.scan ? <RefreshCw className="h-3.5 w-3.5" /> : null}
           </Button>
         </Tooltip>
-        <Tooltip content={fullscreen ? (language === 'en' ? 'Exit fullscreen (F11)' : '退出全屏 (F11)') : language === 'en' ? 'Fullscreen (F11)' : '全屏 (F11)'}>
+        <Tooltip content={fullscreen ? t('exitFullscreenShortcut') : t('fullscreenShortcut')}>
           <Button
             variant="ghost"
             size="icon"
             className="titlebar-no-drag"
-            aria-label={fullscreen ? (language === 'en' ? 'Exit fullscreen' : '退出全屏') : language === 'en' ? 'Fullscreen' : '全屏'}
+            aria-label={fullscreen ? t('exitFullscreen') : t('fullscreen')}
             onClick={() => void toggleFullscreen()}
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
