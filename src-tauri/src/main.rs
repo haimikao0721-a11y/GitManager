@@ -19,7 +19,7 @@ fn data_dir(app: &tauri::App) -> PathBuf {
     }
 
     // The portable build keeps its data next to the build output, matching
-    // dist/启动.ps1. The installed build uses the standard per-user directory.
+    // dist/start.ps1. The installed build uses the standard per-user directory.
     if cfg!(debug_assertions) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         return root.join("dist").join("data");

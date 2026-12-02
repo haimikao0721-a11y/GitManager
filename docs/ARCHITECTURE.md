@@ -58,7 +58,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 
 ## 进程与生命周期
 
-1. 用户启动 `dist\Git管理器.exe`（或 `启动.ps1`）。
+1. 用户启动 `dist\Git管理器.exe`（或 `start.ps1`）。
 2. 启动器设置 `GIT_SWITCHER_V2_DATA=<root>\data`，以 `CREATE_NO_WINDOW` 启动 `gitcore.exe --serve --open --web-root <root>\web`。
 3. `gitcore.exe` 通过命名互斥量 `Local\GitAccountSwitcherV2` 检查单实例；若已运行则读取 `data/runtime.json` 端口并拉起新窗口后退出。
 4. 首次启动绑定 `127.0.0.1:17893`（占用则顺延），写入 `data/runtime.json`，并使用独立 `--user-data-dir=<data>\browser-profile` 启动 Chrome/Edge `--app` 窗口（`1460×940`）。

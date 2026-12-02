@@ -73,7 +73,7 @@ Supported links:
 2. Double-click **`GitManager.cmd`** in the extracted folder.
 3. The launcher starts the local core and opens a standalone Edge `Git管理器` window.
 
-For local builds, the desktop shortcut `Git管理器` runs `dist\启动.ps1`. The launcher avoids spawning `explorer.exe` to prevent `0xc0000142` startup errors.
+For local builds, the desktop shortcut `Git管理器` runs `dist\start.ps1`. The launcher avoids spawning `explorer.exe` to prevent `0xc0000142` startup errors. If the shortcut is missing, run `tools\pipeline\create_shortcut.ps1` to recreate it.
 
 On first launch:
 
@@ -124,7 +124,7 @@ pnpm --dir app install
 python tools/pipeline/build.py
 ```
 
-The portable build is written to `dist\`; launch it with `dist\启动.ps1`.
+The portable build is written to `dist\`; launch it with `dist\start.ps1`.
 
 ### Build components separately
 

@@ -96,7 +96,7 @@ def test_integration(core_exe: Path) -> None:
 def assemble(core_exe: Path) -> None:
     # Keep dist/data (config, browser profile, backups) across rebuilds.
     DIST.mkdir(parents=True, exist_ok=True)
-    for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
+    for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
         target = DIST / name
         if target.is_dir():
             shutil.rmtree(target)
@@ -104,7 +104,7 @@ def assemble(core_exe: Path) -> None:
             target.unlink()
     shutil.copy2(core_exe, DIST / "gitcore.exe")
     shutil.copytree(APP / "out" / "renderer", DIST / "web")
-    shutil.copy2(ROOT / "启动.ps1", DIST / "启动.ps1")
+    shutil.copy2(ROOT / "start.ps1", DIST / "start.ps1")
     for name in ("README.md", "README.en.md", "VERSION", "CHANGELOG.md", "LICENSE"):
         source = ROOT / name
         if source.exists():
@@ -116,7 +116,7 @@ def assemble(core_exe: Path) -> None:
     if assets.exists():
         shutil.copytree(assets, DIST / "assets")
     print(f"\nPortable build ready: {DIST}")
-    print("Launch with the desktop shortcut Git管理器.lnk (backed by dist/启动.ps1).")
+    print("Launch with the desktop shortcut Git管理器.lnk (backed by dist/start.ps1).")
 
 
 def package_release() -> Path:
@@ -137,7 +137,7 @@ def package_release() -> Path:
         "CHANGELOG.md",
         "VERSION",
         "LICENSE",
-        "启动.ps1",
+        "start.ps1",
     )
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
@@ -154,7 +154,7 @@ def package_release() -> Path:
                         zf.write(child, f"{archive_name}/{rel}")
         portable_entry = (
             "@echo off\r\n"
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0启动.ps1\"\r\n"
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0start.ps1\"\r\n"
         )
         zf.writestr(f"{archive_name}/GitManager.cmd", portable_entry)
 

@@ -5,7 +5,10 @@
 )
 
 $appExe = Join-Path $Root 'Git管理器.exe'
-$launcher = Join-Path $Root '启动.ps1'
+$launcher = Join-Path $Root 'dist\start.ps1'
+if (-not (Test-Path $launcher)) {
+  $launcher = Join-Path $Root 'start.ps1'
+}
 $shortcutPath = Join-Path $OutDir "$Name.lnk"
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
@@ -16,11 +19,15 @@ if (Test-Path $appExe) {
   $shortcut.WorkingDirectory = $Root
   $shortcut.IconLocation = "$appExe,0"
 } elseif (Test-Path $launcher) {
-  $shortcut.TargetPath = 'powershell.exe'
+  $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  if (-not (Test-Path $powershell)) {
+    $powershell = 'powershell.exe'
+  }
+  $shortcut.TargetPath = $powershell
   $shortcut.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f $launcher
-  $shortcut.WorkingDirectory = $Root
+  $shortcut.WorkingDirectory = Split-Path -Parent $launcher
   $shortcut.WindowStyle = 7
-  $coreExe = Join-Path $Root 'gitcore.exe'
+  $coreExe = Join-Path $Root 'dist\gitcore.exe'
   $appIcon = Join-Path $Root 'assets\app.ico'
   if (Test-Path $coreExe) {
     $shortcut.IconLocation = "$coreExe,0"
