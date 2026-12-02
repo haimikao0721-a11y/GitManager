@@ -183,8 +183,7 @@ function ColorControl({
 }
 
 export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => void }) {
-  const { language } = useI18n()
-  const en = language === 'en'
+  const { t } = useI18n()
   const config = useAppStore((state) => state.config)
   const updateTerminalAppearance = useAppStore((state) => state.updateTerminalAppearance)
   const uploadTerminalBackground = useAppStore((state) => state.uploadTerminalBackground)
@@ -247,13 +246,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
 
   const resetAll = () => {
     void updateTerminalAppearance(DEFAULT_TERMINAL_APPEARANCE, { saveNow: true }).then(() => {
-      toast(
-        'success',
-        en ? 'Terminal appearance reset' : '终端外观已恢复默认',
-        en
-          ? 'Colors follow the current theme again.'
-          : '颜色重新跟随当前主题。'
-      )
+      toast('success', t('terminalAppearanceResetTitle'), t('terminalAppearanceResetDesc'))
     })
   }
 
@@ -264,8 +257,8 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
     if (!file.type.startsWith('image/')) {
       toast(
         'error',
-        en ? 'Choose an image file' : '请选择图片文件',
-        en ? 'Terminal backgrounds support PNG, JPG, WebP, GIF, BMP and AVIF.' : '终端底图支持 PNG、JPG、WebP、GIF、BMP、AVIF。'
+        t('terminalBgChooseImageTitle'),
+        t('terminalBgChooseImageDesc')
       )
       return
     }
@@ -279,7 +272,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
 
   const clearBackground = () => {
     void updateTerminalAppearance({ backgroundImage: '' }, { saveNow: true }).then(() => {
-      toast('success', en ? 'Terminal background cleared' : '终端底图已清除')
+      toast('success', t('terminalBgCleared'))
     })
   }
 
@@ -287,26 +280,22 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
     <Card className="p-4">
       <div onPointerDown={onPreview} onFocusCapture={onPreview}>
         <SectionTitle
-          title={en ? 'Terminal Appearance' : '终端外观'}
+          title={t('terminalAppearanceTitle')}
           action={
             <Button size="sm" variant="ghost" disabled={isDefault} onClick={resetAll}>
               <RotateCcw className="h-3.5 w-3.5" />
-              {en ? 'Reset' : '恢复默认'}
+              {t('resetToDefault')}
             </Button>
           }
         />
 
         <div className="mb-3 flex items-start gap-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-2 text-[11px] leading-4 text-[var(--muted)]">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-          <span>
-            {en
-              ? 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.'
-              : '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。'}
-          </span>
+          <span>{t('terminalAppearanceNote')}</span>
         </div>
 
         <div className="space-y-3.5">
-          <Field label={en ? 'Font family' : '字体'}>
+          <Field label={t('terminalFontFamily')}>
             <>
               <Select
                 value={
@@ -316,7 +305,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                 }
                 onChange={(event) => selectFont(event.target.value)}
                 className="text-[12px]"
-                aria-label={en ? 'Font family' : '字体'}
+                aria-label={t('terminalFontFamilyAria')}
               >
                 {FONT_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -324,7 +313,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                   </option>
                 ))}
                 <option value={CUSTOM_FONT_OPTION}>
-                  {en ? 'Custom…' : '自定义…'}
+                  {t('terminalFontCustom')}
                 </option>
               </Select>
               {customFont ? (
@@ -345,7 +334,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                     className="h-9 shrink-0"
                     onClick={commitFont}
                   >
-                    {en ? 'Apply' : '应用'}
+                    {t('apply')}
                   </Button>
                 </div>
               ) : null}
@@ -354,7 +343,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
 
           <div className="space-y-3">
             <RangeRow
-              label={en ? 'Global size' : '全局字号'}
+              label={t('terminalFontSize')}
               value={appearance.fontSize}
               min={12}
               max={48}
@@ -363,7 +352,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
               onChange={(fontSize) => void updateTerminalAppearance({ fontSize })}
             />
             <RangeRow
-              label={en ? 'Line height' : '行高'}
+              label={t('terminalLineHeight')}
               value={appearance.lineHeight}
               min={1}
               max={2}
@@ -372,7 +361,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
               onChange={(lineHeight) => void updateTerminalAppearance({ lineHeight })}
             />
             <RangeRow
-              label={en ? 'Terminal opacity' : '终端不透明度'}
+              label={t('terminalOpacity')}
               value={appearance.opacity}
               min={0}
               max={100}
@@ -384,35 +373,35 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <ColorControl
-              label={en ? 'Text color' : '字体颜色'}
+              label={t('terminalTextColor')}
               value={appearance.foreground}
               fallback={resolvedTheme.foreground ?? '#d4d7dd'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(foreground) => void updateTerminalAppearance({ foreground })}
             />
             <ColorControl
-              label={en ? 'Background' : '终端背景'}
+              label={t('terminalBgColor')}
               value={appearance.background}
               fallback={resolvedTheme.background ?? '#0f1013'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(background) => void updateTerminalAppearance({ background })}
             />
             <ColorControl
-              label={en ? 'Cursor' : '光标颜色'}
+              label={t('terminalCursorColor')}
               value={appearance.cursor}
               fallback={resolvedTheme.cursor ?? '#f3f4f6'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(cursor) => void updateTerminalAppearance({ cursor })}
             />
             <ColorControl
-              label={en ? 'Selection' : '选中背景'}
+              label={t('terminalSelectionColor')}
               value={appearance.selectionBackground}
               fallback={resolvedTheme.selectionBackground ?? '#3e424d'}
-              followLabel={en ? 'Follow theme' : '跟随主题'}
-              resetLabel={en ? 'Reset color' : '恢复主题颜色'}
+              followLabel={t('terminalFollowTheme')}
+              resetLabel={t('terminalResetColor')}
               onChange={(selectionBackground) =>
                 void updateTerminalAppearance({ selectionBackground })
               }
@@ -422,7 +411,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
           <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5">
             <div className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
               <ImageIcon className="h-3 w-3" />
-              {en ? 'Terminal background image' : '终端底图'}
+              {t('terminalBgSectionTitle')}
             </div>
             <div className="flex items-start gap-2.5">
               <div
@@ -433,14 +422,10 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                 <div className="truncate text-[11px] text-[var(--muted)]" title={appearance.backgroundImage}>
                   {appearance.backgroundImage
                     ? appearance.backgroundImage
-                    : en
-                      ? 'No custom image'
-                      : '未设置底图'}
+                    : t('terminalBgNone')}
                 </div>
                 <div className="mt-0.5 text-[10px] leading-4 text-[var(--faint)]">
-                  {en
-                    ? 'The image sits under the terminal surface. Lower Terminal opacity to reveal it; 0% is fully transparent.'
-                    : '底图位于终端背景色下方。调低“终端不透明度”即可看到底图；0% 为全透明。'}
+                  {t('terminalBgHint')}
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <Button
@@ -450,19 +435,17 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                     onClick={() => backgroundInputRef.current?.click()}
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    {en ? 'Upload image' : '上传图片'}
+                    {t('terminalBgUploadBtn')}
                   </Button>
                   {appearance.backgroundImage ? (
                     <Button size="sm" variant="ghost" onClick={clearBackground}>
                       <Trash2 className="h-3.5 w-3.5" />
-                      {en ? 'Clear' : '清除'}
+                      {t('clear')}
                     </Button>
                   ) : null}
                 </div>
                 <div className="mt-1 text-[10px] text-[var(--faint)]">
-                  {en
-                    ? 'PNG, JPG, WebP, GIF, BMP, AVIF or SVG · up to 25 MB'
-                    : 'PNG、JPG、WebP、GIF、BMP、AVIF 或 SVG · 最大 25 MB'}
+                  {t('terminalBgFormatsHint')}
                 </div>
               </div>
             </div>

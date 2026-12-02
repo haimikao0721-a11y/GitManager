@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { SquareTerminal } from 'lucide-react'
 import type { TerminalAppearanceSettings, Theme } from '@/types/api'
+import { useI18n } from '@/lib/i18n'
 import { backgroundMediaUrl } from '@/lib/appearance'
 import { colorWithAlpha, resolveTerminalTheme } from '@/lib/terminalAppearance'
 import { cn } from '@/lib/utils'
@@ -21,6 +22,7 @@ export function TerminalPreview({
   theme: Theme
   className?: string
 }) {
+  const { t } = useI18n()
   const resolvedTheme = useMemo(
     () => resolveTerminalTheme(appearance, theme),
     [appearance, theme]
@@ -101,7 +103,7 @@ export function TerminalPreview({
         <span className="font-mono">
           {appearance.fontSize}px · {appearance.lineHeight}× · {appearance.opacity}%
         </span>
-        <span>全局 · 独立</span>
+        <span>{t('terminalGlobalIndependent')}</span>
       </div>
     </div>
   )

@@ -79,7 +79,7 @@ export function CommandPalette() {
       { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
       {
         id: 'theme-page',
-        label: language === 'en' ? 'Appearance' : '外观与预览',
+        label: t('appearanceAndPreview'),
         icon: Palette,
         run: navigate('theme')
       },
@@ -108,13 +108,7 @@ export function CommandPalette() {
       },
       {
         id: 'fullscreen',
-        label: fullscreen
-          ? language === 'en'
-            ? 'Exit Fullscreen'
-            : '退出全屏'
-          : language === 'en'
-            ? 'Fullscreen'
-            : '全屏',
+        label: fullscreen ? t('exitFullscreen') : t('fullscreen'),
         meta: 'F11',
         icon: fullscreen ? Minimize2 : Maximize2,
         run: () => {

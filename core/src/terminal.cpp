@@ -20,8 +20,8 @@ namespace {
 
 constexpr size_t kMaxBufferedOutput = 4 * 1024 * 1024;
 
-std::string WindowsError(const char* prefix) {
-    return std::string(prefix) + ": " +
+std::string WindowsError(const std::string& prefix) {
+    return prefix + ": " +
            std::system_category().message(static_cast<int>(GetLastError()));
 }
 
@@ -51,26 +51,27 @@ std::wstring ResolveShell(const std::string& requested, std::string& display,
             std::wstring path = resolve(exe);
             if (!path.empty()) return path;
         }
-        error = "找不到可用的 PowerShell 或 cmd.exe。";
+        error = UiText("找不到可用的 PowerShell 或 cmd.exe。",
+                       "Could not find an available PowerShell or cmd.exe.");
         return {};
     }
     if (option == "pwsh") {
         std::wstring path = resolve(L"pwsh.exe");
-        if (path.empty()) error = "找不到 pwsh.exe。";
+        if (path.empty()) error = UiText("找不到 pwsh.exe。", "pwsh.exe not found.");
         return path;
     }
     if (option == "powershell" || option == "windows-powershell") {
         std::wstring path = resolve(L"powershell.exe");
-        if (path.empty()) error = "找不到 powershell.exe。";
+        if (path.empty()) error = UiText("找不到 powershell.exe。", "powershell.exe not found.");
         return path;
     }
     if (option == "cmd") {
         std::wstring path = resolve(L"cmd.exe");
-        if (path.empty()) error = "找不到 cmd.exe。";
+        if (path.empty()) error = UiText("找不到 cmd.exe。", "cmd.exe not found.");
         return path;
     }
 
-    error = "不支持的终端 Shell：" + requested;
+    error = UiText("不支持的终端 Shell：" + requested, "Unsupported terminal shell: " + requested);
     return {};
 }
 
@@ -113,7 +114,7 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
         cwd = PathToUtf8(fs::current_path());
     }
     if (cwd.empty() || !fs::is_directory(PathFromUtf8(cwd), ec)) {
-        error = "终端工作目录无效。";
+        error = UiText("终端工作目录无效。", "Invalid terminal working directory.");
         return false;
     }
     cwd_ = cwd;
@@ -146,22 +147,22 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     };
 
     if (!CreatePipe(&inputRead, &inputWrite, &sa, 0)) {
-        error = WindowsError("创建终端输入管道失败");
+        error = WindowsError(UiText("创建终端输入管道失败", "Failed to create terminal input pipe"));
         cleanup();
         return false;
     }
     if (!SetHandleInformation(inputWrite, HANDLE_FLAG_INHERIT, 0)) {
-        error = WindowsError("配置终端输入管道失败");
+        error = WindowsError(UiText("配置终端输入管道失败", "Failed to configure terminal input pipe"));
         cleanup();
         return false;
     }
     if (!CreatePipe(&outputRead, &outputWrite, &sa, 0)) {
-        error = WindowsError("创建终端输出管道失败");
+        error = WindowsError(UiText("创建终端输出管道失败", "Failed to create terminal output pipe"));
         cleanup();
         return false;
     }
     if (!SetHandleInformation(outputRead, HANDLE_FLAG_INHERIT, 0)) {
-        error = WindowsError("配置终端输出管道失败");
+        error = WindowsError(UiText("配置终端输出管道失败", "Failed to configure terminal output pipe"));
         cleanup();
         return false;
     }
@@ -173,7 +174,8 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     CloseHandle(outputWrite);
     outputWrite = nullptr;
     if (FAILED(hr)) {
-        error = "创建 ConPTY 失败：" + std::to_string(static_cast<unsigned long>(hr));
+        error = UiText("创建 ConPTY 失败：" + std::to_string(static_cast<unsigned long>(hr)),
+                       "Failed to create ConPTY: " + std::to_string(static_cast<unsigned long>(hr)));
         cleanup();
         return false;
     }
@@ -183,13 +185,13 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     attributeStorage.resize(attributeBytes);
     attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributeStorage.data());
     if (!InitializeProcThreadAttributeList(attributes, 1, 0, &attributeBytes)) {
-        error = WindowsError("初始化终端进程属性失败");
+        error = WindowsError(UiText("初始化终端进程属性失败", "Failed to initialize terminal process attributes"));
         cleanup();
         return false;
     }
     if (!UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
                                    pseudoConsole, sizeof(pseudoConsole), nullptr, nullptr)) {
-        error = WindowsError("绑定 ConPTY 失败");
+        error = WindowsError(UiText("绑定 ConPTY 失败", "Failed to bind ConPTY"));
         cleanup();
         return false;
     }
@@ -220,7 +222,7 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     if (!CreateProcessW(shellPath.c_str(), commandLine.data(), nullptr, nullptr, FALSE, flags,
                         environment.data(), cwdWide.c_str(), &startup.StartupInfo,
                         &processInfo)) {
-        error = WindowsError("启动终端进程失败");
+        error = WindowsError(UiText("启动终端进程失败", "Failed to launch terminal process"));
         cleanup();
         return false;
     }
@@ -251,7 +253,8 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     try {
         reader_ = std::thread([this]() { ReaderLoop(); });
     } catch (const std::exception& exception) {
-        error = std::string("启动终端读取线程失败：") + exception.what();
+        error = UiText(std::string("启动终端读取线程失败：") + exception.what(),
+                       std::string("Failed to start terminal reader thread: ") + exception.what());
         Close();
         return false;
     }
@@ -421,7 +424,7 @@ std::shared_ptr<TerminalSession> TerminalManager::Start(
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (sessions_.size() >= 16) {
-            error = "终端数量已达上限（16 个）。";
+            error = UiText("终端数量已达上限（16 个）。", "Maximum terminal count reached (16).");
             return nullptr;
         }
     }

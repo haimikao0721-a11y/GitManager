@@ -205,7 +205,7 @@ export function Switch({
       onCheckedChange={onCheckedChange}
       disabled={disabled}
       className={cn(
-        'focus-ring relative h-5 w-9 shrink-0 rounded-full border transition-colors',
+        'focus-ring relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-45',
         checked
           ? 'border-transparent bg-[var(--accent)]'
           : 'border-[var(--border-strong)] bg-[var(--panel-soft)]'

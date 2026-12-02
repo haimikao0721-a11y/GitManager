@@ -47,6 +47,27 @@ using json = nlohmann::json;
 
 namespace gs {
 
+inline std::atomic<bool>& UiEnglishFlag() {
+    static std::atomic<bool> flag{false};
+    return flag;
+}
+
+inline bool IsEnglishUi() {
+    return UiEnglishFlag().load(std::memory_order_relaxed);
+}
+
+inline void SetEnglishUi(bool english) {
+    UiEnglishFlag().store(english, std::memory_order_relaxed);
+}
+
+inline std::string UiText(const char* zh, const char* en) {
+    return IsEnglishUi() ? std::string(en) : std::string(zh);
+}
+
+inline std::string UiText(const std::string& zh, const std::string& en) {
+    return IsEnglishUi() ? en : zh;
+}
+
 inline std::string WideToUtf8(const std::wstring& value) {
     if (value.empty()) return {};
     int size = WideCharToMultiByte(CP_UTF8, 0, value.data(), static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);

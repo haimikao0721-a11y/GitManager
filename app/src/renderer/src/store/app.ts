@@ -474,7 +474,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     const path = requireRepo()
     if (!path) return 'failed'
     if (get().loading.mutation) {
-      get().toast('info', '上一个 Git 操作还在进行，请稍候')
+      get().toast('info', tStatic('gitOpBusy'))
       return 'failed'
     }
     setLoading('mutation', true)
@@ -484,13 +484,13 @@ export const useAppStore = create<AppState>()((set, get) => {
       await get().refreshRepo({ history: true })
       await refreshSelectedInfo()
       if (res.conflicted) {
-        get().toast('info', conflictTitle, '已开启左右对比冲突处理视窗')
+        get().toast('info', conflictTitle, tStatic('conflictCompareOpenedDesc'))
         return 'conflicted'
       }
       get().toast('success', successTitle)
       return 'ok'
     } catch (error) {
-      fail(error, successTitle + '失败')
+      fail(error, tStatic('opFailedSuffix', { title: successTitle }))
       return 'failed'
     } finally {
       setLoading('mutation', false)
@@ -788,7 +788,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ config: next })
       applyTheme(theme, nextAppearance)
       if (prevPalette) {
-        get().toast('info', '已切换为基础主题', '自定义色板已自动关闭以避免配色冲突')
+        get().toast('info', tStatic('switchedToBaseThemeTitle'), tStatic('switchedToBaseThemeDesc'))
       }
       await enqueueConfigSave(
         rev,
@@ -797,7 +797,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           set({ config: saved })
           applyTheme(saved.settings.theme, saved.settings.appearance)
         },
-        (error) => fail(error, '切换主题失败')
+        (error) => fail(error, tStatic('switchThemeFailed'))
       )
     },
 
@@ -827,7 +827,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             set({ config: saved })
             applyTheme(saved.settings.theme, saved.settings.appearance)
           },
-          (error) => fail(error, '保存外观设置失败')
+          (error) => fail(error, tStatic('saveAppearanceFailed'))
         )
 
       cancelPendingConfigSave()
@@ -851,9 +851,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         })
         set({ config: payload.config })
         applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        get().toast('success', '背景已更新')
+        get().toast('success', tStatic('bgUpdated'))
       } catch (error) {
-        fail(error, '设置背景底图失败')
+        fail(error, tStatic('setBgFailed'))
       }
     },
 
@@ -865,9 +865,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         const nextConfig = payload.config as AppConfig
         set({ config: nextConfig })
         applyTheme(nextConfig.settings.theme, nextConfig.settings.appearance)
-        get().toast('success', '背景媒体已上传')
+        get().toast('success', tStatic('bgUploaded'))
       } catch (error) {
-        fail(error, '上传背景媒体失败')
+        fail(error, tStatic('uploadBgFailed'))
       }
     },
 
@@ -877,9 +877,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         configRevision++
         const payload = await window.api.uploadTerminalBackground(file)
         set({ config: payload.config as AppConfig })
-        get().toast('success', '终端底图已更新')
+        get().toast('success', tStatic('terminalBgUpdated'))
       } catch (error) {
-        fail(error, '上传终端底图失败')
+        fail(error, tStatic('terminalBgUploadFailed'))
       }
     },
 
@@ -890,9 +890,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         const payload = await call<{ config: AppConfig }>('appearance.clearBackground')
         set({ config: payload.config })
         applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
-        get().toast('success', '已清除背景')
+        get().toast('success', tStatic('bgCleared'))
       } catch (error) {
-        fail(error, '清除背景底图失败')
+        fail(error, tStatic('clearBgFailed'))
       }
     },
 
@@ -931,9 +931,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         (saved) => {
           set({ config: saved })
           applyTheme(saved.settings.theme, saved.settings.appearance)
-          get().toast('success', keepBg ? '已应用配色到当前底图' : '已应用主题方案')
+          get().toast('success', tStatic(keepBg ? 'schemeColorsApplied' : 'schemeApplied'))
         },
-        (error) => fail(error, '应用主题方案失败')
+        (error) => fail(error, tStatic('applySchemeFailed'))
       )
     },
 
@@ -942,7 +942,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!config) return false
       const trimmed = name.trim()
       if (!trimmed) {
-        get().toast('error', '请输入组合名称')
+        get().toast('error', tStatic('comboNameRequired'))
         return false
       }
       try {
@@ -960,10 +960,10 @@ export const useAppStore = create<AppState>()((set, get) => {
           set({ config: payload.config })
           applyTheme(payload.config.settings.theme, payload.config.settings.appearance)
         }
-        get().toast('success', `已收藏组合「${payload.combo.name}」`)
+        get().toast('success', tStatic('comboSaved', { name: payload.combo.name }))
         return true
       } catch (error) {
-        fail(error, '保存主题组合失败')
+        fail(error, tStatic('saveComboFailed'))
         return false
       }
     },
@@ -990,9 +990,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         (saved) => {
           set({ config: saved })
           applyTheme(saved.settings.theme, saved.settings.appearance)
-          get().toast('success', `已切换到组合「${combo.name}」`)
+          get().toast('success', tStatic('comboApplied', { name: combo.name }))
         },
-        (error) => fail(error, '应用主题组合失败')
+        (error) => fail(error, tStatic('applyComboFailed'))
       )
     },
 
@@ -1004,9 +1004,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (rev === configRevision) {
           set({ config: payload.config })
         }
-        get().toast('success', '已删除组合')
+        get().toast('success', tStatic('comboDeleted'))
       } catch (error) {
-        fail(error, '删除主题组合失败')
+        fail(error, tStatic('deleteComboFailed'))
       }
     },
 
@@ -1037,12 +1037,12 @@ export const useAppStore = create<AppState>()((set, get) => {
           (saved) => {
             set({ config: saved })
             applyTheme(saved.settings.theme, saved.settings.appearance)
-            get().toast('success', '已恢复默认主题')
+            get().toast('success', tStatic('defaultThemeRestored'))
           },
-          (error) => fail(error, '恢复默认主题失败')
+          (error) => fail(error, tStatic('restoreDefaultThemeFailed'))
         )
       } catch (error) {
-        fail(error, '恢复默认主题失败')
+        fail(error, tStatic('restoreDefaultThemeFailed'))
       }
     },
 
@@ -1436,14 +1436,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       return runConflictAwareOp(
         'repo.merge',
         { target, noFf },
-        `已合并分支 ${target}`,
-        `合并 ${target} 时发生冲突`
+        tStatic('branchMerged', { target }),
+        tStatic('branchMergeConflict', { target })
       )
     },
 
     abortOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.abort' : 'repo.merge.abort'
-      const label = op === 'cherry-pick' ? '已中止 Cherry-pick' : '已中止合并'
+      const label = tStatic(op === 'cherry-pick' ? 'cherryPickAborted' : 'mergeAborted')
       const ok = await runRepoMutation(method, {}, label, { history: true })
       if (ok) set({ conflictUndoStack: [] })
       return ok
@@ -1451,7 +1451,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     continueOperation: async (op) => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.continue' : 'repo.merge.continue'
-      const label = op === 'cherry-pick' ? 'Cherry-pick 已完成提交' : '合并已完成提交'
+      const label = tStatic(op === 'cherry-pick' ? 'cherryPickCommitted' : 'mergeCommitted')
       const ok = await runRepoMutation(method, {}, label, { history: true })
       if (ok) set({ conflictUndoStack: [] })
       return ok
@@ -1461,8 +1461,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       return runConflictAwareOp(
         'repo.cherryPick',
         { hash },
-        `已 Cherry-pick 提交 ${hash}`,
-        `Cherry-pick ${hash} 时发生冲突`
+        tStatic('cherryPickDone', { hash }),
+        tStatic('cherryPickConflict', { hash })
       )
     },
 
@@ -1510,7 +1510,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (index < 0) return false
       const entry = stack[index]
       if (get().loading.mutation) {
-        get().toast('info', '上一个 Git 操作还在进行，请稍候')
+        get().toast('info', tStatic('gitOpBusy'))
         return false
       }
       setLoading('mutation', true)

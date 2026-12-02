@@ -1044,8 +1044,8 @@ function ChangesTab({
         ) : (
           <EmptyState
             icon={<Columns2 className="h-5 w-5" />}
-            title="冲突文件请使用左右对比窗口"
-            description="点击冲突文件会打开左右对比解决窗口，确认保留版本后再保存并暂存。"
+            title={t('inspectorConflictTitle')}
+            description={t('inspectorConflictDesc')}
             className="h-full"
             action={
               onOpenConflictCompare && workingFiles[0] ? (
@@ -1054,7 +1054,7 @@ function ChangesTab({
                   variant="primary"
                   onClick={() => onOpenConflictCompare(workingFiles[0].path)}
                 >
-                  打开左右对比
+                  {t('openSideBySideBtn')}
                 </Button>
               ) : null
             }

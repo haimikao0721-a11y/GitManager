@@ -137,28 +137,28 @@ std::pair<std::string, std::string> CurrentBranchAndUpstream(const std::string& 
 }
 
 std::string StatusLabel(const std::string& xy) {
-    if (xy == "??") return "未跟踪";
+    if (xy == "??") return UiText("未跟踪", "Untracked");
     static const std::vector<std::string> conflicts = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"};
     for (const auto& code : conflicts) {
-        if (xy == code) return "冲突";
+        if (xy == code) return UiText("冲突", "Conflict");
     }
     std::string label;
     char x = xy.size() > 0 ? xy[0] : ' ';
     char y = xy.size() > 1 ? xy[1] : ' ';
     auto indexLabel = [](char c) -> std::string {
         switch (c) {
-            case 'A': return "新增";
-            case 'M': return "修改";
-            case 'D': return "删除";
-            case 'R': return "重命名";
-            case 'C': return "复制";
+            case 'A': return UiText("新增", "Added");
+            case 'M': return UiText("修改", "Modified");
+            case 'D': return UiText("删除", "Deleted");
+            case 'R': return UiText("重命名", "Renamed");
+            case 'C': return UiText("复制", "Copied");
             default: return {};
         }
     };
-    if (x != ' ' && x != '?') label += indexLabel(x) + "（已暂存）";
+    if (x != ' ' && x != '?') label += indexLabel(x) + UiText("（已暂存）", " (Staged)");
     if (y != ' ' && y != '?') {
         if (!label.empty()) label += " + ";
-        label += indexLabel(y) + "（未暂存）";
+        label += indexLabel(y) + UiText("（未暂存）", " (Unstaged)");
     }
     return label.empty() ? xy : label;
 }
@@ -373,7 +373,7 @@ json RepoLockStatusJson(const std::string& path) {
     };
     fs::path gitDir = GitDirForRepo(path);
     if (gitDir.empty()) {
-        result["error"] = "找不到 .git 目录";
+        result["error"] = UiText("找不到 .git 目录", ".git directory not found");
         return result;
     }
     fs::path lock = gitDir / L"index.lock";
@@ -400,15 +400,16 @@ json RepoLockStatusJson(const std::string& path) {
 
 json ClearRepoLockJson(const std::string& path, bool force) {
     fs::path gitDir = GitDirForRepo(path);
-    if (gitDir.empty()) throw std::runtime_error("找不到 .git 目录。");
+    if (gitDir.empty()) throw std::runtime_error(UiText("找不到 .git 目录。", ".git directory not found."));
     fs::path lock = gitDir / L"index.lock";
     std::error_code ec;
     if (!fs::exists(lock, ec)) {
-        return json{{"cleared", false}, {"message", "index.lock 不存在"}};
+        return json{{"cleared", false}, {"message", UiText("index.lock 不存在", "index.lock does not exist")}};
     }
     if (IsLockFileHeld(lock)) {
-        throw std::runtime_error(
-            "index.lock 正被另一个 Git 进程持有，不能强制删除。请等待该操作结束后重试。");
+        throw std::runtime_error(UiText(
+            "index.lock 正被另一个 Git 进程持有，不能强制删除。请等待该操作结束后重试。",
+            "index.lock is currently held by another Git process and cannot be force-removed. Wait for it to finish and retry."));
     }
     fs::path backup = lock;
     backup += L".stale-" + std::to_wstring(GetTickCount64());
@@ -418,7 +419,11 @@ json ClearRepoLockJson(const std::string& path, bool force) {
         fs::remove(lock, ec);
         backup.clear();
     }
-    if (ec) throw std::runtime_error("清理 index.lock 失败，请检查 .git 目录权限。");
+    if (ec) {
+        throw std::runtime_error(UiText(
+            "清理 index.lock 失败，请检查 .git 目录权限。",
+            "Failed to clear index.lock. Check permissions on the .git directory."));
+    }
     (void)force;
     return json{{"cleared", true}, {"backup", PathToUtf8(backup)}};
 }
@@ -741,7 +746,7 @@ json RepoDiffJson(const std::string& path, bool staged, const std::string& file)
 json RepoShowJson(const std::string& path, const std::string& hash, const std::string& file) {
     static const std::regex hashPattern(R"(^(?:[0-9a-fA-F]{4,40}|HEAD)$)");
     if (!std::regex_match(hash, hashPattern)) {
-        throw std::runtime_error("无效的提交哈希。");
+        throw std::runtime_error(UiText("无效的提交哈希。", "Invalid commit hash."));
     }
     std::vector<std::string> args = {"show", "--no-ext-diff", "--no-color", "--unified=3",
                                      "--format=", hash, "--"};
@@ -756,14 +761,14 @@ json RepoShowJson(const std::string& path, const std::string& hash, const std::s
 namespace {
 
 std::string CommitStatusLabel(const std::string& status) {
-    if (status.empty()) return "变更";
+    if (status.empty()) return UiText("变更", "Changed");
     switch (status[0]) {
-        case 'A': return "新增";
-        case 'M': return "修改";
-        case 'D': return "删除";
-        case 'R': return "重命名";
-        case 'C': return "复制";
-        case 'T': return "类型";
+        case 'A': return UiText("新增", "Added");
+        case 'M': return UiText("修改", "Modified");
+        case 'D': return UiText("删除", "Deleted");
+        case 'R': return UiText("重命名", "Renamed");
+        case 'C': return UiText("复制", "Copied");
+        case 'T': return UiText("类型", "Type");
         default: return status;
     }
 }
@@ -805,7 +810,7 @@ std::string SafeUtf8Prefix(const std::string& text, size_t maxBytes) {
 json RepoCommitDetailsJson(const std::string& path, const std::string& hash) {
     static const std::regex hashPattern(R"(^(?:[0-9a-fA-F]{4,40}|HEAD)$)");
     if (!std::regex_match(hash, hashPattern)) {
-        throw std::runtime_error("无效的提交哈希。");
+        throw std::runtime_error(UiText("无效的提交哈希。", "Invalid commit hash."));
     }
 
     if (hash == "HEAD") {
@@ -922,7 +927,7 @@ json RepoTreeJson(const std::string& path, const std::string& ref) {
     std::string target = ref.empty() ? "HEAD" : ref;
     static const std::regex refPattern(R"(^(?:[0-9a-fA-F]{4,40}|HEAD)$)");
     if (!std::regex_match(target, refPattern)) {
-        throw std::runtime_error("无效的树引用。");
+        throw std::runtime_error(UiText("无效的树引用。", "Invalid tree reference."));
     }
 
     if (target == "HEAD") {
@@ -992,10 +997,10 @@ json RepoFileJson(const std::string& path, const std::string& ref, const std::st
     std::string target = ref.empty() ? "HEAD" : ref;
     static const std::regex refPattern(R"(^(?:[0-9a-fA-F]{4,40}|HEAD|WORKTREE)$)");
     if (!std::regex_match(target, refPattern)) {
-        throw std::runtime_error("无效的文件版本引用。");
+        throw std::runtime_error(UiText("无效的文件版本引用。", "Invalid file ref."));
     }
     if (!IsSafeRelativeRepoPath(file)) {
-        throw std::runtime_error("无效的文件路径。");
+        throw std::runtime_error(UiText("无效的文件路径。", "Invalid file path."));
     }
 
     constexpr size_t kMaxPreviewBytes = 262144;
@@ -1003,11 +1008,13 @@ json RepoFileJson(const std::string& path, const std::string& ref, const std::st
         fs::path full = PathFromUtf8(path) / PathFromUtf8(file);
         std::error_code ec;
         if (!fs::exists(full, ec) || fs::is_directory(full, ec)) {
-            return json{{"path", file}, {"ref", target}, {"content", ""}, {"error", "文件不存在或不是普通文件"}};
+            return json{{"path", file}, {"ref", target}, {"content", ""},
+                        {"error", UiText("文件不存在或不是普通文件", "File does not exist or is not a regular file")}};
         }
         std::ifstream stream(full, std::ios::binary);
         if (!stream) {
-            return json{{"path", file}, {"ref", target}, {"content", ""}, {"error", "无法读取文件"}};
+            return json{{"path", file}, {"ref", target}, {"content", ""},
+                        {"error", UiText("无法读取文件", "Unable to read file")}};
         }
         std::string buffer(kMaxPreviewBytes + 1, '\0');
         stream.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
@@ -1093,7 +1100,7 @@ StageReadResult ReadWorktreeBlob(const fs::path& full) {
 
 json RepoConflictInspectJson(const std::string& path, const std::string& file) {
     if (!IsSafeRelativeRepoPath(file)) {
-        throw std::runtime_error("无效的文件路径。");
+        throw std::runtime_error(UiText("无效的文件路径。", "Invalid file path."));
     }
     StageReadResult base = ReadStageBlob(path, ":1:" + file);
     StageReadResult ours = ReadStageBlob(path, ":2:" + file);
@@ -1119,7 +1126,7 @@ json RepoConflictInspectJson(const std::string& path, const std::string& file) {
 json SaveConflictResolutionJson(const std::string& path, const std::string& file,
                                 const std::string& content) {
     if (!IsSafeRelativeRepoPath(file)) {
-        throw std::runtime_error("无效的文件路径。");
+        throw std::runtime_error(UiText("无效的文件路径。", "Invalid file path."));
     }
     fs::path full = PathFromUtf8(path) / PathFromUtf8(file);
     std::error_code ec;
@@ -1129,16 +1136,19 @@ json SaveConflictResolutionJson(const std::string& path, const std::string& file
     {
         std::ofstream stream(full, std::ios::binary | std::ios::trunc);
         if (!stream) {
-            throw std::runtime_error("无法写入已解决的文件：" + file);
+            throw std::runtime_error(UiText("无法写入已解决的文件：" + file,
+                                            "Failed to open resolved file for writing: " + file));
         }
         stream.write(content.data(), static_cast<std::streamsize>(content.size()));
         if (!stream) {
-            throw std::runtime_error("写入文件失败：" + file);
+            throw std::runtime_error(UiText("写入文件失败：" + file,
+                                            "Failed to write file: " + file));
         }
     }
     auto add = RunGit(path, {"add", "--", file}, false, 60000);
     if (!add.ok) {
-        throw std::runtime_error("暂存已解决文件失败：" + add.Text());
+        throw std::runtime_error(UiText("暂存已解决文件失败：" + add.Text(),
+                                        "Failed to stage resolved file: " + add.Text()));
     }
     return json{{"path", file}, {"output", add.Text()}, {"resolved", true}};
 }
@@ -1146,7 +1156,7 @@ json SaveConflictResolutionJson(const std::string& path, const std::string& file
 json ApplyPatchJson(const std::string& path, const std::string& patch, bool cached,
                     bool reverse) {
     if (Trim(patch).empty()) {
-        throw std::runtime_error("补丁内容为空。");
+        throw std::runtime_error(UiText("补丁内容为空。", "Patch content is empty."));
     }
     std::error_code ec;
     std::vector<fs::path> dirs;
@@ -1171,7 +1181,9 @@ json ApplyPatchJson(const std::string& path, const std::string& patch, bool cach
         std::error_code removeError;
         fs::remove(candidate, removeError);
     }
-    if (patchPath.empty()) throw std::runtime_error("无法创建临时补丁文件。");
+    if (patchPath.empty()) {
+        throw std::runtime_error(UiText("无法创建临时补丁文件。", "Failed to create temporary patch file."));
+    }
 
     std::vector<std::string> args = {"apply", "--unidiff-zero", "--whitespace=nowarn"};
     if (cached) args.push_back("--cached");
@@ -1242,7 +1254,7 @@ json RepoStashesJson(const std::string& path) {
 }
 
 json RepoStashDiffJson(const std::string& path, int index) {
-    if (index < 0) throw std::runtime_error("无效的 Stash 序号。");
+    if (index < 0) throw std::runtime_error(UiText("无效的 Stash 序号。", "Invalid stash index."));
     std::string ref = "stash@{" + std::to_string(index) + "}";
     auto result = RunGit(path,
                          {"stash", "show", "-p", "--include-untracked", "--no-ext-diff",
@@ -1268,7 +1280,7 @@ json RepoHistoryJson(const std::string& path, const std::string& filter, int lim
         revs.push_back("--branches");
         revs.push_back("--remotes");
         revs.push_back("--tags");
-        filterLabel = "全部";
+        filterLabel = UiText("全部", "All");
     } else if (filter.empty() || filter == "current") {
         if (!current.empty()) revs.push_back(current);
         if (!upstream.empty() && upstream != current) revs.push_back(upstream);
@@ -1277,7 +1289,7 @@ json RepoHistoryJson(const std::string& path, const std::string& filter, int lim
             revs.push_back("--branches");
             revs.push_back("--remotes");
             revs.push_back("--tags");
-            filterLabel = "全部";
+            filterLabel = UiText("全部", "All");
         } else {
             filterLabel = Join(revs, " + ");
         }
@@ -1484,14 +1496,21 @@ json SwitchRepoAccount(const std::string& path, const Account& account,
         }
     }
     if (remoteName.empty() && !names.empty()) remoteName = names.front();
-    if (remoteName.empty()) throw std::runtime_error("仓库没有配置 remote，请先添加远程地址。");
+    if (remoteName.empty()) {
+        throw std::runtime_error(UiText("仓库没有配置 remote，请先添加远程地址。",
+                                        "No remote configured for this repository. Add a remote first."));
+    }
 
     auto urlResult = RunGit(path, {"remote", "get-url", remoteName}, false, 15000);
-    if (!urlResult.ok) throw std::runtime_error("读取 remote 地址失败：" + urlResult.Text());
+    if (!urlResult.ok) {
+        throw std::runtime_error(UiText("读取 remote 地址失败：" + urlResult.Text(),
+                                        "Failed to read remote URL: " + urlResult.Text()));
+    }
     std::string currentUrl = Trim(urlResult.output);
     RemoteInfo remote = ParseRemoteUrl(currentUrl);
     if (remote.owner.empty() || remote.repo.empty()) {
-        throw std::runtime_error("无法从当前 remote 解析 owner/repo：" + currentUrl);
+        throw std::runtime_error(UiText("无法从当前 remote 解析 owner/repo：" + currentUrl,
+                                        "Could not parse owner/repo from remote URL: " + currentUrl));
     }
 
     std::string protocol = requestedProtocol;
@@ -1499,18 +1518,29 @@ json SwitchRepoAccount(const std::string& path, const Account& account,
         protocol = remote.protocol == "ssh" ? "ssh" : "https";
     }
     std::string newUrl = BuildRemoteUrl(account, protocol, remote.owner, remote.repo);
-    if (newUrl.empty()) throw std::runtime_error("生成的 remote 地址为空。");
+    if (newUrl.empty()) {
+        throw std::runtime_error(UiText("生成的 remote 地址为空。", "Generated remote URL is empty."));
+    }
 
     auto setUrl = RunGit(path, {"remote", "set-url", remoteName, newUrl}, false, 15000);
-    if (!setUrl.ok) throw std::runtime_error("设置 remote 失败：" + setUrl.Text());
+    if (!setUrl.ok) {
+        throw std::runtime_error(UiText("设置 remote 失败：" + setUrl.Text(),
+                                        "Failed to update remote URL: " + setUrl.Text()));
+    }
 
     if (!account.EffectiveGitName().empty()) {
         auto nameResult = RunGit(path, {"config", "user.name", account.EffectiveGitName()}, false, 15000);
-        if (!nameResult.ok) throw std::runtime_error("设置 user.name 失败：" + nameResult.Text());
+        if (!nameResult.ok) {
+            throw std::runtime_error(UiText("设置 user.name 失败：" + nameResult.Text(),
+                                            "Failed to set user.name: " + nameResult.Text()));
+        }
     }
     if (!account.email.empty()) {
         auto emailResult = RunGit(path, {"config", "user.email", account.email}, false, 15000);
-        if (!emailResult.ok) throw std::runtime_error("设置 user.email 失败：" + emailResult.Text());
+        if (!emailResult.ok) {
+            throw std::runtime_error(UiText("设置 user.email 失败：" + emailResult.Text(),
+                                            "Failed to set user.email: " + emailResult.Text()));
+        }
     }
 
     return json{

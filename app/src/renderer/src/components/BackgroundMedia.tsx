@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { AppearanceSettings, Theme } from '@/types/api'
 import { resolveBackgroundStyles } from '@/lib/appearance'
+import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
 export function BackgroundMedia({
@@ -14,6 +15,7 @@ export function BackgroundMedia({
   className?: string
   silent?: boolean
 }) {
+  const { t } = useI18n()
   const background = resolveBackgroundStyles(theme, appearance)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const isVideo = background.kind === 'video'
@@ -80,7 +82,7 @@ export function BackgroundMedia({
           referrerPolicy="no-referrer"
           loading="eager"
           tabIndex={-1}
-          title="Dynamic wallpaper"
+          title={t('dynamicWallpaperTitle')}
         />
       ) : null}
 

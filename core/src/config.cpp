@@ -538,7 +538,11 @@ void Config::Normalize() {
     bool hasDefault = false;
     for (auto& account : accounts) {
         if (account.id.empty()) account.id = RandomId();
-        if (account.name.empty()) account.name = account.githubUser.empty() ? "未命名账号" : account.githubUser;
+        if (account.name.empty()) {
+            account.name = account.githubUser.empty()
+                               ? UiText("未命名账号", "Unnamed Account")
+                               : account.githubUser;
+        }
         if (account.sshHost.empty()) account.sshHost = "github.com";
         account.authType = NormalizeAuthType(account.authType);
         if (account.isDefault && !hasDefault) {
@@ -555,6 +559,7 @@ void Config::Normalize() {
     if (settings.language != "zh-CN" && settings.language != "en") {
         settings.language = "zh-CN";
     }
+    SetEnglishUi(settings.language == "en");
     if (settings.historyLimit < 100) settings.historyLimit = 100;
     if (settings.historyLimit > 20000) settings.historyLimit = 20000;
     if (settings.editor.empty()) settings.editor = "code";
@@ -567,7 +572,7 @@ void Config::Normalize() {
     for (auto& combo : settings.themeCombos) {
         combo.Normalize();
         if (combo.id.empty()) combo.id = RandomId();
-        if (combo.name.empty()) combo.name = "未命名组合";
+        if (combo.name.empty()) combo.name = UiText("未命名组合", "Untitled Combo");
         normalizedCombos.push_back(combo);
         if (normalizedCombos.size() >= 20) break;
     }
