@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
@@ -12,20 +14,36 @@ use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 struct CoreState(Mutex<Option<Child>>);
 
 fn data_dir(app: &tauri::App) -> PathBuf {
+    if let Some(path) = std::env::var_os("GIT_SWITCHER_V2_DATA") {
+        return PathBuf::from(path);
+    }
+
+    // The portable build keeps its data next to the build output, matching
+    // dist/启动.ps1. The installed build uses the standard per-user directory.
+    if cfg!(debug_assertions) {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        return root.join("dist").join("data");
+    }
+
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
+        .or_else(|| {
             app.path()
                 .app_data_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
+                .ok()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
         })
+        .unwrap_or_else(|| PathBuf::from("."))
         .join("GitAccountSwitcherV2")
 }
 
 fn core_paths(app: &tauri::App) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
     if cfg!(debug_assertions) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-        Ok((root.join("dist").join("gitcore.exe"), root.join("dist").join("web")))
+        Ok((
+            root.join("dist").join("gitcore.exe"),
+            root.join("dist").join("web"),
+        ))
     } else {
         let resources = app.path().resource_dir()?;
         Ok((resources.join("gitcore.exe"), resources.join("web")))
@@ -46,6 +64,86 @@ fn runtime_port(path: &Path) -> Option<u16> {
         .and_then(|port| u16::try_from(port).ok())
 }
 
+fn core_version(port: u16) -> Option<String> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(1000)))
+        .ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(1000)))
+        .ok()?;
+    write!(
+        stream,
+        "GET /api/version HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
+
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    let body = response.split("\r\n\r\n").nth(1)?;
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    value
+        .get("version")
+        .and_then(|version| version.as_str())
+        .map(str::to_string)
+}
+
+fn spawn_fullscreen_sync(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let last = Arc::new(AtomicBool::new(false));
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            if app.get_webview_window("main").is_none() {
+                break;
+            }
+
+            let app_for_task = app.clone();
+            let last_for_task = Arc::clone(&last);
+            let _ = app.run_on_main_thread(move || {
+                let Some(window) = app_for_task.get_webview_window("main") else {
+                    return;
+                };
+                let window_for_webview = window.clone();
+                let last = Arc::clone(&last_for_task);
+                let _ = window.with_webview(move |webview| {
+                    let controller = webview.controller();
+                    let Ok(core) = (unsafe { controller.CoreWebView2() }) else {
+                        return;
+                    };
+                    let mut value = Default::default();
+                    if unsafe { core.ContainsFullScreenElement(&mut value) }.is_ok() {
+                        let fullscreen = value.as_bool();
+                        if last.swap(fullscreen, Ordering::SeqCst) != fullscreen {
+                            let _ = window_for_webview.set_fullscreen(fullscreen);
+                        }
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn spawn_core_monitor(app: tauri::AppHandle, port: u16) {
+    std::thread::spawn(move || {
+        let mut failures = 0;
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            if is_port_ready(port) {
+                failures = 0;
+                continue;
+            }
+            failures += 1;
+            if failures >= 3 {
+                // The core was stopped (for example by the in-app quit button),
+                // so close the shell instead of leaving an empty window open.
+                app.exit(0);
+                break;
+            }
+        }
+    });
+}
+
 fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::error::Error>> {
     let data = data_dir(app);
     fs::create_dir_all(&data)?;
@@ -53,7 +151,7 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
 
     // Reuse an already running core (for example the existing Edge launcher).
     if let Some(port) = runtime_port(&runtime) {
-        if is_port_ready(port) {
+        if core_version(port).as_deref() == Some(env!("CARGO_PKG_VERSION")) {
             return Ok((port, None));
         }
     }
@@ -107,15 +205,13 @@ fn main() {
             let (port, child) = start_core(app)?;
             app.manage(CoreState(Mutex::new(child)));
             let url = format!("http://127.0.0.1:{}/", port);
-            WebviewWindowBuilder::new(
-                app,
-                "main",
-                WebviewUrl::External(url::Url::parse(&url)?),
-            )
-            .title("Git管理器")
-            .inner_size(1280.0, 820.0)
-            .min_inner_size(960.0, 600.0)
-            .build()?;
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url::Url::parse(&url)?))
+                .title("Git管理器")
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(960.0, 600.0)
+                .build()?;
+            spawn_core_monitor(app.handle().clone(), port);
+            spawn_fullscreen_sync(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
