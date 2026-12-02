@@ -62,6 +62,7 @@ The installer is written to
 The Tauri bundle includes `dist/gitcore.exe` and `dist/web` as resources. The
 original `dist/启动.ps1` launcher remains unchanged.
 
-Signed releases are produced by `.github/workflows/release-windows.yml` using
-SignPath Foundation. See [`docs/code-signing.md`](../docs/code-signing.md) for
-the project setup and release flow.
+The optional signed release workflow is
+`.github/workflows/release-windows.yml`. It stays disabled until SignPath is
+configured. See [`docs/code-signing.md`](../docs/code-signing.md) for the
+project setup and release flow.

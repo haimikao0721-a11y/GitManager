@@ -1,8 +1,12 @@
 # Windows 代码签名（SignPath）
 
-本项目使用 **SignPath Foundation** 的免费开源代码签名服务。签名由
+本项目预留了 **SignPath Foundation** 的免费开源代码签名流程。启用后，签名由
 GitHub Actions 完成，证书私钥保存在 SignPath 的 HSM 中，仓库里不保存任何
 私钥或令牌。
+
+> **当前状态：默认关闭。** 签名发布工作流已经写入仓库，但需要先在 GitHub
+> 仓库变量中设置 `SIGNPATH_ENABLED=true` 才会执行。未设置时，打 tag 触发的
+> 签名流程会被跳过，不会产生失败记录；未签名构建检查不受影响。
 
 签名后的 Windows 发布者显示为 **SignPath Foundation**，不是个人姓名。
 这是免费 OSS 方案的预期结果。
@@ -83,13 +87,16 @@ public pre-release，并且 `v0.1.0-beta.3` 附带了便携版 ZIP，已经满�
 
 | 名称 | 示例 |
 |---|---|
+| `SIGNPATH_ENABLED` | `true`（配置完成前不要设置） |
 | `SIGNPATH_ORGANIZATION_ID` | `00000000-0000-0000-0000-000000000000` |
 | `SIGNPATH_PROJECT_SLUG` | `gitmanager` |
 | `SIGNPATH_SIGNING_POLICY_SLUG` | `release-signing` |
 | `SIGNPATH_INNER_ARTIFACT_CONFIGURATION_SLUG` | `inner-binaries` |
 | `SIGNPATH_INSTALLER_ARTIFACT_CONFIGURATION_SLUG` | `nsis-installer` |
 
-工作流在构建前会检查这些值；缺少任意一项会直接失败，并提示缺少的名称。
+`SIGNPATH_ENABLED` 不是 `true` 时，签名发布任务会直接跳过；未签名构建检查
+仍然正常。配置完成后，工作流在构建前会检查其余 SignPath 值，缺少任意一项
+会直接失败并提示缺少的名称。
 
 ## 未签名构建检查
 
@@ -97,9 +104,15 @@ public pre-release，并且 `v0.1.0-beta.3` 附带了便携版 ZIP，已经满�
 用与签名发布相同的工具链构建核心、UI 和 NSIS 安装包，并把未签名安装包作为
 Actions artifact 上传，用于确认 CI 构建正常。
 
-## 发布新版本
+## 启用并发布签名版
 
-推荐用脚本统一升级版本号：
+所有 SignPath 配置完成后，在仓库变量中设置：
+
+```text
+SIGNPATH_ENABLED=true
+```
+
+然后升级版本号。推荐用脚本统一升级：
 
 ```powershell
 python tools/pipeline/bump_version.py 0.1.0-beta.4
