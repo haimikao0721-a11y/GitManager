@@ -4,6 +4,8 @@ import {
   GitBranch,
   Languages,
   Leaf,
+  Maximize2,
+  Minimize2,
   Moon,
   Palette,
   PanelLeft,
@@ -17,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
+import { toggleFullscreen, useFullscreenState } from '@/lib/fullscreen'
 import { Dialog, Input, Kbd } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import type { PageId } from '@/types/api'
@@ -31,6 +34,7 @@ interface Command {
 
 export function CommandPalette() {
   const { language, t } = useI18n()
+  const fullscreen = useFullscreenState()
   const open = useAppStore((state) => state.paletteOpen)
   const setOpen = useAppStore((state) => state.setPaletteOpen)
   const setActivePage = useAppStore((state) => state.setActivePage)
@@ -103,6 +107,22 @@ export function CommandPalette() {
         }
       },
       {
+        id: 'fullscreen',
+        label: fullscreen
+          ? language === 'en'
+            ? 'Exit Fullscreen'
+            : '退出全屏'
+          : language === 'en'
+            ? 'Fullscreen'
+            : '全屏',
+        meta: 'F11',
+        icon: fullscreen ? Minimize2 : Maximize2,
+        run: () => {
+          void toggleFullscreen()
+          setOpen(false)
+        }
+      },
+      {
         id: 'scan',
         label: t('scanRepos'),
         icon: RefreshCw,
@@ -165,6 +185,7 @@ export function CommandPalette() {
     activePage,
     config?.settings.theme,
     fetchRepo,
+    fullscreen,
     inspectorOpen,
     language,
     refreshRepo,

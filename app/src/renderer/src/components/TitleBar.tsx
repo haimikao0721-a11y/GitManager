@@ -4,6 +4,8 @@ import {
   Check,
   FolderGit2,
   LogOut,
+  Maximize2,
+  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -15,6 +17,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { RepoInfo } from '@/types/api'
 import { Button, Kbd, Tooltip } from '@/components/ui'
+import { toggleFullscreen, useFullscreenState } from '@/lib/fullscreen'
 import { cn } from '@/lib/utils'
 
 function driveTag(path: string): string {
@@ -23,7 +26,8 @@ function driveTag(path: string): string {
 }
 
 export function TitleBar() {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
+  const fullscreen = useFullscreenState()
   const activePage = useAppStore((state) => state.activePage)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
@@ -280,6 +284,17 @@ export function TitleBar() {
             onClick={() => scanRepos()}
           >
             {!loading.scan ? <RefreshCw className="h-3.5 w-3.5" /> : null}
+          </Button>
+        </Tooltip>
+        <Tooltip content={fullscreen ? (language === 'en' ? 'Exit fullscreen (F11)' : '退出全屏 (F11)') : language === 'en' ? 'Fullscreen (F11)' : '全屏 (F11)'}>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="titlebar-no-drag"
+            aria-label={fullscreen ? (language === 'en' ? 'Exit fullscreen' : '退出全屏') : language === 'en' ? 'Fullscreen' : '全屏'}
+            onClick={() => void toggleFullscreen()}
+          >
+            {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </Button>
         </Tooltip>
         <Tooltip content={t('quit')}>
