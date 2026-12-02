@@ -74,6 +74,15 @@ jobs:
           PYTHONIOENCODING: utf-8
         run: python tools/pipeline/build.py --skip-tests
 
+      - name: Check core version
+        shell: pwsh
+        run: |
+          $expected = (Get-Content VERSION -Raw).Trim()
+          $actual = (& core/build/gitcore.exe --version).Trim()
+          if ($actual -ne $expected) {
+            throw "Core reports '$actual' but VERSION is '$expected'. Run tools/pipeline/bump_version.py."
+          }
+
       - name: Build Tauri app and NSIS installer
         shell: pwsh
         run: pnpm dlx @tauri-apps/cli@2.13.0 build --ci --bundles nsis

@@ -99,16 +99,20 @@ Actions artifact 上传，用于确认 CI 构建正常。
 
 ## 发布新版本
 
-先同步修改以下版本号（工作流会检查它们是否一致）：
+推荐用脚本统一升级版本号：
 
-- `VERSION`
-- `src-tauri/tauri.conf.json` 的 `version`
-- `src-tauri/Cargo.toml` 的 `version`
-- `app/package.json` 的 `version`
-- `CHANGELOG.md`
+```powershell
+python tools/pipeline/bump_version.py 0.1.0-beta.4
+```
 
-如果 `Cargo.toml` 版本变化，运行一次 `cargo check --manifest-path
-src-tauri/Cargo.toml` 让 `src-tauri/Cargo.lock` 同步，然后提交。
+脚本会更新 `VERSION`、`app/package.json`、`src-tauri/tauri.conf.json`、
+`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、核心的版本字符串、UI 的
+fallback 版本、测试期望值和 README。`CHANGELOG.md` 需要手动补一条新版本
+记录。
+
+不要只改四个包版本：`core/src/main.cpp` 和
+`app/src/renderer/src/store/app.ts` 也有版本字符串。发布工作流会在构建后
+执行 `gitcore.exe --version`，如果和 `VERSION` 不一致会直接失败。
 
 然后二选一：
 
