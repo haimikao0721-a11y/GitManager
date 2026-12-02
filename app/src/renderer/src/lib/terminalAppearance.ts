@@ -47,7 +47,7 @@ export function normalizeTerminalAppearance(
       ) / 100,
     opacity: clamp(
       Math.round(raw?.opacity ?? DEFAULT_TERMINAL_APPEARANCE.opacity),
-      20,
+      80,
       100
     ),
     foreground: normalizeHex(raw?.foreground),
