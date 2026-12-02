@@ -161,7 +161,7 @@ export function ReposPage() {
                 role="button"
                 tabIndex={0}
                 onClick={() => selectRepo(repo.path)}
-                onDoubleClick={() => window.api.openPath(repo.path)}
+                onDoubleClick={() => void openRepo(repo, 'changes')}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') selectRepo(repo.path)
                 }}
