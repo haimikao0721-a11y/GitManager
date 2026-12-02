@@ -106,6 +106,22 @@ function createHttpApi(): ElectronApi {
         body: buffer
       })
     },
+    uploadTerminalBackground: async (file: File) => {
+      const dot = file.name.lastIndexOf('.')
+      const ext = dot >= 0 ? file.name.slice(dot) : '.png'
+      const buffer = await file.arrayBuffer()
+      return request<{ ok: boolean; config: unknown; fileName: string }>(
+        '/app/terminal-background',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Image-Ext': ext
+          },
+          body: buffer
+        }
+      )
+    },
 
     openPath: async (target: string) => {
       await post('/app/openPath', { target })

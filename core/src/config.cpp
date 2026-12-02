@@ -252,6 +252,7 @@ json TerminalAppearanceSettings::ToJson() const {
         {"background", background},
         {"cursor", cursor},
         {"selectionBackground", selectionBackground},
+        {"backgroundImage", backgroundImage},
     };
 }
 
@@ -266,6 +267,7 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.background = SafeString(value, "background", "");
     item.cursor = SafeString(value, "cursor", "");
     item.selectionBackground = SafeString(value, "selectionBackground", "");
+    item.backgroundImage = SafeString(value, "backgroundImage", "");
     item.Normalize();
     return item;
 }
@@ -285,6 +287,8 @@ void TerminalAppearanceSettings::Normalize() {
     background = NormalizeHexColor(background);
     cursor = NormalizeHexColor(cursor);
     selectionBackground = NormalizeHexColor(selectionBackground);
+    backgroundImage = Trim(backgroundImage);
+    if (backgroundImage.size() > 2048) backgroundImage.resize(2048);
 }
 
 json ThemeCombo::ToJson() const {

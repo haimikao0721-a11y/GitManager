@@ -11,7 +11,8 @@ export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   foreground: '',
   background: '',
   cursor: '',
-  selectionBackground: ''
+  selectionBackground: '',
+  backgroundImage: ''
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -47,13 +48,14 @@ export function normalizeTerminalAppearance(
       ) / 100,
     opacity: clamp(
       Math.round(raw?.opacity ?? DEFAULT_TERMINAL_APPEARANCE.opacity),
-      80,
+      0,
       100
     ),
     foreground: normalizeHex(raw?.foreground),
     background: normalizeHex(raw?.background),
     cursor: normalizeHex(raw?.cursor),
-    selectionBackground: normalizeHex(raw?.selectionBackground)
+    selectionBackground: normalizeHex(raw?.selectionBackground),
+    backgroundImage: (raw?.backgroundImage ?? '').trim()
   }
 }
 

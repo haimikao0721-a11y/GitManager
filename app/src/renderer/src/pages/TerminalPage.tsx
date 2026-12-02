@@ -4,6 +4,8 @@ import {
   Columns2,
   ExternalLink,
   GripVertical,
+  Maximize2,
+  Minimize2,
   Plus,
   Rows2,
   SquareTerminal,
@@ -15,7 +17,7 @@ import { useI18n } from '@/lib/i18n'
 import { RepoBar } from '@/components/RepoBar'
 import { TerminalPane } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
-import { resolveOpaqueTerminalChrome } from '@/lib/appearance'
+import { backgroundMediaUrl, resolveOpaqueTerminalChrome } from '@/lib/appearance'
 import {
   colorWithAlpha,
   normalizeTerminalAppearance,
@@ -106,6 +108,8 @@ export function TerminalPage({ active }: { active: boolean }) {
   const setTerminalLayout = useAppStore((state) => state.setTerminalLayout)
   const updateTerminalLayout = useAppStore((state) => state.updateTerminalLayout)
   const setActivePage = useAppStore((state) => state.setActivePage)
+  const terminalFullscreen = useAppStore((state) => state.terminalFullscreen)
+  const toggleTerminalFullscreen = useAppStore((state) => state.toggleTerminalFullscreen)
   const loading = useAppStore((state) => state.loading)
   const layout = useAppStore(
     (state) => state.terminalLayoutByRepo[selectedRepoPath] ?? null
@@ -149,6 +153,10 @@ export function TerminalPage({ active }: { active: boolean }) {
         terminalAppearance.opacity / 100
       ),
     [terminalAppearance.opacity, terminalTheme.background]
+  )
+  const terminalBackgroundUrl = useMemo(
+    () => backgroundMediaUrl(terminalAppearance.backgroundImage),
+    [terminalAppearance.backgroundImage]
   )
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
@@ -488,6 +496,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   return (
     <div
       data-terminal-repo={repo.path}
+      data-terminal-fullscreen={terminalFullscreen ? 'true' : undefined}
       className="flex h-full min-w-0 flex-col overflow-hidden"
       style={terminalChrome}
     >
@@ -517,7 +526,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-[var(--faint)]">
-              {t('terminalPageDesc')}
+              {terminalFullscreen ? null : t('terminalPageDesc')}
             </p>
           </div>
         </div>
@@ -567,6 +576,30 @@ export function TerminalPage({ active }: { active: boolean }) {
               onClick={() => void window.api.openTerminal(repo.path)}
             >
               <ExternalLink className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip
+            content={
+              terminalFullscreen
+                ? t('terminalExitFullscreen')
+                : t('terminalEnterFullscreen')
+            }
+          >
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={
+                terminalFullscreen
+                  ? t('terminalExitFullscreen')
+                  : t('terminalEnterFullscreen')
+              }
+              onClick={toggleTerminalFullscreen}
+            >
+              {terminalFullscreen ? (
+                <Minimize2 className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize2 className="h-3.5 w-3.5" />
+              )}
             </Button>
           </Tooltip>
           <Tooltip content={t('terminalCloseAll')}>
@@ -662,8 +695,22 @@ export function TerminalPage({ active }: { active: boolean }) {
           'relative min-h-0 flex-1 overflow-hidden',
           dragging && 'select-none'
         )}
-        style={{ backgroundColor: terminalSurface }}
+        style={terminalBackgroundUrl ? undefined : { backgroundColor: terminalSurface }}
       >
+        {terminalBackgroundUrl ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
+              style={{ backgroundImage: `url("${terminalBackgroundUrl}")` }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0"
+              style={{ backgroundColor: terminalSurface }}
+            />
+          </>
+        ) : null}
         {terminalTabs.map((tab) => {
           const placement = layoutView?.leaves.find((leaf) => leaf.tabId === tab.id)
           const visible = Boolean(placement) && tab.repoPath === repo.path

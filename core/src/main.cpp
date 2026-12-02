@@ -80,6 +80,10 @@ fs::path PruneUnusedBackgroundFiles(const std::string& keepFileName = {}) {
             ToLower(g_config.settings.appearance.backgroundImage) == lowerName) {
             return true;
         }
+        if (!g_config.settings.terminalAppearance.backgroundImage.empty() &&
+            ToLower(g_config.settings.terminalAppearance.backgroundImage) == lowerName) {
+            return true;
+        }
         for (const auto& combo : g_config.settings.themeCombos) {
             if (!combo.appearance.backgroundImage.empty() &&
                 ToLower(combo.appearance.backgroundImage) == lowerName) {
@@ -1528,6 +1532,37 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             if (!out) throw std::runtime_error("写入背景文件失败。");
             std::lock_guard<std::mutex> lock(g_configMutex);
             g_config.settings.appearance.backgroundImage = fileName;
+            SaveConfigLockedOrThrow();
+            PruneUnusedBackgroundFiles(fileName);
+            JsonReply(res, json{{"ok", true}, {"config", g_config.ToJson()}, {"fileName", fileName}});
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
+    });
+    server.Post("/app/terminal-background", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
+        try {
+            if (req.body.empty()) throw std::runtime_error("终端底图内容为空。");
+            std::string ext = ToLower(Trim(req.get_header_value("X-Image-Ext")));
+            if (ext.empty()) ext = ".png";
+            if (ext.front() != '.') ext = "." + ext;
+            if (!IsAllowedImageExt(ext)) {
+                throw std::runtime_error("终端底图仅支持 PNG、JPG、WebP、AVIF、GIF、BMP 或 SVG。");
+            }
+            if (req.body.size() > BackgroundFileLimit(ext)) {
+                throw std::runtime_error("终端底图大小不能超过 25 MB。");
+            }
+            fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+            EnsureDirectory(dir);
+            std::string fileName = MakeBackgroundFileName(ext);
+            fs::path dst = dir / PathFromUtf8(fileName);
+            std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+            if (!out) throw std::runtime_error("写入终端底图文件失败。");
+            out.write(req.body.data(), static_cast<std::streamsize>(req.body.size()));
+            out.close();
+            if (!out) throw std::runtime_error("写入终端底图文件失败。");
+            std::lock_guard<std::mutex> lock(g_configMutex);
+            g_config.settings.terminalAppearance.backgroundImage = fileName;
             SaveConfigLockedOrThrow();
             PruneUnusedBackgroundFiles(fileName);
             JsonReply(res, json{{"ok", true}, {"config", g_config.ToJson()}, {"fileName", fileName}});

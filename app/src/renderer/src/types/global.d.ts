@@ -18,6 +18,7 @@ export interface ElectronApi {
     imageOnly?: boolean
   ): Promise<string | null>
   uploadBackground(file: File): Promise<{ config: unknown; fileName: string }>
+  uploadTerminalBackground(file: File): Promise<{ config: unknown; fileName: string }>
   resolveBackgroundUrl(url: string): Promise<ResolvedBackgroundMedia>
   openPath(target: string): Promise<string>
   showItemInFolder(target: string): Promise<void>

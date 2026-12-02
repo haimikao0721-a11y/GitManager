@@ -217,6 +217,7 @@ interface AppState {
   repoSnapshots: Record<string, RepoWorkspaceSnapshot>
   selectedRepoPath: string
   activePage: PageId
+  terminalFullscreen: boolean
   sidebarCollapsed: boolean
   workspaceTab: WorkspaceTab
   historyFilter: string
@@ -248,6 +249,8 @@ interface AppState {
 
   bootstrap: () => Promise<void>
   setActivePage: (page: PageId) => void
+  setTerminalFullscreen: (fullscreen: boolean) => void
+  toggleTerminalFullscreen: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
   toggleSidebar: () => void
   setWorkspaceTab: (tab: WorkspaceTab) => void
@@ -279,6 +282,7 @@ interface AppState {
   ) => Promise<void>
   setBackgroundFromPath: (sourcePath: string) => Promise<void>
   uploadBackgroundFile: (file: File) => Promise<void>
+  uploadTerminalBackground: (file: File) => Promise<void>
   clearBackground: () => Promise<void>
   applyThemeScheme: (
     theme: Theme,
@@ -525,6 +529,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     repoSnapshots: {},
     selectedRepoPath: persistedRepos.selectedRepoPath,
     activePage: 'workspace',
+    terminalFullscreen: false,
     sidebarCollapsed: false,
     workspaceTab: 'changes',
     historyFilter: 'all',
@@ -607,7 +612,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    setActivePage: (page) => set({ activePage: page }),
+    setActivePage: (page) =>
+      set((state) => ({
+        activePage: page,
+        terminalFullscreen: page === 'terminal' ? state.terminalFullscreen : false
+      })),
+    setTerminalFullscreen: (fullscreen) => set({ terminalFullscreen: fullscreen }),
+    toggleTerminalFullscreen: () =>
+      set((state) => ({ terminalFullscreen: !state.terminalFullscreen })),
     setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
     toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
     setWorkspaceTab: (tab) =>
@@ -856,6 +868,18 @@ export const useAppStore = create<AppState>()((set, get) => {
         get().toast('success', '背景媒体已上传')
       } catch (error) {
         fail(error, '上传背景媒体失败')
+      }
+    },
+
+    uploadTerminalBackground: async (file) => {
+      try {
+        cancelPendingConfigSave()
+        configRevision++
+        const payload = await window.api.uploadTerminalBackground(file)
+        set({ config: payload.config as AppConfig })
+        get().toast('success', '终端底图已更新')
+      } catch (error) {
+        fail(error, '上传终端底图失败')
       }
     },
 

@@ -79,6 +79,8 @@ export default function App() {
   const loading = useAppStore((state) => state.loading)
   const bootError = useAppStore((state) => state.bootError)
   const activePage = useAppStore((state) => state.activePage)
+  const terminalFullscreen = useAppStore((state) => state.terminalFullscreen)
+  const toggleTerminalFullscreen = useAppStore((state) => state.toggleTerminalFullscreen)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
   const switchRepoTabByOffset = useAppStore((state) => state.switchRepoTabByOffset)
@@ -134,6 +136,19 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (activePage !== 'terminal') return
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleTerminalFullscreen()
+      }
+    }
+    window.addEventListener('keydown', handler, true)
+    return () => window.removeEventListener('keydown', handler, true)
+  }, [activePage, toggleTerminalFullscreen])
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
       if (event.key === 'F11') {
         event.preventDefault()
         void toggleFullscreen()
@@ -178,7 +193,13 @@ export default function App() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [paletteOpen, setActivePage, setPaletteOpen, switchRepoTabByOffset, toggleSidebar])
+  }, [
+    paletteOpen,
+    setActivePage,
+    setPaletteOpen,
+    switchRepoTabByOffset,
+    toggleSidebar
+  ])
 
   if (!config && loading.bootstrap) {
     return <BootScreen />
@@ -202,6 +223,8 @@ export default function App() {
   }
 
   const Page = activePage === 'terminal' ? null : pages[activePage] ?? AccountsPage
+  const immersiveTerminal =
+    activePage === 'terminal' && terminalFullscreen && Boolean(selectedRepoPath)
   const selfScroll =
     activePage === 'settings' || activePage === 'workspace' || activePage === 'theme'
   const hasBackground = Boolean(
@@ -211,6 +234,7 @@ export default function App() {
 
   return (
     <div
+      data-terminal-immersive={immersiveTerminal ? 'true' : undefined}
       className={
         hasBackground
           ? 'relative flex h-full flex-col bg-transparent'
@@ -218,9 +242,9 @@ export default function App() {
       }
     >
       {hasBackground ? <BackgroundLayer /> : null}
-      <TitleBar />
+      {immersiveTerminal ? null : <TitleBar />}
       <div className="relative z-10 flex min-h-0 flex-1">
-        <Sidebar />
+        {immersiveTerminal ? null : <Sidebar />}
         <main className="relative min-w-0 flex-1 overflow-hidden">
           {Page ? (
             <PageErrorBoundary pageKey={activePage}>
