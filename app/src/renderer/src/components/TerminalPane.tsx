@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import type { TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
+import type { TerminalLayoutRect } from '@/lib/terminalLayout'
 import {
   normalizeTerminalAppearance,
   resolveTerminalTheme
@@ -14,11 +15,15 @@ import '@xterm/xterm/css/xterm.css'
 export function TerminalPane({
   tab,
   visible,
-  active
+  active,
+  rect,
+  onActivate
 }: {
   tab: TerminalTab
   visible: boolean
   active: boolean
+  rect?: TerminalLayoutRect
+  onActivate?: () => void
 }) {
   const theme = useAppStore((state) => state.config?.settings.theme ?? 'dark')
   const rawTerminalAppearance = useAppStore(
@@ -92,6 +97,7 @@ export function TerminalPane({
       if (rect.width <= 0 || rect.height <= 0) return
       try {
         fit.fit()
+        term.refresh(0, Math.max(0, term.rows - 1))
       } catch {
         // The element can be between layout passes while a tab is switching.
       }
@@ -216,12 +222,30 @@ export function TerminalPane({
 
   return (
     <div
+      data-terminal-pane-id={tab.id}
       className={cn(
-        'terminal-transparent absolute inset-0',
+        'terminal-transparent absolute',
+        rect ? undefined : 'inset-0',
         visible && active ? 'z-10' : 'pointer-events-none hidden'
       )}
+      style={
+        rect
+          ? {
+              left: `${rect.left}%`,
+              top: `${rect.top}%`,
+              width: `${rect.width}%`,
+              height: `${rect.height}%`
+            }
+          : undefined
+      }
     >
-      <div className="h-full w-full px-2 py-1.5" onMouseDown={() => terminalRef.current?.focus()}>
+      <div
+        className="h-full w-full px-2 py-1.5"
+        onMouseDown={() => {
+          onActivate?.()
+          terminalRef.current?.focus()
+        }}
+      >
         <div ref={containerRef} className="h-full w-full" />
       </div>
     </div>

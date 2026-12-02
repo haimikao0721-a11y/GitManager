@@ -55,6 +55,7 @@ import {
 } from '@/components/ui'
 import { HistoryView } from '@/components/HistoryView'
 import { DiffView } from '@/components/DiffView'
+import { RepoBar } from '@/components/RepoBar'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
 import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
@@ -280,19 +281,32 @@ export function WorkspacePage() {
   if (!repo) {
     const scanning = Boolean(loading.scan || loading.bootstrap)
     return (
-      <div className="mx-auto max-w-2xl px-6 py-16">
-        <Card>
-          <EmptyState
-            icon={scanning ? <Spinner /> : <GitBranch className="h-5 w-5" />}
-            title={scanning ? t('scanningRepos') : t('noRepoSelected')}
-            description={scanning ? t('scanningReposDesc') : t('noRepoSelectedDesc')}
-            action={
-              <Button variant="primary" onClick={() => setActivePage('repos')}>
-                {scanning ? t('viewScanProgress') : t('selectRepoBtn')}
-              </Button>
-            }
-          />
-        </Card>
+      <div className="flex h-full flex-col">
+        {scanning ? (
+          <div className="h-0.5 w-full overflow-hidden bg-[var(--border)]">
+            <div className="h-full w-1/3 animate-pulse rounded-full bg-[var(--accent)]" />
+          </div>
+        ) : null}
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--panel-soft)] text-[var(--accent)]">
+            {scanning ? <Spinner className="h-5 w-5" /> : <GitBranch className="h-5 w-5" />}
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium text-[var(--text-strong)]">
+              {scanning ? t('scanningRepos') : t('noRepoSelected')}
+            </p>
+            <p className="max-w-sm text-xs leading-5 text-[var(--muted)]">
+              {scanning ? t('scanningReposDesc') : t('noRepoSelectedDesc')}
+            </p>
+          </div>
+          <Button
+            variant={scanning ? 'ghost' : 'primary'}
+            size="sm"
+            onClick={() => setActivePage('repos')}
+          >
+            {scanning ? t('viewScanProgress') : t('selectRepoBtn')}
+          </Button>
+        </div>
       </div>
     )
   }
@@ -581,6 +595,7 @@ export function WorkspacePage() {
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
+      <RepoBar />
       <div className="glass-surface flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-5 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div

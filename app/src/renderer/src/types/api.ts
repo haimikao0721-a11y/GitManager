@@ -65,6 +65,7 @@ export interface TerminalAppearanceSettings {
   background: string
   cursor: string
   selectionBackground: string
+  backgroundImage: string
 }
 
 export interface Settings {

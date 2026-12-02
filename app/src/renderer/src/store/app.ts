@@ -37,6 +37,7 @@ import {
   resolveBaseThemeSwitch
 } from '@/lib/appearance'
 import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
+import type { TerminalLayoutNode } from '@/lib/terminalLayout'
 
 type LoadingKey =
   | 'bootstrap'
@@ -137,28 +138,71 @@ interface RepoWorkspaceSnapshot {
 }
 
 const OPEN_REPOS_STORAGE_KEY = 'gitmanager.openRepos.v1'
+let tabsClosedPreference = false
 
 function loadPersistedOpenRepos(): { openRepoPaths: string[]; selectedRepoPath: string } {
   try {
     const raw = window.localStorage.getItem(OPEN_REPOS_STORAGE_KEY)
     if (!raw) return { openRepoPaths: [], selectedRepoPath: '' }
-    const parsed = JSON.parse(raw) as { openRepoPaths?: unknown; selectedRepoPath?: unknown }
+    const parsed = JSON.parse(raw) as {
+      openRepoPaths?: unknown
+      selectedRepoPath?: unknown
+      tabsClosed?: unknown
+    }
     const openRepoPaths = Array.isArray(parsed.openRepoPaths)
       ? parsed.openRepoPaths.filter((item): item is string => typeof item === 'string' && item.length > 0)
       : []
     const selectedRepoPath = typeof parsed.selectedRepoPath === 'string' ? parsed.selectedRepoPath : ''
-    return { openRepoPaths: [...new Set(openRepoPaths)], selectedRepoPath }
+    tabsClosedPreference = parsed.tabsClosed === true
+    const uniqueOpen = [...new Set(openRepoPaths)]
+    if (selectedRepoPath && !uniqueOpen.includes(selectedRepoPath)) {
+      uniqueOpen.push(selectedRepoPath)
+    }
+    return { openRepoPaths: uniqueOpen, selectedRepoPath }
   } catch {
+    tabsClosedPreference = false
     return { openRepoPaths: [], selectedRepoPath: '' }
   }
 }
 
-function persistOpenRepos(openRepoPaths: string[], selectedRepoPath: string): void {
+function persistOpenRepos(
+  openRepoPaths: string[],
+  selectedRepoPath: string,
+  tabsClosed = false
+): void {
+  tabsClosedPreference = tabsClosed
   try {
     window.localStorage.setItem(
       OPEN_REPOS_STORAGE_KEY,
-      JSON.stringify({ openRepoPaths, selectedRepoPath })
+      JSON.stringify({ openRepoPaths, selectedRepoPath, tabsClosed })
     )
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+const REPOS_CACHE_KEY = 'gitmanager.repos.v1'
+
+function isCachedRepo(value: unknown): value is RepoInfo {
+  if (!value || typeof value !== 'object') return false
+  const repo = value as Partial<RepoInfo>
+  return typeof repo.path === 'string' && typeof repo.name === 'string'
+}
+
+function loadCachedRepos(): RepoInfo[] {
+  try {
+    const raw = window.localStorage.getItem(REPOS_CACHE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter(isCachedRepo) : []
+  } catch {
+    return []
+  }
+}
+
+function persistRepos(repos: RepoInfo[]): void {
+  try {
+    window.localStorage.setItem(REPOS_CACHE_KEY, JSON.stringify(repos))
   } catch {
     // Ignore storage quota or sandbox restrictions.
   }
@@ -173,6 +217,7 @@ interface AppState {
   repoSnapshots: Record<string, RepoWorkspaceSnapshot>
   selectedRepoPath: string
   activePage: PageId
+  terminalFullscreen: boolean
   sidebarCollapsed: boolean
   workspaceTab: WorkspaceTab
   historyFilter: string
@@ -191,6 +236,7 @@ interface AppState {
   pendingMutation: PendingMutation | null
   terminalTabs: TerminalTab[]
   terminalActiveByRepo: Record<string, string>
+  terminalLayoutByRepo: Record<string, TerminalLayoutNode | null>
   conflictUndoStack: ConflictUndoEntry[]
   credentials: Credential[]
   ssh: SshInfo | null
@@ -203,6 +249,8 @@ interface AppState {
 
   bootstrap: () => Promise<void>
   setActivePage: (page: PageId) => void
+  setTerminalFullscreen: (fullscreen: boolean) => void
+  toggleTerminalFullscreen: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
   toggleSidebar: () => void
   setWorkspaceTab: (tab: WorkspaceTab) => void
@@ -234,6 +282,7 @@ interface AppState {
   ) => Promise<void>
   setBackgroundFromPath: (sourcePath: string) => Promise<void>
   uploadBackgroundFile: (file: File) => Promise<void>
+  uploadTerminalBackground: (file: File) => Promise<void>
   clearBackground: () => Promise<void>
   applyThemeScheme: (
     theme: Theme,
@@ -291,6 +340,11 @@ interface AppState {
   closeTerminal: (id: string) => Promise<void>
   closeRepoTerminals: (repoPath: string) => Promise<void>
   setActiveTerminal: (repoPath: string, id: string) => void
+  setTerminalLayout: (repoPath: string, layout: TerminalLayoutNode | null) => void
+  updateTerminalLayout: (
+    repoPath: string,
+    updater: (current: TerminalLayoutNode | null) => TerminalLayoutNode | null
+  ) => void
   markTerminalExited: (id: string) => void
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
@@ -444,6 +498,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   }
 
   const persistedRepos = loadPersistedOpenRepos()
+  const cachedRepos = loadCachedRepos()
 
   const snapshotCurrentRepo = (): Record<string, RepoWorkspaceSnapshot> => {
     const state = get()
@@ -469,11 +524,12 @@ export const useAppStore = create<AppState>()((set, get) => {
     config: null,
     system: null,
     version: '0.1.0-beta.3',
-    repos: [],
+    repos: cachedRepos,
     openRepoPaths: persistedRepos.openRepoPaths,
     repoSnapshots: {},
     selectedRepoPath: persistedRepos.selectedRepoPath,
     activePage: 'workspace',
+    terminalFullscreen: false,
     sidebarCollapsed: false,
     workspaceTab: 'changes',
     historyFilter: 'all',
@@ -492,6 +548,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     pendingMutation: null,
     terminalTabs: [],
     terminalActiveByRepo: {},
+    terminalLayoutByRepo: {},
     conflictUndoStack: [],
     credentials: [],
     ssh: null,
@@ -535,8 +592,18 @@ export const useAppStore = create<AppState>()((set, get) => {
         })
         applyTheme(normalizedConfig.settings.theme, normalizedConfig.settings.appearance)
         applyLanguage(normalizedConfig.settings.language)
-        const first = get().repos[0]
-        if (!get().selectedRepoPath && first) set({ selectedRepoPath: first.path })
+        if (tabsClosedPreference) {
+          set({ activePage: 'repos' })
+        } else {
+          const first = get().repos[0]
+          if (!get().selectedRepoPath && first) {
+            const nextTabs = get().openRepoPaths.includes(first.path)
+              ? get().openRepoPaths
+              : [...get().openRepoPaths, first.path]
+            set({ selectedRepoPath: first.path, openRepoPaths: nextTabs })
+            persistOpenRepos(nextTabs, first.path, false)
+          }
+        }
       } catch (error) {
         set({ bootError: errorMessage(error) })
         fail(error, tStatic('initFailed'))
@@ -545,7 +612,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    setActivePage: (page) => set({ activePage: page }),
+    setActivePage: (page) =>
+      set((state) => ({
+        activePage: page,
+        terminalFullscreen: page === 'terminal' ? state.terminalFullscreen : false
+      })),
+    setTerminalFullscreen: (fullscreen) => set({ terminalFullscreen: fullscreen }),
+    toggleTerminalFullscreen: () =>
+      set((state) => ({ terminalFullscreen: !state.terminalFullscreen })),
     setSidebarCollapsed: (collapsed) => set({ sidebarCollapsed: collapsed }),
     toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
     setWorkspaceTab: (tab) =>
@@ -797,6 +871,18 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
+    uploadTerminalBackground: async (file) => {
+      try {
+        cancelPendingConfigSave()
+        configRevision++
+        const payload = await window.api.uploadTerminalBackground(file)
+        set({ config: payload.config as AppConfig })
+        get().toast('success', '终端底图已更新')
+      } catch (error) {
+        fail(error, '上传终端底图失败')
+      }
+    },
+
     clearBackground: async () => {
       try {
         cancelPendingConfigSave()
@@ -985,19 +1071,26 @@ export const useAppStore = create<AppState>()((set, get) => {
           'repos.scan',
           roots ? { roots } : {}
         )
+        persistRepos(result.repos)
         set((state) => {
+          const keepClosed = tabsClosedPreference && state.openRepoPaths.length === 0
           const validPaths = new Set(result.repos.map((repo) => repo.path))
           const current = state.selectedRepoPath
-          const nextSelected = validPaths.has(current) ? current : result.repos[0]?.path ?? ''
+          const nextSelected = keepClosed
+            ? ''
+            : validPaths.has(current)
+              ? current
+              : result.repos[0]?.path ?? ''
           let nextTabs = state.openRepoPaths.filter((item) => validPaths.has(item))
           if (nextSelected && !nextTabs.includes(nextSelected)) {
             nextTabs = [...nextTabs, nextSelected]
           }
-          persistOpenRepos(nextTabs, nextSelected)
+          persistOpenRepos(nextTabs, nextSelected, keepClosed)
           return {
             repos: result.repos,
             openRepoPaths: nextTabs,
-            selectedRepoPath: nextSelected
+            selectedRepoPath: nextSelected,
+            ...(keepClosed ? { activePage: 'repos' as const } : {})
           }
         })
         get().toast('success', tStatic('scanDone', { count: result.count }))
@@ -1072,15 +1165,29 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     closeRepoTab: async (path) => {
       const state = get()
-      if (state.openRepoPaths.length <= 1) return
       const index = state.openRepoPaths.indexOf(path)
       if (index === -1) return
       const nextTabs = state.openRepoPaths.filter((item) => item !== path)
       const nextSnapshots = { ...state.repoSnapshots }
       delete nextSnapshots[path]
 
+      if (nextTabs.length === 0) {
+        persistOpenRepos([], '', true)
+        set({
+          openRepoPaths: [],
+          repoSnapshots: nextSnapshots,
+          selectedRepoPath: '',
+          activePage: 'repos',
+          status: null,
+          branches: [],
+          history: null,
+          selectedCommitHash: ''
+        })
+        return
+      }
+
       if (state.selectedRepoPath !== path) {
-        persistOpenRepos(nextTabs, state.selectedRepoPath)
+        persistOpenRepos(nextTabs, state.selectedRepoPath, false)
         set({ openRepoPaths: nextTabs, repoSnapshots: nextSnapshots })
         return
       }
@@ -1090,7 +1197,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (fallbackPath) {
         await get().selectRepo(fallbackPath)
       } else {
-        persistOpenRepos(nextTabs, '')
+        persistOpenRepos(nextTabs, '', false)
       }
     },
 
@@ -1501,7 +1608,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (tabs.length === 0) return
       set((state) => ({
         terminalTabs: state.terminalTabs.filter((tab) => tab.repoPath !== repoPath),
-        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' }
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' },
+        terminalLayoutByRepo: { ...state.terminalLayoutByRepo, [repoPath]: null }
       }))
       await Promise.allSettled(tabs.map((tab) => window.api.terminal.close(tab.id)))
     },
@@ -1509,6 +1617,21 @@ export const useAppStore = create<AppState>()((set, get) => {
     setActiveTerminal: (repoPath, id) => {
       set((state) => ({
         terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: id }
+      }))
+    },
+
+    setTerminalLayout: (repoPath, layout) => {
+      set((state) => ({
+        terminalLayoutByRepo: { ...state.terminalLayoutByRepo, [repoPath]: layout }
+      }))
+    },
+
+    updateTerminalLayout: (repoPath, updater) => {
+      set((state) => ({
+        terminalLayoutByRepo: {
+          ...state.terminalLayoutByRepo,
+          [repoPath]: updater(state.terminalLayoutByRepo[repoPath] ?? null)
+        }
       }))
     },
 

@@ -69,6 +69,7 @@ struct TerminalAppearanceSettings {
     std::string background;
     std::string cursor;
     std::string selectionBackground;
+    std::string backgroundImage;
 
     json ToJson() const;
     static TerminalAppearanceSettings FromJson(const json& value);

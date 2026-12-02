@@ -41,7 +41,17 @@ import {
 import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/ui'
 import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
+import { TerminalPreview } from '@/components/TerminalPreview'
+import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
 import { cn } from '@/lib/utils'
+
+const PREVIEW_TABS = [
+  { id: 'workspace', label: '工作区' },
+  { id: 'dialog', label: '弹窗' },
+  { id: 'terminal', label: '终端' }
+] as const
+
+type PreviewScene = (typeof PREVIEW_TABS)[number]['id']
 
 const THEME_OPTIONS: Array<{ id: Theme; label: string; desc: string; icon: typeof Moon }> = [
   { id: 'dark', label: '深色', desc: '高对比中性暗色', icon: Moon },
@@ -181,13 +191,16 @@ export function ThemePage() {
   const [preserveBgOnScheme, setPreserveBgOnScheme] = useState(true)
   const [comboName, setComboName] = useState('')
   const [savingCombo, setSavingCombo] = useState(false)
-  const [previewScene, setPreviewScene] = useState<'workspace' | 'dialog'>('workspace')
+  const [previewScene, setPreviewScene] = useState<PreviewScene>('workspace')
   const [backgroundUrlDraft, setBackgroundUrlDraft] = useState('')
   const [resolvingUrl, setResolvingUrl] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const theme: Theme = config?.settings.theme ?? 'dark'
   const appearance = normalizeAppearance(config?.settings.appearance)
+  const terminalAppearance = normalizeTerminalAppearance(
+    config?.settings.terminalAppearance
+  )
   const savedCombos = config?.settings.themeCombos ?? []
   const bgPreview = resolveBackgroundStyles(theme, appearance)
   const currentBackgroundKind = backgroundKind(appearance.backgroundImage)
@@ -1086,47 +1099,43 @@ export function ThemePage() {
               ) : null}
             </Card>
 
-            <TerminalAppearanceSettings />
+            <TerminalAppearanceSettings onPreview={() => setPreviewScene('terminal')} />
           </div>
 
           {/* 右侧（窄屏顶部/宽屏吸顶）：实时主题预览 */}
-          <div className="xl:sticky xl:top-6">
+          <div className="order-first xl:sticky xl:top-6 xl:order-none">
             <Card className="p-4">
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
-                  <Eye className="h-4 w-4 text-[var(--accent)]" />
-                  主题预览
-                </div>
-                <div className="flex items-center rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-0.5 text-[11px]">
+              <div className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
+                <Eye className="h-4 w-4 text-[var(--accent)]" />
+                主题预览
+              </div>
+              <div className="mb-3 grid grid-cols-3 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-0.5 text-[11px]">
+                {PREVIEW_TABS.map((tab) => (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={() => setPreviewScene('workspace')}
+                    onClick={() => setPreviewScene(tab.id)}
                     className={cn(
-                      'focus-ring rounded px-2 py-0.5 font-medium transition-colors',
-                      previewScene === 'workspace'
+                      'focus-ring rounded px-2 py-1 font-medium transition-colors',
+                      previewScene === tab.id
                         ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                         : 'text-[var(--muted)] hover:text-[var(--text)]'
                     )}
                   >
-                    工作区视图
+                    {tab.label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewScene('dialog')}
-                    className={cn(
-                      'focus-ring rounded px-2 py-0.5 font-medium transition-colors',
-                      previewScene === 'dialog'
-                        ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
-                        : 'text-[var(--muted)] hover:text-[var(--text)]'
-                    )}
-                  >
-                    弹窗与控件
-                  </button>
-                </div>
+                ))}
               </div>
 
-              {/* 模拟完整窗口微缩图 */}
-              <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
+              {/* 模拟完整窗口微缩图 / 终端预览 */}
+              {previewScene === 'terminal' ? (
+                <TerminalPreview
+                  appearance={terminalAppearance}
+                  theme={theme}
+                  className="h-[286px]"
+                />
+              ) : (
+                <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
                 {bgPreview.active ? (
                   <BackgroundMedia theme={theme} appearance={appearance} silent />
                 ) : null}
@@ -1253,6 +1262,7 @@ export function ThemePage() {
                   </div>
                 </div>
               </div>
+              )}
 
               {/* 实时参数摘要 */}
               <div className="mt-3 space-y-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5 text-[11px]">
