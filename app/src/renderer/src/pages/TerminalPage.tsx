@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ExternalLink, Plus, SquareTerminal, Terminal as TerminalIcon, X } from 'lucide-react'
+import {
+  Columns2,
+  ExternalLink,
+  Plus,
+  Rows2,
+  SquareTerminal,
+  Terminal as TerminalIcon,
+  X
+} from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { TerminalPane } from '@/components/TerminalPane'
@@ -10,6 +18,19 @@ import {
   normalizeTerminalAppearance,
   resolveTerminalTheme
 } from '@/lib/terminalAppearance'
+import {
+  collectTerminalLeafIds,
+  computeTerminalLayout,
+  nextTerminalSplitId,
+  removeTerminalLeaf,
+  replaceTerminalLeaf,
+  splitTerminalLeaf,
+  terminalLayoutContains,
+  terminalLeaf,
+  updateTerminalSplitRatio,
+  type TerminalDividerPlacement,
+  type TerminalLayoutNode
+} from '@/lib/terminalLayout'
 import { cn, shortPath } from '@/lib/utils'
 
 const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalAutoShell' }> = [
@@ -20,7 +41,7 @@ const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalA
 ]
 
 export function TerminalPage({ active }: { active: boolean }) {
-  const { language, t } = useI18n()
+  const { t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const config = useAppStore((state) => state.config)
@@ -34,8 +55,13 @@ export function TerminalPage({ active }: { active: boolean }) {
   const loading = useAppStore((state) => state.loading)
 
   const [shell, setShell] = useState('auto')
+  const [layout, setLayout] = useState<TerminalLayoutNode | null>(null)
+  const [dragging, setDragging] = useState(false)
   const autoCreatedRepos = useRef<Set<string>>(new Set())
   const cleanupDone = useRef(false)
+  const layoutRef = useRef<HTMLDivElement | null>(null)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
+
   const terminalChrome = useMemo(
     () =>
       resolveOpaqueTerminalChrome(
@@ -74,6 +100,18 @@ export function TerminalPage({ active }: { active: boolean }) {
   const activeTab =
     repoTabs.find((tab) => tab.id === terminalActiveByRepo[selectedRepoPath]) ??
     repoTabs[repoTabs.length - 1]
+  const layoutView = useMemo(
+    () => (layout ? computeTerminalLayout(layout) : null),
+    [layout]
+  )
+  const leafIds = layoutView?.leaves.map((leaf) => leaf.tabId) ?? []
+  const currentLeafCount = layout ? leafIds.length : activeTab ? 1 : 0
+  const unassignedTabs = repoTabs.filter((tab) => !leafIds.includes(tab.id))
+  const canSplit =
+    !loading.terminal &&
+    Boolean(activeTab) &&
+    currentLeafCount + 1 <= limit &&
+    (unassignedTabs.length > 0 || repoTabs.length < limit)
 
   useEffect(() => {
     if (cleanupDone.current) return
@@ -94,9 +132,136 @@ export function TerminalPage({ active }: { active: boolean }) {
     void createTerminal(repo.path, 100, 30, shell)
   }, [active, createTerminal, repo, repoTabs.length, shell])
 
-  const newTerminal = () => {
+  useEffect(() => {
+    setLayout(null)
+    setDragging(false)
+  }, [selectedRepoPath])
+
+  useEffect(() => {
+    if (repoTabs.length === 0) {
+      setLayout(null)
+      setDragging(false)
+    }
+  }, [repoTabs.length])
+
+  useEffect(() => {
+    if (!activeTab) return
+    setLayout((current) => current ?? terminalLeaf(activeTab.id))
+  }, [activeTab?.id])
+
+  useEffect(
+    () => () => {
+      resizeCleanupRef.current?.()
+    },
+    []
+  )
+
+  const newTerminal = async () => {
     if (!repo) return
-    void createTerminal(repo.path, 100, 30, shell)
+    if (!activeTab) {
+      await createTerminal(repo.path, 100, 30, shell)
+      return
+    }
+    if (repoTabs.length >= limit || loading.terminal) return
+    const focused = activeTab.id
+    const createdId = await createTerminal(repo.path, 100, 30, shell)
+    if (!createdId) return
+    setLayout((current) => {
+      if (!current) return terminalLeaf(createdId)
+      const replaced = replaceTerminalLeaf(current, focused, createdId)
+      return replaced === current ? terminalLeaf(createdId) : replaced
+    })
+  }
+
+  const activateTerminal = (id: string) => {
+    if (!repo) return
+    setLayout((current) => {
+      if (!current) return terminalLeaf(id)
+      if (terminalLayoutContains(current, id)) return current
+      const focused = activeTab?.id
+      if (!focused) return terminalLeaf(id)
+      const replaced = replaceTerminalLeaf(current, focused, id)
+      return replaced === current ? terminalLeaf(id) : replaced
+    })
+    setActiveTerminal(repo.path, id)
+  }
+
+  const splitTerminal = async (direction: 'row' | 'column') => {
+    if (!repo || !activeTab) return
+    if (currentLeafCount + 1 > limit) return
+    const targetId = activeTab.id
+    const available = repoTabs.find(
+      (tab) => !leafIds.includes(tab.id) && tab.id !== targetId
+    )
+    let newTabId = available?.id
+    if (!newTabId) {
+      if (repoTabs.length >= limit || loading.terminal) return
+      newTabId = (await createTerminal(repo.path, 100, 30, shell)) ?? undefined
+      if (!newTabId) return
+    }
+    const splitId = nextTerminalSplitId()
+    setLayout((current) => {
+      const base =
+        current && terminalLayoutContains(current, targetId)
+          ? current
+          : terminalLeaf(targetId)
+      return splitTerminalLeaf(base, targetId, newTabId!, direction, splitId)
+    })
+    if (available) setActiveTerminal(repo.path, newTabId)
+  }
+
+  const closeTerminalTab = async (id: string) => {
+    if (!repo) return
+    const nextLayout = layout ? removeTerminalLeaf(layout, id) : null
+    setLayout(nextLayout)
+    await closeTerminal(id)
+    const remaining = nextLayout ? collectTerminalLeafIds(nextLayout) : []
+    if (remaining.length > 0) {
+      const nextActive = remaining.includes(activeTab?.id ?? '') ? activeTab!.id : remaining[0]
+      setActiveTerminal(repo.path, nextActive)
+    }
+  }
+
+  const startResize = (
+    event: React.PointerEvent<HTMLDivElement>,
+    divider: TerminalDividerPlacement
+  ) => {
+    const container = layoutRef.current
+    if (!container) return
+    event.preventDefault()
+    event.stopPropagation()
+    const rect = container.getBoundingClientRect()
+    setDragging(true)
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const ratio =
+        divider.direction === 'row'
+          ? (moveEvent.clientX -
+              rect.left -
+              (divider.area.left / 100) * rect.width) /
+            ((divider.area.width / 100) * rect.width)
+          : (moveEvent.clientY -
+              rect.top -
+              (divider.area.top / 100) * rect.height) /
+            ((divider.area.height / 100) * rect.height)
+      setLayout((current) =>
+        current ? updateTerminalSplitRatio(current, divider.id, ratio) : current
+      )
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', cleanup)
+      document.body.style.cursor = ''
+      setDragging(false)
+      resizeCleanupRef.current = null
+    }
+    resizeCleanupRef.current?.()
+    resizeCleanupRef.current = cleanup
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', cleanup)
+    document.body.style.cursor =
+      divider.direction === 'row' ? 'col-resize' : 'row-resize'
   }
 
   if (!repo) {
@@ -160,6 +325,28 @@ export function TerminalPage({ active }: { active: boolean }) {
               </option>
             ))}
           </Select>
+          <Tooltip content={t('terminalSplitRight')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalSplitRight')}
+              disabled={!canSplit}
+              onClick={() => void splitTerminal('row')}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('terminalSplitDown')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalSplitDown')}
+              disabled={!canSplit}
+              onClick={() => void splitTerminal('column')}
+            >
+              <Rows2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
           <Tooltip content={t('terminalExternal')}>
             <Button
               size="icon"
@@ -186,7 +373,7 @@ export function TerminalPage({ active }: { active: boolean }) {
             variant="primary"
             loading={Boolean(loading.terminal)}
             disabled={repoTabs.length >= limit}
-            onClick={newTerminal}
+            onClick={() => void newTerminal()}
           >
             <Plus className="h-3.5 w-3.5" />
             {t('terminalNew')}
@@ -209,7 +396,7 @@ export function TerminalPage({ active }: { active: boolean }) {
             >
               <button
                 type="button"
-                onClick={() => setActiveTerminal(repo.path, tab.id)}
+                onClick={() => activateTerminal(tab.id)}
                 className="focus-ring flex h-7 min-w-0 items-center gap-1.5 rounded-l-md px-2 text-[11px]"
                 title={`${tab.title} · ${tab.shell} · ${tab.cwd}`}
               >
@@ -230,7 +417,7 @@ export function TerminalPage({ active }: { active: boolean }) {
                 type="button"
                 aria-label={t('terminalClose')}
                 title={t('terminalClose')}
-                onClick={() => void closeTerminal(tab.id)}
+                onClick={() => void closeTerminalTab(tab.id)}
                 className="focus-ring mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--faint)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
               >
                 <X className="h-3 w-3" />
@@ -244,7 +431,7 @@ export function TerminalPage({ active }: { active: boolean }) {
             variant="ghost"
             aria-label={t('terminalNew')}
             disabled={repoTabs.length >= limit || Boolean(loading.terminal)}
-            onClick={newTerminal}
+            onClick={() => void newTerminal()}
           >
             <Plus className="h-3.5 w-3.5" />
           </Button>
@@ -253,17 +440,67 @@ export function TerminalPage({ active }: { active: boolean }) {
       </div>
 
       <div
-        className="relative min-h-0 flex-1 overflow-hidden"
+        ref={layoutRef}
+        className={cn(
+          'relative min-h-0 flex-1 overflow-hidden',
+          dragging && 'select-none'
+        )}
         style={{ backgroundColor: terminalSurface }}
       >
-        {terminalTabs.map((tab) => (
-          <TerminalPane
-            key={tab.id}
-            tab={tab}
-            active={active}
-            visible={tab.repoPath === repo.path && tab.id === activeTab?.id}
-          />
+        {terminalTabs.map((tab) => {
+          const placement = layoutView?.leaves.find((leaf) => leaf.tabId === tab.id)
+          const visible = Boolean(placement) && tab.repoPath === repo.path
+          return (
+            <TerminalPane
+              key={tab.id}
+              tab={tab}
+              active={active}
+              visible={visible}
+              rect={placement?.rect}
+              onActivate={() => {
+                if (tab.repoPath === repo.path) setActiveTerminal(repo.path, tab.id)
+              }}
+            />
+          )
+        })}
+
+        {layoutView?.dividers.map((divider) => (
+          <div
+            key={divider.id}
+            role="separator"
+            aria-orientation={divider.direction === 'row' ? 'vertical' : 'horizontal'}
+            onPointerDown={(event) => startResize(event, divider)}
+            className={cn(
+              'group absolute z-30 touch-none select-none',
+              divider.direction === 'row' ? 'cursor-col-resize' : 'cursor-row-resize'
+            )}
+            style={
+              divider.direction === 'row'
+                ? {
+                    left: `calc(${divider.boundary}% - 3px)`,
+                    top: 0,
+                    width: 6,
+                    height: '100%'
+                  }
+                : {
+                    top: `calc(${divider.boundary}% - 3px)`,
+                    left: 0,
+                    height: 6,
+                    width: '100%'
+                  }
+            }
+          >
+            <div
+              className={cn(
+                'bg-[var(--border)] transition-colors group-hover:bg-[var(--accent)]',
+                divider.direction === 'row'
+                  ? 'mx-auto h-full w-px'
+                  : 'my-auto h-px w-full'
+              )}
+            />
+          </div>
         ))}
+
         {repoTabs.length === 0 ? (
           <div className="absolute inset-0 flex items-center justify-center">
             <EmptyState
@@ -274,7 +511,7 @@ export function TerminalPage({ active }: { active: boolean }) {
                 <Button
                   variant="primary"
                   loading={Boolean(loading.terminal)}
-                  onClick={newTerminal}
+                  onClick={() => void newTerminal()}
                 >
                   <Plus className="h-3.5 w-3.5" />
                   {t('terminalNew')}
