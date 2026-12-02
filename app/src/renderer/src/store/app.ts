@@ -37,6 +37,7 @@ import {
   resolveBaseThemeSwitch
 } from '@/lib/appearance'
 import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
+import type { TerminalLayoutNode } from '@/lib/terminalLayout'
 
 type LoadingKey =
   | 'bootstrap'
@@ -234,6 +235,7 @@ interface AppState {
   pendingMutation: PendingMutation | null
   terminalTabs: TerminalTab[]
   terminalActiveByRepo: Record<string, string>
+  terminalLayoutByRepo: Record<string, TerminalLayoutNode | null>
   conflictUndoStack: ConflictUndoEntry[]
   credentials: Credential[]
   ssh: SshInfo | null
@@ -334,6 +336,11 @@ interface AppState {
   closeTerminal: (id: string) => Promise<void>
   closeRepoTerminals: (repoPath: string) => Promise<void>
   setActiveTerminal: (repoPath: string, id: string) => void
+  setTerminalLayout: (repoPath: string, layout: TerminalLayoutNode | null) => void
+  updateTerminalLayout: (
+    repoPath: string,
+    updater: (current: TerminalLayoutNode | null) => TerminalLayoutNode | null
+  ) => void
   markTerminalExited: (id: string) => void
   initRepo: (path: string, remoteUrl: string) => Promise<boolean>
 
@@ -536,6 +543,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     pendingMutation: null,
     terminalTabs: [],
     terminalActiveByRepo: {},
+    terminalLayoutByRepo: {},
     conflictUndoStack: [],
     credentials: [],
     ssh: null,
@@ -1576,7 +1584,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (tabs.length === 0) return
       set((state) => ({
         terminalTabs: state.terminalTabs.filter((tab) => tab.repoPath !== repoPath),
-        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' }
+        terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' },
+        terminalLayoutByRepo: { ...state.terminalLayoutByRepo, [repoPath]: null }
       }))
       await Promise.allSettled(tabs.map((tab) => window.api.terminal.close(tab.id)))
     },
@@ -1584,6 +1593,21 @@ export const useAppStore = create<AppState>()((set, get) => {
     setActiveTerminal: (repoPath, id) => {
       set((state) => ({
         terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: id }
+      }))
+    },
+
+    setTerminalLayout: (repoPath, layout) => {
+      set((state) => ({
+        terminalLayoutByRepo: { ...state.terminalLayoutByRepo, [repoPath]: layout }
+      }))
+    },
+
+    updateTerminalLayout: (repoPath, updater) => {
+      set((state) => ({
+        terminalLayoutByRepo: {
+          ...state.terminalLayoutByRepo,
+          [repoPath]: updater(state.terminalLayoutByRepo[repoPath] ?? null)
+        }
       }))
     },
 

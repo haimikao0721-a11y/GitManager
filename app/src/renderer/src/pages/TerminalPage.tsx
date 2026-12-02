@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowLeft,
   Columns2,
   ExternalLink,
   GripVertical,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
+import { RepoBar } from '@/components/RepoBar'
 import { TerminalPane } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
 import { resolveOpaqueTerminalChrome } from '@/lib/appearance'
@@ -101,11 +103,15 @@ export function TerminalPage({ active }: { active: boolean }) {
   const closeTerminal = useAppStore((state) => state.closeTerminal)
   const closeRepoTerminals = useAppStore((state) => state.closeRepoTerminals)
   const setActiveTerminal = useAppStore((state) => state.setActiveTerminal)
+  const setTerminalLayout = useAppStore((state) => state.setTerminalLayout)
+  const updateTerminalLayout = useAppStore((state) => state.updateTerminalLayout)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const loading = useAppStore((state) => state.loading)
+  const layout = useAppStore(
+    (state) => state.terminalLayoutByRepo[selectedRepoPath] ?? null
+  )
 
   const [shell, setShell] = useState('auto')
-  const [layout, setLayout] = useState<TerminalLayoutNode | null>(null)
   const [dragging, setDragging] = useState(false)
   const [dragSourceId, setDragSourceId] = useState<string | null>(null)
   const [dragHover, setDragHover] = useState<{ tabId: string; zone: TerminalDropZone } | null>(null)
@@ -146,6 +152,12 @@ export function TerminalPage({ active }: { active: boolean }) {
   )
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
+  const setLayout = (
+    updater: (current: TerminalLayoutNode | null) => TerminalLayoutNode | null
+  ) => {
+    if (!repo) return
+    updateTerminalLayout(repo.path, updater)
+  }
   const repoTabs = useMemo(
     () => terminalTabs.filter((tab) => tab.repoPath === selectedRepoPath),
     [selectedRepoPath, terminalTabs]
@@ -187,7 +199,6 @@ export function TerminalPage({ active }: { active: boolean }) {
   }, [active, createTerminal, repo, repoTabs.length, shell])
 
   useEffect(() => {
-    setLayout(null)
     setDragging(false)
     setDragSourceId(null)
     setDragHover(null)
@@ -196,22 +207,26 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (repoTabs.length === 0) {
-      setLayout(null)
+      if (selectedRepoPath) setTerminalLayout(selectedRepoPath, null)
       setDragging(false)
       setDragSourceId(null)
       setDragHover(null)
       dragHoverRef.current = null
     }
-  }, [repoTabs.length])
+  }, [repoTabs.length, selectedRepoPath, setTerminalLayout])
 
   useEffect(() => {
-    if (!activeTab) return
-    setLayout((current) => current ?? terminalLeaf(activeTab.id))
-  }, [activeTab?.id, layout])
+    if (!repo || !activeTab) return
+    updateTerminalLayout(
+      repo.path,
+      (current) => current ?? terminalLeaf(activeTab.id)
+    )
+  }, [activeTab?.id, layout, repo, updateTerminalLayout])
 
   useEffect(() => {
+    if (!repo) return
     const ids = new Set(repoTabs.map((tab) => tab.id))
-    setLayout((current) => {
+    updateTerminalLayout(repo.path, (current) => {
       if (!current) return current
       const leaves = collectTerminalLeafIds(current)
       if (leaves.every((id) => ids.has(id))) return current
@@ -221,7 +236,7 @@ export function TerminalPage({ active }: { active: boolean }) {
       }
       return next
     })
-  }, [repoTabs])
+  }, [repoTabs, repo, updateTerminalLayout])
 
   useEffect(
     () => () => {
@@ -287,7 +302,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const closeTerminalTab = async (id: string) => {
     if (!repo) return
     const nextLayout = layout ? removeTerminalLeaf(layout, id) : null
-    setLayout(nextLayout)
+    setLayout(() => nextLayout)
     await closeTerminal(id)
     const remaining = nextLayout ? collectTerminalLeafIds(nextLayout) : []
     if (remaining.length > 0) {
@@ -472,11 +487,22 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   return (
     <div
+      data-terminal-repo={repo.path}
       className="flex h-full min-w-0 flex-col overflow-hidden"
       style={terminalChrome}
     >
+      <RepoBar />
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="shrink-0 gap-1.5 px-2"
+            onClick={() => setActivePage('workspace')}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {t('terminalBackToWorkspace')}
+          </Button>
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--accent-soft)] text-[var(--accent)]">
             <SquareTerminal className="h-4 w-4" />
           </div>

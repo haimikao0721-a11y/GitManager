@@ -111,7 +111,9 @@ export function RepoBar() {
 
   const activateTab = (path: string) => {
     void selectRepo(path)
-    if (activePage !== 'workspace') setActivePage('workspace')
+    if (activePage !== 'workspace' && activePage !== 'terminal') {
+      setActivePage('workspace')
+    }
   }
 
   return (
@@ -152,6 +154,7 @@ export function RepoBar() {
               <button
                 key={item.path}
                 ref={isSelected ? activeTabRef : undefined}
+                data-repo-bar-tab={item.path}
                 type="button"
                 onClick={() => activateTab(item.path)}
                 onMouseDown={(event) => {
