@@ -923,8 +923,21 @@ export function resolveBackgroundStyles(
   const opacity = appearance.backgroundOpacity / 100
   const filter = blur > 0 ? `blur(${blur}px)` : undefined
   const zoom = appearance.backgroundScale / 100
-  const transform = `scale(${(zoom * (blur > 0 ? 1.06 : 1)).toFixed(3)})`
-  const backgroundPosition = `${appearance.backgroundPositionX}% ${appearance.backgroundPositionY}%`
+  const offsetX = (appearance.backgroundPositionX - 50) / 100
+  const offsetY = (appearance.backgroundPositionY - 50) / 100
+  // Cover/fill are already cropped to the viewport, so background-position
+  // can silently do nothing when the source aspect ratio matches the window.
+  // Translate the layer instead and add enough overscan to avoid exposing gaps.
+  const panMode = appearance.backgroundFit === 'cover' || appearance.backgroundFit === 'fill'
+  const panScale = panMode ? 1 + 2 * Math.max(Math.abs(offsetX), Math.abs(offsetY)) : 1
+  const effectiveScale = zoom * panScale * (blur > 0 ? 1.06 : 1)
+  const panTranslate = panMode
+    ? `translate(${(offsetX * 100).toFixed(3)}%, ${(offsetY * 100).toFixed(3)}%) `
+    : ''
+  const transform = `${panTranslate}scale(${effectiveScale.toFixed(3)})`
+  const backgroundPosition = panMode
+    ? 'center center'
+    : `${appearance.backgroundPositionX}% ${appearance.backgroundPositionY}%`
 
   const imageStyle: CSSProperties =
     kind === 'image'
