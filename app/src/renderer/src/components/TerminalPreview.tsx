@@ -85,12 +85,30 @@ export function TerminalPreview({
           }}
         >
           <div className="whitespace-pre-wrap break-all">
-            <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span> git status
+            <span style={{ color: resolvedTheme.green }}>PS</span>{' '}
+            <span style={{ color: resolvedTheme.blue }}>C:\repo</span>{' '}
+            <span style={{ color: resolvedTheme.magenta }}>(main)</span>
+            <span>&gt; </span>
+            <span style={{ color: resolvedTheme.yellow }}>git</span>{' '}
+            <span>status</span>{' '}
+            <span style={{ color: resolvedTheme.cyan }}>-sb</span>
           </div>
-          <div>On branch main</div>
-          <div>nothing to commit, working tree clean</div>
           <div>
-            <span style={{ color: resolvedTheme.green }}>PS C:\repo&gt;</span>{' '}
+            <span style={{ color: resolvedTheme.green }}>## main</span>
+            <span style={{ color: resolvedTheme.brightBlack }}>...origin/main</span>
+          </div>
+          <div>
+            <span style={{ color: resolvedTheme.green }}> A </span>
+            <span>src/theme.ts</span>{' '}
+            <span style={{ color: resolvedTheme.yellow }}> M </span>
+            <span>src/term.tsx</span>{' '}
+            <span style={{ color: resolvedTheme.red }}> D </span>
+            <span>old.css</span>
+          </div>
+          <div>
+            <span style={{ color: resolvedTheme.green }}>PS</span>{' '}
+            <span style={{ color: resolvedTheme.blue }}>C:\repo</span>
+            <span>&gt; </span>
             <span
               className="inline-block h-[1em] w-[0.55em] align-text-bottom"
               style={{ backgroundColor: resolvedTheme.cursor }}

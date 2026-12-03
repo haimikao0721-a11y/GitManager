@@ -7,7 +7,8 @@ import { useI18n } from '@/lib/i18n'
 import type { TerminalLayoutRect } from '@/lib/terminalLayout'
 import {
   normalizeTerminalAppearance,
-  resolveTerminalTheme
+  resolveTerminalTheme,
+  transparentColorHex
 } from '@/lib/terminalAppearance'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -38,7 +39,10 @@ export function TerminalPane({
     [appearance, theme]
   )
   const xtermTheme = useMemo(
-    () => ({ ...resolvedTheme, background: 'transparent' }),
+    () => ({
+      ...resolvedTheme,
+      background: transparentColorHex(resolvedTheme.background || '#0f1013')
+    }),
     [resolvedTheme]
   )
   const markTerminalExited = useAppStore((state) => state.markTerminalExited)

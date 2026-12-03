@@ -61,10 +61,17 @@ export interface TerminalAppearanceSettings {
   fontSize: number
   lineHeight: number
   opacity: number
+  colorScheme: string
   foreground: string
   background: string
   cursor: string
   selectionBackground: string
+  ansiRed: string
+  ansiGreen: string
+  ansiYellow: string
+  ansiBlue: string
+  ansiMagenta: string
+  ansiCyan: string
   backgroundImage: string
 }
 

@@ -299,10 +299,13 @@ def main() -> int:
             "fontSize": 99,
             "lineHeight": 0.1,
             "opacity": 140,
+            "colorScheme": " Tokyo-Night ",
             "foreground": "#ABCDEF",
             "background": "#112233",
             "cursor": "#fff",
             "selectionBackground": "not-a-color",
+            "ansiRed": "#F7768E",
+            "ansiCyan": "bad-hex",
         })
         terminal_saved = core.rpc("config.save", {"config": terminal_cfg})["config"]["settings"][
             "terminalAppearance"
@@ -312,10 +315,13 @@ def main() -> int:
             and terminal_saved["fontSize"] == 48
             and terminal_saved["lineHeight"] == 1.0
             and terminal_saved["opacity"] == 100
+            and terminal_saved["colorScheme"] == "tokyo-night"
             and terminal_saved["foreground"] == "#abcdef"
             and terminal_saved["background"] == "#112233"
             and terminal_saved["cursor"] == "#ffffff"
-            and terminal_saved["selectionBackground"] == "",
+            and terminal_saved["selectionBackground"] == ""
+            and terminal_saved["ansiRed"] == "#f7768e"
+            and terminal_saved["ansiCyan"] == "",
             "terminal appearance normalization persists",
         )
 

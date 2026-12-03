@@ -215,6 +215,7 @@ bool TerminalSession::Start(const TerminalLaunchOptions& options, std::string& e
     std::wstring environment = BuildEnvironmentBlock({
         {L"TERM", L"xterm-256color"},
         {L"COLORTERM", L"truecolor"},
+        {L"CLICOLOR", L"1"},
     });
     std::wstring cwdWide = Utf8ToWide(cwd_);
 
