@@ -60,6 +60,7 @@ export interface TerminalAppearanceSettings {
   fontFamily: string
   fontSize: number
   lineHeight: number
+  letterSpacing: number
   opacity: number
   colorScheme: string
   foreground: string

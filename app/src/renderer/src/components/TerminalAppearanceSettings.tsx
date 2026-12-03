@@ -4,6 +4,11 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import {
   DEFAULT_TERMINAL_APPEARANCE,
+  FONT_SIZE_MAX,
+  FONT_SIZE_MIN,
+  LETTER_SPACING_MAX,
+  LETTER_SPACING_MIN,
+  normalizeFontFamilyStack,
   normalizeTerminalAppearance,
   resolveTerminalTheme,
   terminalAppearanceIsDefault
@@ -16,27 +21,27 @@ import { cn } from '@/lib/utils'
 const FONT_OPTIONS = [
   {
     label: 'OpenMono Nerd',
-    value: "'OpenMono Nerd', Consolas, 'Microsoft YaHei UI', monospace"
+    value: "'OpenMono Nerd', Consolas, 'Sarasa Mono SC', 'Microsoft YaHei UI', monospace"
   },
   {
     label: 'Cascadia Code',
-    value: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace"
+    value: "'Cascadia Code', 'JetBrains Mono', Consolas, 'Sarasa Mono SC', monospace"
   },
   {
     label: 'Cascadia Mono',
-    value: "'Cascadia Mono', Consolas, monospace"
+    value: "'Cascadia Mono', Consolas, 'Sarasa Mono SC', monospace"
   },
   {
     label: 'JetBrains Mono',
-    value: "'JetBrains Mono', Consolas, monospace"
+    value: "'JetBrains Mono', Consolas, 'Sarasa Mono SC', monospace"
   },
   {
     label: 'Fira Code',
-    value: "'Fira Code', Consolas, monospace"
+    value: "'Fira Code', Consolas, 'Sarasa Mono SC', monospace"
   },
   {
     label: 'Consolas',
-    value: 'Consolas, monospace'
+    value: "Consolas, 'Sarasa Mono SC', monospace"
   },
   {
     label: 'Sarasa Mono SC',
@@ -224,8 +229,7 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
   }, [appearance.fontFamily])
 
   const commitFont = () => {
-    const cleaned = fontDraft.replace(/[;{}<>\r\n]/g, '').trim()
-    const next = cleaned || DEFAULT_TERMINAL_APPEARANCE.fontFamily
+    const next = normalizeFontFamilyStack(fontDraft)
     setFontDraft(next)
     if (next !== appearance.fontFamily) {
       void updateTerminalAppearance({ fontFamily: next })
@@ -348,8 +352,8 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
             <RangeRow
               label={t('terminalFontSize')}
               value={appearance.fontSize}
-              min={12}
-              max={48}
+              min={FONT_SIZE_MIN}
+              max={FONT_SIZE_MAX}
               step={1}
               unit="px"
               onChange={(fontSize) => void updateTerminalAppearance({ fontSize })}
@@ -362,6 +366,15 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
               step={0.05}
               unit="×"
               onChange={(lineHeight) => void updateTerminalAppearance({ lineHeight })}
+            />
+            <RangeRow
+              label={t('terminalLetterSpacing')}
+              value={appearance.letterSpacing}
+              min={LETTER_SPACING_MIN}
+              max={LETTER_SPACING_MAX}
+              step={1}
+              unit="px"
+              onChange={(letterSpacing) => void updateTerminalAppearance({ letterSpacing })}
             />
             <RangeRow
               label={t('terminalOpacity')}

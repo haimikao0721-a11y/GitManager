@@ -208,6 +208,15 @@ pre,
   background-color: transparent !important;
 }
 
+.terminal-transparent .xterm-rows,
+.terminal-transparent .xterm-char-measure-element,
+.terminal-transparent .xterm-width-cache-measure-container {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
+  font-kerning: none;
+  text-rendering: optimizeSpeed;
+}
+
 .focus-ring:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent-border);

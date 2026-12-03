@@ -247,6 +247,7 @@ json TerminalAppearanceSettings::ToJson() const {
         {"fontFamily", fontFamily},
         {"fontSize", fontSize},
         {"lineHeight", lineHeight},
+        {"letterSpacing", letterSpacing},
         {"opacity", opacity},
         {"colorScheme", colorScheme},
         {"foreground", foreground},
@@ -269,6 +270,7 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.fontFamily = SafeString(value, "fontFamily", item.fontFamily);
     item.fontSize = SafeInt(value, "fontSize", 13);
     item.lineHeight = SafeDouble(value, "lineHeight", 1.2);
+    item.letterSpacing = SafeInt(value, "letterSpacing", 0);
     item.opacity = SafeInt(value, "opacity", 100);
     item.colorScheme = SafeString(value, "colorScheme", "");
     item.foreground = SafeString(value, "foreground", "");
@@ -298,10 +300,11 @@ void TerminalAppearanceSettings::Normalize() {
         fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
     }
     if (fontFamily.size() > 160) fontFamily.resize(160);
-    fontSize = ClampInt(fontSize, 12, 48);
+    fontSize = ClampInt(fontSize, 12, 24);
     if (!std::isfinite(lineHeight)) lineHeight = 1.2;
     lineHeight = std::max(1.0, std::min(2.0, lineHeight));
     lineHeight = std::round(lineHeight * 100.0) / 100.0;
+    letterSpacing = ClampInt(letterSpacing, -2, 4);
     opacity = ClampInt(opacity, 0, 100);
     colorScheme = ToLower(Trim(colorScheme));
     if (colorScheme.size() > 48) colorScheme.resize(48);

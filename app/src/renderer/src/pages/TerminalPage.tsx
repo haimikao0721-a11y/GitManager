@@ -7,6 +7,8 @@ import {
   Maximize2,
   Minimize2,
   Plus,
+  RefreshCw,
+  RotateCcw,
   Rows2,
   SquareTerminal,
   Terminal as TerminalIcon,
@@ -15,7 +17,11 @@ import {
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { RepoBar } from '@/components/RepoBar'
-import { TerminalPane } from '@/components/TerminalPane'
+import {
+  TERMINAL_RECOVER_EVENT,
+  TerminalPane,
+  type TerminalRecoverDetail
+} from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
 import { backgroundMediaUrl, resolveOpaqueTerminalChrome } from '@/lib/appearance'
 import {
@@ -110,6 +116,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const setActivePage = useAppStore((state) => state.setActivePage)
   const terminalFullscreen = useAppStore((state) => state.terminalFullscreen)
   const toggleTerminalFullscreen = useAppStore((state) => state.toggleTerminalFullscreen)
+  const toast = useAppStore((state) => state.toast)
   const loading = useAppStore((state) => state.loading)
   const layout = useAppStore(
     (state) => state.terminalLayoutByRepo[selectedRepoPath] ?? null
@@ -570,6 +577,43 @@ export function TerminalPage({ active }: { active: boolean }) {
               onClick={() => void splitTerminal('column')}
             >
               <Rows2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('terminalRefreshRender')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalRefreshRender')}
+              disabled={repoTabs.length === 0}
+              onClick={() => {
+                window.dispatchEvent(
+                  new CustomEvent<TerminalRecoverDetail>(TERMINAL_RECOVER_EVENT, {
+                    detail: { repoPath: repo.path, action: 'refresh' }
+                  })
+                )
+                toast('info', t('terminalRefreshedTitle'), t('terminalRefreshedDesc'))
+              }}
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('terminalResetDisplay')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalResetDisplay')}
+              disabled={!activeTab}
+              onClick={() => {
+                if (!activeTab) return
+                window.dispatchEvent(
+                  new CustomEvent<TerminalRecoverDetail>(TERMINAL_RECOVER_EVENT, {
+                    detail: { repoPath: repo.path, tabId: activeTab.id, action: 'reset' }
+                  })
+                )
+                toast('info', t('terminalResetDoneTitle'), t('terminalResetDoneDesc'))
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
           <Tooltip content={t('terminalExternal')}>

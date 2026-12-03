@@ -13,6 +13,37 @@ import {
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
 
+export const TERMINAL_RECOVER_EVENT = 'gitmgr:terminal-recover'
+
+export interface TerminalRecoverDetail {
+  repoPath?: string
+  tabId?: string
+  action: 'refresh' | 'reset'
+}
+
+interface AppliedTerminalOptions {
+  fontFamily: string
+  fontSize: number
+  lineHeight: number
+  letterSpacing: number
+  theme: ReturnType<typeof resolveTerminalTheme> & { background: string }
+}
+
+function forceRecalculateMetrics(term: Terminal, opts: AppliedTerminalOptions) {
+  try {
+    const tempSpacing = opts.letterSpacing === 0 ? 1 : 0
+    term.options.fontFamily = opts.fontFamily
+    term.options.fontSize = opts.fontSize
+    term.options.lineHeight = opts.lineHeight
+    term.options.letterSpacing = tempSpacing
+    term.options.letterSpacing = opts.letterSpacing
+    term.options.theme = opts.theme
+    term.clearTextureAtlas()
+  } catch {
+    // Keep previous metrics if runtime font option update fails.
+  }
+}
+
 export function TerminalPane({
   tab,
   visible,
@@ -52,17 +83,22 @@ export function TerminalPane({
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const visibleRef = useRef(visible && active)
+  const activeRef = useRef(active)
+  const runningRef = useRef(tab.running)
   const openedRef = useRef(false)
   const pendingOutputRef = useRef<string[]>([])
-  const desiredOptionsRef = useRef({
+  const desiredOptionsRef = useRef<AppliedTerminalOptions>({
     fontFamily: appearance.fontFamily,
     fontSize: appearance.fontSize,
     lineHeight: appearance.lineHeight,
+    letterSpacing: appearance.letterSpacing,
     theme: xtermTheme
   })
   const appliedOptionsRef = useRef(desiredOptionsRef.current)
   const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
   const resizeTimerRef = useRef<number>(0)
+  const pulseTimerRef = useRef<number>(0)
+  const fontEpochRef = useRef<number>(0)
   const ensureOpenedRef = useRef<(() => void) | null>(null)
   const errorShownRef = useRef(false)
 
@@ -70,8 +106,11 @@ export function TerminalPane({
     fontFamily: appearance.fontFamily,
     fontSize: appearance.fontSize,
     lineHeight: appearance.lineHeight,
+    letterSpacing: appearance.letterSpacing,
     theme: xtermTheme
   }
+  activeRef.current = active
+  runningRef.current = tab.running
 
   useEffect(() => {
     visibleRef.current = visible && active
@@ -88,6 +127,7 @@ export function TerminalPane({
       fontFamily: initial.fontFamily,
       fontSize: initial.fontSize,
       lineHeight: initial.lineHeight,
+      letterSpacing: initial.letterSpacing,
       scrollback: 8000,
       rightClickSelectsWord: true,
       allowTransparency: true,
@@ -153,16 +193,39 @@ export function TerminalPane({
       if (!openedRef.current || !isContainerRenderable()) return
       const next = desiredOptionsRef.current
       const prev = appliedOptionsRef.current
+      const fontFamilyChanged = prev.fontFamily !== next.fontFamily
+      const metricsChanged =
+        fontFamilyChanged ||
+        prev.fontSize !== next.fontSize ||
+        prev.lineHeight !== next.lineHeight ||
+        prev.letterSpacing !== next.letterSpacing
       try {
-        if (prev.fontFamily !== next.fontFamily) term.options.fontFamily = next.fontFamily
-        if (prev.fontSize !== next.fontSize) term.options.fontSize = next.fontSize
-        if (prev.lineHeight !== next.lineHeight) term.options.lineHeight = next.lineHeight
-        if (prev.theme !== next.theme) term.options.theme = next.theme
+        if (fontFamilyChanged) {
+          forceRecalculateMetrics(term, next)
+        } else {
+          if (prev.fontSize !== next.fontSize) term.options.fontSize = next.fontSize
+          if (prev.lineHeight !== next.lineHeight) term.options.lineHeight = next.lineHeight
+          if (prev.letterSpacing !== next.letterSpacing) {
+            term.options.letterSpacing = next.letterSpacing
+          }
+          if (prev.theme !== next.theme) term.options.theme = next.theme
+          if (metricsChanged) term.clearTextureAtlas()
+        }
         appliedOptionsRef.current = next
       } catch {
         // Ignore malformed runtime font options; keep previous stable metrics.
       }
       fitNow()
+      if (fontFamilyChanged && document.fonts?.ready) {
+        const epoch = ++fontEpochRef.current
+        void document.fonts.ready.then(() => {
+          if (fontEpochRef.current !== epoch || !openedRef.current || !isContainerRenderable()) {
+            return
+          }
+          forceRecalculateMetrics(term, desiredOptionsRef.current)
+          fitNow(true)
+        })
+      }
     }
 
     const ensureOpened = () => {
@@ -176,6 +239,7 @@ export function TerminalPane({
         term.options.fontFamily = next.fontFamily
         term.options.fontSize = next.fontSize
         term.options.lineHeight = next.lineHeight
+        term.options.letterSpacing = next.letterSpacing
         term.options.theme = next.theme
         appliedOptionsRef.current = next
       } catch {
@@ -192,6 +256,39 @@ export function TerminalPane({
       term.focus()
     }
     ensureOpenedRef.current = ensureOpened
+
+    const triggerPtyRedrawPulse = () => {
+      if (!runningRef.current || !openedRef.current || !isContainerRenderable()) return
+      const cols = term.cols
+      const rows = term.rows
+      if (cols <= 2 || rows < 1) return
+      window.clearTimeout(pulseTimerRef.current)
+      lastPtySizeRef.current = { cols: cols - 1, rows }
+      void window.api.terminal.resize(tab.id, cols - 1, rows).catch(() => {})
+      pulseTimerRef.current = window.setTimeout(() => {
+        if (!openedRef.current) return
+        lastPtySizeRef.current = { cols, rows }
+        void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
+        term.refresh(0, Math.max(0, term.rows - 1))
+      }, 45)
+    }
+
+    const recoverTerminal = (action: 'refresh' | 'reset') => {
+      if (!isContainerRenderable()) return
+      if (!openedRef.current) {
+        ensureOpened()
+        return
+      }
+      if (action === 'reset') {
+        term.reset()
+      }
+      const next = desiredOptionsRef.current
+      forceRecalculateMetrics(term, next)
+      appliedOptionsRef.current = next
+      fitNow(true)
+      triggerPtyRedrawPulse()
+      if (activeRef.current) term.focus()
+    }
 
     const dataDisposable = term.onData((data) => {
       void window.api.terminal.write(tab.id, data).catch(() => {
@@ -263,12 +360,30 @@ export function TerminalPane({
       ensureOpened()
       refreshOnFocus()
     }
+    const handleWindowResize = () => {
+      if (openedRef.current && isContainerRenderable()) {
+        fitNow()
+      }
+    }
+    const handleRecoverEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalRecoverDetail>).detail
+      if (!detail) return
+      if (detail.tabId && detail.tabId !== tab.id) return
+      if (detail.repoPath && detail.repoPath !== tab.repoPath) return
+      recoverTerminal(detail.action)
+    }
     window.addEventListener('focus', refreshOnFocus)
+    window.addEventListener('resize', handleWindowResize)
+    window.addEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
+      fontEpochRef.current += 1
       window.clearTimeout(resizeTimerRef.current)
+      window.clearTimeout(pulseTimerRef.current)
       window.removeEventListener('focus', refreshOnFocus)
+      window.removeEventListener('resize', handleWindowResize)
+      window.removeEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       window.cancelAnimationFrame(frame)
       cancelStream()
