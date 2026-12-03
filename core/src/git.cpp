@@ -252,11 +252,15 @@ const Account* FindAccountForRemote(const Config& config, const RemoteInfo& remo
 
 std::vector<std::string> SplitLines(const std::string& text) {
     std::vector<std::string> lines;
-    std::istringstream stream(text);
-    std::string line;
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (!line.empty()) lines.push_back(line);
+    size_t start = 0;
+    const size_t n = text.size();
+    while (start < n) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = n;
+        size_t len = end - start;
+        while (len > 0 && text[start + len - 1] == '\r') --len;
+        if (len > 0) lines.emplace_back(text, start, len);
+        start = end + 1;
     }
     return lines;
 }
@@ -1474,24 +1478,40 @@ json RepoHistoryJson(const std::string& path, const std::string& filter, int lim
     const std::string& current = branchInfo.first;
     const std::string& upstream = branchInfo.second;
 
-    std::string headHash;
-    auto headRes = RunGitRead(path, {"log", "-n", "1", "--format=%h", "HEAD"}, 15000);
-    if (headRes.ok) headHash = Trim(headRes.output);
+    bool hasHead = false;
+    {
+        fs::path gitDir = GitDirForRepo(path);
+        if (!gitDir.empty()) {
+            std::string head = Trim(ReadFileUtf8(gitDir / L"HEAD"));
+            if (StartsWith(head, "ref: ")) {
+                std::string refRel = Trim(head.substr(5));
+                std::error_code refEc;
+                if (fs::exists(gitDir / PathFromUtf8(refRel), refEc)) {
+                    hasHead = true;
+                } else {
+                    auto verify = RunGitRead(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, 15000);
+                    hasHead = verify.ok;
+                }
+            } else if (!head.empty()) {
+                hasHead = true;
+            }
+        }
+    }
 
     std::vector<std::string> revs;
     std::string filterLabel;
 
     if (filter == "all") {
-        if (!headHash.empty()) revs.push_back("HEAD");
+        if (hasHead) revs.push_back("HEAD");
         revs.push_back("--branches");
         revs.push_back("--remotes");
         revs.push_back("--tags");
         filterLabel = UiText("全部", "All");
     } else if (filter.empty() || filter == "current") {
-        if (!current.empty()) revs.push_back(current);
+        if (!current.empty() && hasHead) revs.push_back(current);
         if (!upstream.empty() && upstream != current) revs.push_back(upstream);
         if (revs.empty()) {
-            if (!headHash.empty()) revs.push_back("HEAD");
+            if (hasHead) revs.push_back("HEAD");
             revs.push_back("--branches");
             revs.push_back("--remotes");
             revs.push_back("--tags");
@@ -1512,19 +1532,25 @@ json RepoHistoryJson(const std::string& path, const std::string& filter, int lim
     logArgs.push_back("--");
 
     auto log = RunGitRead(path, logArgs, 60000);
+    std::string headHash;
     std::vector<HistoryRow> rows;
     if (log.ok) {
-        for (const auto& line : SplitLines(log.output)) {
+        auto lines = SplitLines(log.output);
+        rows.reserve(lines.size());
+        for (const auto& line : lines) {
             auto parts = Split(line, '\x1f', 7);
             if (parts.size() < 7) continue;
             HistoryRow row;
-            row.hash = parts[1];
-            for (const auto& parent : SplitWhitespace(parts[2])) row.parents.push_back(parent);
-            row.date = parts[3];
-            row.author = parts[4];
+            row.hash = std::move(parts[1]);
+            row.parents = SplitWhitespace(parts[2]);
+            row.date = std::move(parts[3]);
+            row.author = std::move(parts[4]);
             row.decorations = Trim(parts[5]);
-            row.subject = parts[6];
-            rows.push_back(row);
+            row.subject = std::move(parts[6]);
+            if (headHash.empty() && StartsWith(row.decorations, "(HEAD")) {
+                headHash = row.hash;
+            }
+            rows.emplace_back(std::move(row));
         }
     }
 
