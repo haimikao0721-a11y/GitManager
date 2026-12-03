@@ -56,6 +56,8 @@ json RepoStashDiffJson(const std::string& path, int index);
 json RepoHistoryJson(const std::string& path, const std::string& filter, int limit);
 json SwitchRepoAccount(const std::string& path, const Account& account, const std::string& protocol);
 json RepoRemotesJson(const std::string& path);
-json CheckGitVersion();
+json CheckGitVersion(bool refresh = false);
+json GitGlobalEnvStatus();
+json EnvSetupGit(const json& params);
 
 }  // namespace gs

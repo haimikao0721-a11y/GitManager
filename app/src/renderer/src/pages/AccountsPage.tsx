@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { KeyRound, Pencil, Plus, Star, Trash2, Users } from 'lucide-react'
+import { KeyRound, Pencil, Plus, Star, Trash2, Users, Wrench } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { Account, AuthType } from '@/types/api'
@@ -41,6 +41,7 @@ export function AccountsPage() {
   const deleteAccount = useAppStore((state) => state.deleteAccount)
   const setDefaultAccount = useAppStore((state) => state.setDefaultAccount)
   const setActivePage = useAppStore((state) => state.setActivePage)
+  const setEnvSetupOpen = useAppStore((state) => state.setEnvSetupOpen)
 
   const accounts = config?.accounts ?? []
   const [editing, setEditing] = useState<Account | null>(null)
@@ -79,6 +80,10 @@ export function AccountsPage() {
           ) : null}
         </div>
         <div className="flex items-center gap-2">
+          <Button variant="secondary" onClick={() => setEnvSetupOpen(true)}>
+            <Wrench className="h-3.5 w-3.5" />
+            {t('envWizardBtn')}
+          </Button>
           <Button variant="secondary" onClick={() => setActivePage('settings')}>
             <KeyRound className="h-3.5 w-3.5" />
             {t('credsAndSsh')}
@@ -97,9 +102,14 @@ export function AccountsPage() {
             title={t('noAccountsTitle')}
             description={t('noAccountsDesc')}
             action={
-              <Button variant="primary" onClick={() => setEditing(emptyAccount(0))}>
-                <Plus className="h-3.5 w-3.5" /> {t('newAccount')}
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button variant="secondary" onClick={() => setEnvSetupOpen(true)}>
+                  <Wrench className="h-3.5 w-3.5" /> {t('envOpenWizardBtn')}
+                </Button>
+                <Button variant="primary" onClick={() => setEditing(emptyAccount(0))}>
+                  <Plus className="h-3.5 w-3.5" /> {t('newAccount')}
+                </Button>
+              </div>
             }
           />
         </Card>

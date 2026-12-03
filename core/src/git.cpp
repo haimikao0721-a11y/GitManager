@@ -1,4 +1,5 @@
 #include "git.hpp"
+#include "platform.hpp"
 
 #include <tlhelp32.h>
 
@@ -511,26 +512,128 @@ GitResult RunGitGlobal(const std::vector<std::string>& args, int timeoutMs) {
     return RunGit("", args, false, timeoutMs);
 }
 
-json CheckGitVersion() {
+json CheckGitVersion(bool refresh) {
     static std::mutex cacheMutex;
     static json cached;
-    {
+    if (!refresh) {
         std::lock_guard<std::mutex> lock(cacheMutex);
         if (!cached.is_null()) return cached;
     }
-    auto where = RunProcess(L"where.exe", {L"git"}, L"", 10000);
-    auto version = RunGitGlobal({"version"}, 10000);
-    bool whereOk = where.launched && where.exitCode == 0;
+    RefreshProcessPathFromRegistry();
+    json probed = ProbeCommandTool(
+        L"git.exe",
+        {L"version"},
+        {
+            L"%ProgramFiles%\\Git\\cmd\\git.exe",
+            L"%LocalAppData%\\Programs\\Git\\cmd\\git.exe",
+            L"%ProgramFiles(x86)%\\Git\\cmd\\git.exe",
+        },
+        6000);
     json result{
-        {"installed", version.ok},
-        {"version", version.ok ? version.Text() : ""},
-        {"path", whereOk ? FirstLine(where.output) : ""},
+        {"installed", probed.value("installed", false)},
+        {"version", probed.value("version", "")},
+        {"path", probed.value("path", "")},
     };
-    if (version.ok) {
+    if (result.value("installed", false)) {
         std::lock_guard<std::mutex> lock(cacheMutex);
         cached = result;
+    } else if (refresh) {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        cached = json();
     }
     return result;
+}
+
+json GitGlobalEnvStatus() {
+    json state{
+        {"userName", ""},
+        {"userEmail", ""},
+        {"credentialHelper", ""},
+        {"defaultBranch", ""},
+    };
+    auto cfg = RunGitGlobal(
+        {"config", "--global", "--get-regexp",
+         "^(user\\.(name|email)|credential\\.helper|init\\.defaultbranch)$"},
+        10000);
+    if (!cfg.ok && cfg.output.empty()) return state;
+    for (const auto& line : SplitLines(cfg.output)) {
+        size_t sp = line.find(' ');
+        std::string key = ToLower(Trim(sp == std::string::npos ? line : line.substr(0, sp)));
+        std::string val = sp == std::string::npos ? std::string{} : Trim(line.substr(sp + 1));
+        if (key == "user.name") state["userName"] = val;
+        else if (key == "user.email") state["userEmail"] = val;
+        else if (key == "credential.helper") state["credentialHelper"] = val;
+        else if (key == "init.defaultbranch") state["defaultBranch"] = val;
+    }
+    return state;
+}
+
+namespace {
+
+std::string ValidateGitConfigValue(const std::string& raw, const char* fieldName) {
+    std::string cleaned = Trim(raw);
+    for (unsigned char ch : cleaned) {
+        if (ch < 0x20 || ch == '\r' || ch == '\n') {
+            throw std::runtime_error(UiText(
+                std::string(fieldName) + " 包含非法控制字符。",
+                std::string(fieldName) + " contains invalid control characters."));
+        }
+    }
+    if (!cleaned.empty() && cleaned.front() == '-') {
+        throw std::runtime_error(UiText(
+            std::string(fieldName) + " 不能以 '-' 开头。",
+            std::string(fieldName) + " cannot start with '-'."));
+    }
+    if (cleaned.size() > 256) cleaned.resize(256);
+    return cleaned;
+}
+
+}  // namespace
+
+json EnvSetupGit(const json& params) {
+    auto git = CheckGitVersion(false);
+    if (!git.value("installed", false)) {
+        throw std::runtime_error(UiText("本机尚未安装 Git，请先执行一键安装 Git。",
+                                        "Git is not installed. Please install Git first."));
+    }
+    std::string userName = ValidateGitConfigValue(
+        params.value("userName", std::string{}), "user.name");
+    std::string userEmail = ValidateGitConfigValue(
+        params.value("userEmail", std::string{}), "user.email");
+    std::string credentialHelper = ValidateGitConfigValue(
+        params.value("credentialHelper", std::string{}), "credential.helper");
+    std::string defaultBranch = ValidateGitConfigValue(
+        params.value("defaultBranch", std::string{}), "init.defaultBranch");
+    bool applyRecommended = params.value("applyRecommended", false);
+
+    json current = GitGlobalEnvStatus();
+    if (applyRecommended) {
+        if (credentialHelper.empty() && current.value("credentialHelper", "").empty()) {
+            credentialHelper = "manager";
+        }
+        if (defaultBranch.empty() && current.value("defaultBranch", "").empty()) {
+            defaultBranch = "main";
+        }
+    }
+
+    auto setGlobal = [](const std::string& key, const std::string& val) {
+        if (val.empty()) return;
+        auto res = RunGitGlobal({"config", "--global", key, val}, 15000);
+        if (!res.ok) {
+            throw std::runtime_error(UiText("写入全局 Git 配置失败：" + key + " — " + res.Text(),
+                                            "Failed to write global Git config " + key + ": " + res.Text()));
+        }
+    };
+
+    setGlobal("user.name", userName);
+    setGlobal("user.email", userEmail);
+    setGlobal("credential.helper", credentialHelper);
+    setGlobal("init.defaultBranch", defaultBranch);
+
+    return json{
+        {"ok", true},
+        {"gitGlobal", GitGlobalEnvStatus()},
+    };
 }
 
 json RepoInfoJson(const std::string& path, const Config& config, bool includeStatus) {

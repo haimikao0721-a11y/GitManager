@@ -189,16 +189,6 @@ void BackupSystemProxy(const std::string& action) {
     }
 }
 
-std::string ExpandHome(const std::string& path) {
-    if (path.empty()) return path;
-    if (path[0] == '~') {
-        std::string home = HomeDir();
-        if (path.size() == 1) return home;
-        if (path[1] == '/' || path[1] == '\\') return home + path.substr(1);
-    }
-    return path;
-}
-
 std::string QuoteForConfig(const std::string& value) {
     if (value.find(' ') == std::string::npos) return value;
     return "\"" + value + "\"";
@@ -1055,6 +1045,219 @@ json GitHubCreateRepo(const std::string& token, const std::string& name, bool is
                                         Trim(token), body.dump());
     json repo = ParseGitHubResponse(response);
     return SimplifyRepo(repo);
+}
+
+namespace {
+
+std::mutex& PathEnvMutex() {
+    static std::mutex m;
+    return m;
+}
+
+std::wstring ExpandEnvVars(const std::wstring& input) {
+    if (input.empty()) return {};
+    DWORD needed = ExpandEnvironmentStringsW(input.c_str(), nullptr, 0);
+    if (needed == 0) return input;
+    std::wstring out(needed + 1, L'\0');
+    DWORD written = ExpandEnvironmentStringsW(input.c_str(), out.data(), needed + 1);
+    if (written == 0) return input;
+    out.resize(wcslen(out.c_str()));
+    return out;
+}
+
+void AppendUniquePathSegments(const std::wstring& rawList, std::vector<std::wstring>& ordered,
+                              std::vector<std::wstring>& seenLower) {
+    size_t start = 0;
+    while (start <= rawList.size()) {
+        size_t semi = rawList.find(L';', start);
+        std::wstring seg = (semi == std::wstring::npos) ? rawList.substr(start)
+                                                        : rawList.substr(start, semi - start);
+        while (!seg.empty() && (seg.front() == L' ' || seg.front() == L'\t' || seg.front() == L'"')) {
+            seg.erase(seg.begin());
+        }
+        while (!seg.empty() &&
+               (seg.back() == L' ' || seg.back() == L'\t' || seg.back() == L'"' || seg.back() == L'\\')) {
+            if (seg.size() <= 3 && seg.size() >= 2 && seg[1] == L':' && seg.back() == L'\\') break;
+            seg.pop_back();
+        }
+        if (!seg.empty()) {
+            std::wstring lower = seg;
+            for (wchar_t& ch : lower) ch = static_cast<wchar_t>(towlower(ch));
+            if (std::find(seenLower.begin(), seenLower.end(), lower) == seenLower.end()) {
+                seenLower.push_back(lower);
+                ordered.push_back(seg);
+            }
+        }
+        if (semi == std::wstring::npos) break;
+        start = semi + 1;
+    }
+}
+
+std::wstring ReadRegistryPathValue(HKEY root, const wchar_t* subKey) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(root, subKey, 0, KEY_READ, &key) != ERROR_SUCCESS) return {};
+    std::wstring val = RegistryString(key, L"Path");
+    RegCloseKey(key);
+    return ExpandEnvVars(val);
+}
+
+std::string FirstNonEmptyLine(const std::string& text) {
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find_first_of("\r\n", start);
+        std::string line = Trim(end == std::string::npos ? text.substr(start)
+                                                         : text.substr(start, end - start));
+        if (!line.empty()) return line;
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return {};
+}
+
+struct FontProbeCtx {
+    bool found = false;
+};
+
+int CALLBACK EnumFontProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lparam) {
+    auto* ctx = reinterpret_cast<FontProbeCtx*>(lparam);
+    if (ctx) ctx->found = true;
+    return 0;  // stop on first match
+}
+
+}  // namespace
+
+std::string ExpandHome(const std::string& path) {
+    if (path.empty()) return path;
+    if (path[0] == '~') {
+        std::string home = HomeDir();
+        if (path.size() == 1) return home;
+        if (path[1] == '/' || path[1] == '\\') return home + path.substr(1);
+    }
+    return path;
+}
+
+bool RefreshProcessPathFromRegistry() {
+    std::lock_guard<std::mutex> lock(PathEnvMutex());
+    DWORD curSize = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    std::wstring current(curSize > 0 ? curSize + 1 : 1, L'\0');
+    if (curSize > 0) {
+        GetEnvironmentVariableW(L"PATH", current.data(), static_cast<DWORD>(current.size()));
+        current.resize(wcslen(current.c_str()));
+    } else {
+        current.clear();
+    }
+
+    std::vector<std::wstring> ordered;
+    std::vector<std::wstring> seenLower;
+    AppendUniquePathSegments(current, ordered, seenLower);
+    AppendUniquePathSegments(
+        ReadRegistryPathValue(HKEY_LOCAL_MACHINE,
+                              L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"),
+        ordered, seenLower);
+    AppendUniquePathSegments(ReadRegistryPathValue(HKEY_CURRENT_USER, L"Environment"), ordered, seenLower);
+
+    std::wstring joined;
+    for (size_t i = 0; i < ordered.size(); ++i) {
+        if (i > 0) joined += L";";
+        joined += ordered[i];
+    }
+    if (joined == current || joined.empty()) return false;
+    return SetEnvironmentVariableW(L"PATH", joined.c_str()) != FALSE;
+}
+
+bool PrependProcessPathDir(const std::wstring& dir) {
+    if (dir.empty()) return false;
+    std::lock_guard<std::mutex> lock(PathEnvMutex());
+    DWORD curSize = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+    std::wstring current(curSize > 0 ? curSize + 1 : 1, L'\0');
+    if (curSize > 0) {
+        GetEnvironmentVariableW(L"PATH", current.data(), static_cast<DWORD>(current.size()));
+        current.resize(wcslen(current.c_str()));
+    } else {
+        current.clear();
+    }
+    std::vector<std::wstring> ordered;
+    std::vector<std::wstring> seenLower;
+    AppendUniquePathSegments(dir, ordered, seenLower);
+    AppendUniquePathSegments(current, ordered, seenLower);
+    std::wstring joined;
+    for (size_t i = 0; i < ordered.size(); ++i) {
+        if (i > 0) joined += L";";
+        joined += ordered[i];
+    }
+    return SetEnvironmentVariableW(L"PATH", joined.c_str()) != FALSE;
+}
+
+json ProbeCommandTool(const std::wstring& exeName, const std::vector<std::wstring>& versionArgs,
+                      const std::vector<std::wstring>& fallbackExePaths, int timeoutMs) {
+    std::wstring resolvedPath;
+    auto where = RunProcess(L"where.exe", {exeName}, L"", timeoutMs);
+    if (where.launched && where.exitCode == 0) {
+        std::string first = FirstNonEmptyLine(where.output);
+        if (!first.empty()) resolvedPath = Utf8ToWide(first);
+    }
+    if (resolvedPath.empty()) {
+        for (const auto& candidate : fallbackExePaths) {
+            std::wstring expanded = ExpandEnvVars(candidate);
+            std::error_code ec;
+            if (!expanded.empty() && fs::exists(fs::path(expanded), ec) &&
+                fs::is_regular_file(fs::path(expanded), ec)) {
+                resolvedPath = expanded;
+                PrependProcessPathDir(fs::path(expanded).parent_path().wstring());
+                break;
+            }
+        }
+    }
+
+    if (resolvedPath.empty()) {
+        return json{{"installed", false}, {"path", ""}, {"version", ""}};
+    }
+
+    auto ver = RunProcess(resolvedPath, versionArgs, L"", timeoutMs);
+    std::string verText = FirstNonEmptyLine(ver.output);
+    return json{
+        {"installed", ver.launched && ver.exitCode == 0},
+        {"path", WideToUtf8(resolvedPath)},
+        {"version", verText},
+    };
+}
+
+json ProbeGhAuthStatus(const std::wstring& ghExePath) {
+    if (ghExePath.empty()) {
+        return json{{"authenticated", false}, {"account", ""}, {"output", ""}};
+    }
+    auto res = RunProcess(ghExePath, {L"auth", L"status"}, L"", 4000);
+    std::string text = Trim(res.output);
+    bool authed = res.launched && res.exitCode == 0;
+    std::string account;
+    static const std::regex accountRegex(R"(account\s+([^\s(]+))", std::regex::icase);
+    std::smatch m;
+    if (std::regex_search(text, m, accountRegex) && m.size() > 1) {
+        account = Trim(m[1].str());
+    }
+    return json{
+        {"authenticated", authed},
+        {"account", account},
+        {"output", text},
+    };
+}
+
+std::vector<std::string> CheckInstalledFontFamilies(const std::vector<std::string>& families) {
+    std::vector<std::string> installed;
+    HDC hdc = GetDC(nullptr);
+    if (!hdc) return installed;
+    for (const auto& family : families) {
+        std::wstring wide = Utf8ToWide(family);
+        if (wide.empty() || wide.size() >= LF_FACESIZE) continue;
+        LOGFONTW lf{};
+        lf.lfCharSet = DEFAULT_CHARSET;
+        wcsncpy(lf.lfFaceName, wide.c_str(), LF_FACESIZE - 1);
+        FontProbeCtx ctx;
+        EnumFontFamiliesExW(hdc, &lf, EnumFontProc, reinterpret_cast<LPARAM>(&ctx), 0);
+        if (ctx.found) installed.push_back(family);
+    }
+    ReleaseDC(nullptr, hdc);
+    return installed;
 }
 
 }  // namespace gs

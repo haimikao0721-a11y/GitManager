@@ -38,4 +38,13 @@ json GitHubListRepos(const std::string& token);
 json GitHubCreateRepo(const std::string& token, const std::string& name, bool isPrivate,
                       const std::string& description, bool autoInit);
 
+// Environment diagnostics helpers
+std::string ExpandHome(const std::string& path);
+bool RefreshProcessPathFromRegistry();
+bool PrependProcessPathDir(const std::wstring& dir);
+json ProbeCommandTool(const std::wstring& exeName, const std::vector<std::wstring>& versionArgs,
+                      const std::vector<std::wstring>& fallbackExePaths = {}, int timeoutMs = 4000);
+json ProbeGhAuthStatus(const std::wstring& ghExePath);
+std::vector<std::string> CheckInstalledFontFamilies(const std::vector<std::string>& families);
+
 }  // namespace gs

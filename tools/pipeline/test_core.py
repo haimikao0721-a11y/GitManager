@@ -1161,6 +1161,52 @@ def main() -> int:
         bad_path_conn.close()
         check(bad_path_resp.status == 400, "repo/events rejects non-repo path")
 
+        # Environment diagnostics and one-click setup checks
+        env_status = core.rpc("env.status", {"refresh": True})
+        check(
+            isinstance(env_status.get("git"), dict)
+            and env_status["git"].get("installed") is True
+            and isinstance(env_status.get("winget"), dict)
+            and isinstance(env_status.get("gh"), dict)
+            and isinstance(env_status.get("ssh"), dict)
+            and isinstance(env_status.get("gitGlobal"), dict)
+            and isinstance(env_status.get("fonts"), dict)
+            and isinstance(env_status.get("summary"), dict),
+            "env.status returns structured environment diagnostics",
+        )
+        bad_git_cfg_rejected = False
+        try:
+            core.rpc("env.setupGit", {"userName": "--bad-option"})
+        except Exception:
+            bad_git_cfg_rejected = True
+        check(bad_git_cfg_rejected, "env.setupGit rejects leading dash injection")
+
+        empty_quick_rejected = False
+        try:
+            core.rpc("env.quickSetupAccount", {"authType": "https"})
+        except Exception:
+            empty_quick_rejected = True
+        check(empty_quick_rejected, "env.quickSetupAccount requires username or token")
+
+        quick_res = core.rpc(
+            "env.quickSetupAccount",
+            {
+                "authType": "https",
+                "githubUser": "env-setup-check",
+                "email": "env-setup@example.com",
+                "verifyToken": False,
+                "applyGlobal": False,
+                "makeDefault": False,
+            },
+        )
+        check(
+            quick_res.get("ok") is True
+            and quick_res["account"]["githubUser"] == "env-setup-check"
+            and quick_res["account"]["authType"] == "https",
+            "env.quickSetupAccount persists account safely",
+        )
+        core.rpc("accounts.delete", {"id": quick_res["account"]["id"]})
+
         def read_next_sse(resp: http.client.HTTPResponse) -> tuple[str, dict] | None:
             event_name = "message"
             data_lines: list[str] = []

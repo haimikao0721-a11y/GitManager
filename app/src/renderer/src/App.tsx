@@ -1,14 +1,16 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCw, Terminal as TerminalIcon, Wrench, X } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
 import { TitleBar } from '@/components/TitleBar'
 import { Sidebar } from '@/components/Sidebar'
 import { Toasts } from '@/components/Toasts'
 import { CommandPalette } from '@/components/CommandPalette'
+import { EnvSetupDialog } from '@/components/EnvSetupDialog'
 import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
+import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
 import { subscribeRepoEvents } from '@/lib/api'
 import { toggleFullscreen } from '@/lib/fullscreen'
 
@@ -109,6 +111,11 @@ export default function App() {
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const terminalTabsCount = useAppStore((state) => state.terminalTabs.length)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
+  const envStatus = useAppStore((state) => state.envStatus)
+  const envBannerDismissed = useAppStore((state) => state.envBannerDismissed)
+  const setEnvSetupOpen = useAppStore((state) => state.setEnvSetupOpen)
+  const dismissEnvBanner = useAppStore((state) => state.dismissEnvBanner)
+  const runInTerminal = useAppStore((state) => state.runInTerminal)
   const didAutoScan = useRef(false)
   const [pageVisible, setPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
@@ -311,6 +318,27 @@ export default function App() {
     config &&
       resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
   )
+  const gitMissing = Boolean(envStatus && !envStatus.git.installed)
+  const configuredAccounts = (config?.accounts ?? []).filter(
+    (item) =>
+      Boolean(
+        item.githubUser.trim() ||
+          item.gitName.trim() ||
+          item.email.trim() ||
+          item.httpsUser.trim() ||
+          item.sshKey.trim()
+      )
+  )
+  const needsAccountOnboarding = Boolean(
+    envStatus &&
+      envStatus.git.installed &&
+      (configuredAccounts.length === 0 || !envStatus.summary.authReady)
+  )
+  const showEnvBanner =
+    !immersiveTerminal &&
+    Boolean(envStatus) &&
+    (gitMissing || (needsAccountOnboarding && !envBannerDismissed))
+  const gitInstallPreset = ENV_INSTALL_PRESETS.find((item) => item.id === 'git')
 
   return (
     <div
@@ -325,35 +353,80 @@ export default function App() {
       {immersiveTerminal ? null : <TitleBar />}
       <div className="relative z-10 flex min-h-0 flex-1">
         {immersiveTerminal ? null : <Sidebar />}
-        <main className="relative min-w-0 flex-1 overflow-hidden">
-          {Page ? (
-            <PageErrorBoundary pageKey={activePage}>
-              <Suspense fallback={<PageFallback />}>
-                <div key={activePage} className="h-full">
-                  {selfScroll ? (
-                    <Page />
-                  ) : (
-                    <div className="h-full overflow-y-auto">
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          {showEnvBanner ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertTriangle
+                  className={
+                    gitMissing
+                      ? 'h-3.5 w-3.5 shrink-0 text-[var(--warning)]'
+                      : 'h-3.5 w-3.5 shrink-0 text-[var(--accent)]'
+                  }
+                />
+                <span className="truncate text-[var(--text)]">
+                  {gitMissing ? t('envBannerMissingGit') : t('envBannerNoAccount')}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {gitMissing && envStatus?.winget.installed && gitInstallPreset ? (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void runInTerminal(gitInstallPreset.command)}
+                  >
+                    <TerminalIcon className="h-3.5 w-3.5" />
+                    {t('envQuickInstallGitBtn')}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="primary" onClick={() => setEnvSetupOpen(true)}>
+                  <Wrench className="h-3.5 w-3.5" />
+                  {t('envOpenWizardBtn')}
+                </Button>
+                {!gitMissing ? (
+                  <button
+                    type="button"
+                    aria-label={t('close')}
+                    onClick={dismissEnvBanner}
+                    className="focus-ring flex h-6 w-6 items-center justify-center rounded text-[var(--faint)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            {Page ? (
+              <PageErrorBoundary pageKey={activePage}>
+                <Suspense fallback={<PageFallback />}>
+                  <div key={activePage} className="h-full">
+                    {selfScroll ? (
                       <Page />
-                    </div>
-                  )}
-                </div>
-              </Suspense>
-            </PageErrorBoundary>
-          ) : null}
-          {terminalMounted ? (
-            <PageErrorBoundary pageKey="terminal">
-              <Suspense fallback={<PageFallback />}>
-                <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
-                  <TerminalPage active={activePage === 'terminal'} />
-                </div>
-              </Suspense>
-            </PageErrorBoundary>
-          ) : null}
+                    ) : (
+                      <div className="h-full overflow-y-auto">
+                        <Page />
+                      </div>
+                    )}
+                  </div>
+                </Suspense>
+              </PageErrorBoundary>
+            ) : null}
+            {terminalMounted ? (
+              <PageErrorBoundary pageKey="terminal">
+                <Suspense fallback={<PageFallback />}>
+                  <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
+                    <TerminalPage active={activePage === 'terminal'} />
+                  </div>
+                </Suspense>
+              </PageErrorBoundary>
+            ) : null}
+          </div>
         </main>
       </div>
       <Toasts />
       <CommandPalette />
+      <EnvSetupDialog />
     </div>
   )
 }

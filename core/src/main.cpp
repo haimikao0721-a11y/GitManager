@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <cwctype>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <stdexcept>
@@ -191,6 +192,283 @@ json RepoInfo(const std::string& path, bool includeStatus = true) {
     return RepoInfoJson(path, snapshot, includeStatus);
 }
 
+std::string SanitizeKeySlug(const std::string& raw) {
+    std::string out;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == '-' || ch == '_') {
+            out.push_back(static_cast<char>(std::tolower(ch)));
+        }
+    }
+    return out.empty() ? "github" : out;
+}
+
+json EnvStatusJson(bool refresh) {
+    if (refresh) RefreshProcessPathFromRegistry();
+
+    auto gitFuture = std::async(std::launch::async, [refresh]() {
+        return CheckGitVersion(refresh);
+    });
+    auto wingetFuture = std::async(std::launch::async, []() {
+        return ProbeCommandTool(
+            L"winget.exe",
+            {L"--version"},
+            {L"%LocalAppData%\\Microsoft\\WindowsApps\\winget.exe"},
+            4000);
+    });
+    auto ghFuture = std::async(std::launch::async, []() {
+        json tool = ProbeCommandTool(
+            L"gh.exe",
+            {L"--version"},
+            {
+                L"%ProgramFiles%\\GitHub CLI\\gh.exe",
+                L"%LocalAppData%\\Programs\\GitHub CLI\\gh.exe",
+            },
+            4000);
+        if (tool.value("installed", false)) {
+            json auth = ProbeGhAuthStatus(Utf8ToWide(tool.value("path", "")));
+            tool["authenticated"] = auth.value("authenticated", false);
+            tool["account"] = auth.value("account", "");
+        } else {
+            tool["authenticated"] = false;
+            tool["account"] = "";
+        }
+        return tool;
+    });
+    auto sshToolFuture = std::async(std::launch::async, []() {
+        return ProbeCommandTool(
+            L"ssh.exe",
+            {L"-V"},
+            {L"%SystemRoot%\\System32\\OpenSSH\\ssh.exe"},
+            4000);
+    });
+
+    json git = gitFuture.get();
+    json winget = wingetFuture.get();
+    json gh = ghFuture.get();
+    json sshTool = sshToolFuture.get();
+
+    json gitGlobal = git.value("installed", false)
+                         ? GitGlobalEnvStatus()
+                         : json{{"userName", ""}, {"userEmail", ""}, {"credentialHelper", ""}, {"defaultBranch", ""}};
+
+    json sshList = SshList();
+    int sshKeys = sshList.contains("keys") && sshList["keys"].is_array()
+                      ? static_cast<int>(sshList["keys"].size())
+                      : 0;
+    bool hasSshConfig = !Trim(sshList.value("configText", "")).empty();
+
+    json creds = CredentialsList();
+    int githubCredCount = 0;
+    if (creds.contains("credentials") && creds["credentials"].is_array()) {
+        for (const auto& item : creds["credentials"]) {
+            if (item.value("isGitHub", false)) ++githubCredCount;
+        }
+    }
+
+    const std::vector<std::string> fontTargets{
+        "Cascadia Code",
+        "Cascadia Mono",
+        "JetBrains Mono",
+        "Sarasa Mono SC",
+        "Consolas",
+    };
+    std::vector<std::string> installedFonts = CheckInstalledFontFamilies(fontTargets);
+    std::vector<std::string> missingFonts;
+    for (const auto& candidate : fontTargets) {
+        if (std::find(installedFonts.begin(), installedFonts.end(), candidate) == installedFonts.end()) {
+            missingFonts.push_back(candidate);
+        }
+    }
+
+    Config snapshot = SnapshotConfig();
+    bool gitReady = git.value("installed", false);
+    bool identityReady = !Trim(gitGlobal.value("userName", "")).empty() &&
+                         !Trim(gitGlobal.value("userEmail", "")).empty();
+    bool helperReady = !Trim(gitGlobal.value("credentialHelper", "")).empty();
+    bool authReady = githubCredCount > 0 || sshKeys > 0 || gh.value("authenticated", false);
+    int accountsCount = static_cast<int>(snapshot.accounts.size());
+
+    return json{
+        {"git", git},
+        {"winget", winget},
+        {"gh", gh},
+        {"ssh",
+         {
+             {"installed", sshTool.value("installed", false)},
+             {"path", sshTool.value("path", "")},
+             {"version", sshTool.value("version", "")},
+             {"keyCount", sshKeys},
+             {"hasConfig", hasSshConfig},
+             {"sshDir", sshList.value("sshDir", "")},
+         }},
+        {"gitGlobal", gitGlobal},
+        {"credentials",
+         {
+             {"githubCount", githubCredCount},
+             {"hasGitHubCredential", githubCredCount > 0},
+         }},
+        {"fonts",
+         {
+             {"installed", installedFonts},
+             {"missing", missingFonts},
+         }},
+        {"summary",
+         {
+             {"gitReady", gitReady},
+             {"identityReady", identityReady},
+             {"helperReady", helperReady},
+             {"authReady", authReady},
+             {"accountsCount", accountsCount},
+             {"overallReady", gitReady && identityReady && authReady && accountsCount > 0},
+         }},
+    };
+}
+
+json EnvQuickSetupAccountJson(const json& params) {
+    std::string authType = ToLower(Trim(S(params, "authType", "https"))) == "ssh" ? "ssh" : "https";
+    std::string token = Trim(S(params, "token"));
+    bool verifyToken = B(params, "verifyToken", true);
+    bool applyGlobal = B(params, "applyGlobal", true);
+    bool makeDefault = B(params, "makeDefault", true);
+
+    Account account;
+    account.id = Trim(S(params, "id"));
+    account.name = Trim(S(params, "name"));
+    account.githubUser = Trim(S(params, "githubUser"));
+    account.gitName = Trim(S(params, "gitName"));
+    account.email = Trim(S(params, "email"));
+    account.httpsUser = Trim(S(params, "httpsUser"));
+    account.sshHost = Trim(S(params, "sshHost", "github.com"));
+    if (account.sshHost.empty()) account.sshHost = "github.com";
+    account.sshKey = Trim(S(params, "sshKey"));
+    account.defaultOwner = Trim(S(params, "defaultOwner"));
+    account.note = Trim(S(params, "note"));
+    account.authType = authType;
+
+    std::string verifiedLogin;
+    if (authType == "https" && !token.empty() && verifyToken) {
+        json ghUser = GitHubTest(token);
+        verifiedLogin = Trim(ghUser.value("login", ""));
+        std::string ghName = Trim(ghUser.value("name", ""));
+        if (account.githubUser.empty()) account.githubUser = verifiedLogin;
+        if (account.httpsUser.empty()) account.httpsUser = verifiedLogin;
+        if (account.defaultOwner.empty()) account.defaultOwner = verifiedLogin;
+        if (account.gitName.empty()) account.gitName = ghName.empty() ? verifiedLogin : ghName;
+    }
+
+    if (account.githubUser.empty() && !account.httpsUser.empty()) {
+        account.githubUser = account.httpsUser;
+    }
+    if (account.httpsUser.empty() && !account.githubUser.empty()) {
+        account.httpsUser = account.githubUser;
+    }
+    if (account.defaultOwner.empty() && !account.githubUser.empty()) {
+        account.defaultOwner = account.githubUser;
+    }
+    if (account.gitName.empty()) {
+        account.gitName = !account.githubUser.empty() ? account.githubUser : account.name;
+    }
+    if (account.name.empty()) {
+        account.name = !account.githubUser.empty()
+                           ? account.githubUser
+                           : (!account.gitName.empty() ? account.gitName : UiText("主账号", "Primary Account"));
+    }
+
+    if (authType == "https" && account.httpsUser.empty() && account.githubUser.empty() && token.empty()) {
+        throw std::runtime_error(UiText("请填写 GitHub 用户名或提供访问令牌 (PAT)。",
+                                        "Enter a GitHub username or personal access token."));
+    }
+
+    std::string publicKey;
+    std::string publicPath;
+    if (authType == "https") {
+        if (!token.empty()) {
+            std::string credUser = !account.httpsUser.empty() ? account.httpsUser : account.githubUser;
+            CredentialStore("git:https://github.com", credUser, token, true);
+        }
+    } else {
+        std::string slug = SanitizeKeySlug(!account.githubUser.empty() ? account.githubUser : account.name);
+        if (account.sshKey.empty()) {
+            account.sshKey = "~/.ssh/id_ed25519_" + slug;
+        }
+        bool overwriteKey = B(params, "overwriteSshKey", false);
+        fs::path resolvedKey = PathFromUtf8(ExpandHome(account.sshKey));
+        fs::path resolvedPub = PathFromUtf8(ExpandHome(account.sshKey) + ".pub");
+        if (fs::exists(resolvedKey) && !overwriteKey && fs::exists(resolvedPub)) {
+            publicKey = Trim(ReadFileUtf8(resolvedPub));
+            publicPath = PathToUtf8(resolvedPub);
+        } else {
+            std::string comment = !account.email.empty()
+                                      ? account.email
+                                      : (!account.githubUser.empty() ? account.githubUser : "GitAccountSwitcherV2");
+            json generated = SshGenerate(account.sshKey, comment, overwriteKey);
+            publicKey = generated.value("publicKey", "");
+            publicPath = generated.value("publicPath", "");
+        }
+        SshUpsertConfig(account.sshHost, "github.com", "git", account.sshKey);
+    }
+
+    if (account.id.empty()) {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (makeDefault && g_config.accounts.size() == 1) {
+            const Account& only = g_config.accounts.front();
+            if (only.githubUser.empty() && only.gitName.empty() && only.email.empty() &&
+                only.httpsUser.empty() && only.sshKey.empty()) {
+                account.id = only.id;
+            }
+        }
+        if (account.id.empty()) account.id = RandomId();
+    }
+    Config savedConfig;
+    {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (makeDefault || g_config.accounts.empty()) {
+            for (auto& item : g_config.accounts) item.isDefault = false;
+            account.isDefault = true;
+        }
+        Account* existing = g_config.FindAccount(account.id);
+        if (existing) {
+            *existing = account;
+        } else {
+            g_config.accounts.push_back(account);
+        }
+        SaveConfigLockedOrThrow();
+        savedConfig = g_config;
+    }
+
+    json warnings = json::array();
+    json gitGlobal;
+    auto git = CheckGitVersion(false);
+    if (applyGlobal) {
+        if (git.value("installed", false)) {
+            json setupParams{
+                {"userName", account.EffectiveGitName()},
+                {"userEmail", account.email},
+                {"credentialHelper", authType == "https" ? "manager" : ""},
+                {"applyRecommended", true},
+            };
+            gitGlobal = EnvSetupGit(setupParams)["gitGlobal"];
+        } else {
+            warnings.push_back(UiText(
+                "账号已保存，但本机尚未安装 Git，全局 user.name/email 将在安装 Git 后再配置。",
+                "Account saved, but Git is not installed yet so global user.name/email were skipped."));
+        }
+    } else if (git.value("installed", false)) {
+        gitGlobal = GitGlobalEnvStatus();
+    }
+
+    return json{
+        {"ok", true},
+        {"account", account.ToJson()},
+        {"config", savedConfig.ToJson()},
+        {"publicKey", publicKey},
+        {"publicPath", publicPath},
+        {"githubLogin", verifiedLogin},
+        {"gitGlobal", gitGlobal},
+        {"warnings", warnings},
+    };
+}
+
 json Dispatch(const std::string& method, const json& params) {
     // system / config -------------------------------------------------
     if (method == "system.info") {
@@ -202,10 +480,13 @@ json Dispatch(const std::string& method, const json& params) {
             {"arch", "x64"},
             {"cwd", PathToUtf8(fs::current_path())},
             {"home", HomeDir()},
-            {"git", CheckGitVersion()},
+            {"git", CheckGitVersion(false)},
         };
     }
-    if (method == "system.git") return CheckGitVersion();
+    if (method == "system.git") return CheckGitVersion(B(params, "refresh", false));
+    if (method == "env.status") return EnvStatusJson(B(params, "refresh", false));
+    if (method == "env.setupGit") return EnvSetupGit(params);
+    if (method == "env.quickSetupAccount") return EnvQuickSetupAccountJson(params);
 
     if (method == "config.get") {
         Config snapshot = SnapshotConfig();
