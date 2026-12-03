@@ -4,7 +4,16 @@
   [string]$OutDir = ([Environment]::GetFolderPath('Desktop'))
 )
 
-$appExe = Join-Path $Root 'Git管理器.exe'
+$distAppExe = Join-Path $Root 'dist\Git管理器.exe'
+$rootAppExe = Join-Path $Root 'Git管理器.exe'
+$appExe = if (Test-Path $distAppExe) {
+  $distAppExe
+} elseif (Test-Path $rootAppExe) {
+  $rootAppExe
+} else {
+  $null
+}
+
 $launcher = Join-Path $Root 'dist\start.ps1'
 if (-not (Test-Path $launcher)) {
   $launcher = Join-Path $Root 'start.ps1'
@@ -13,10 +22,10 @@ $shortcutPath = Join-Path $OutDir "$Name.lnk"
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
 
-if (Test-Path $appExe) {
+if ($appExe) {
   $shortcut.TargetPath = $appExe
   $shortcut.Arguments = ''
-  $shortcut.WorkingDirectory = $Root
+  $shortcut.WorkingDirectory = Split-Path -Parent $appExe
   $shortcut.IconLocation = "$appExe,0"
 } elseif (Test-Path $launcher) {
   $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'

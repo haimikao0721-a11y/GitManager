@@ -66,6 +66,9 @@ def build_core() -> Path:
     core_exe = build_dir / "gitcore.exe"
     if not core_exe.exists():
         raise SystemExit(f"core build did not produce {core_exe}")
+    launcher_exe = build_dir / "launcher.exe"
+    if not launcher_exe.exists():
+        raise SystemExit(f"core build did not produce {launcher_exe}")
     return core_exe
 
 
@@ -93,42 +96,55 @@ def test_integration(core_exe: Path) -> None:
     ])
 
 
-def assemble(core_exe: Path) -> None:
+def assemble(
+    core_exe: Path,
+    launcher_exe: Path | None = None,
+    web_dir: Path | None = None,
+    dist_dir: Path | None = None,
+) -> None:
     # Keep dist/data (config, browser profile, backups) across rebuilds.
-    DIST.mkdir(parents=True, exist_ok=True)
+    target_dist = dist_dir or DIST
+    source_launcher = launcher_exe or (core_exe.parent / "launcher.exe")
+    source_web = web_dir or (APP / "out" / "renderer")
+    if not source_launcher.exists():
+        raise SystemExit(f"launcher not found: {source_launcher}")
+
+    target_dist.mkdir(parents=True, exist_ok=True)
     for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
-        target = DIST / name
+        target = target_dist / name
         if target.is_dir():
             shutil.rmtree(target)
         elif target.exists():
             target.unlink()
-    shutil.copy2(core_exe, DIST / "gitcore.exe")
-    shutil.copytree(APP / "out" / "renderer", DIST / "web")
-    shutil.copy2(ROOT / "start.ps1", DIST / "start.ps1")
+    shutil.copy2(core_exe, target_dist / "gitcore.exe")
+    shutil.copy2(source_launcher, target_dist / "Git管理器.exe")
+    shutil.copytree(source_web, target_dist / "web")
+    shutil.copy2(ROOT / "start.ps1", target_dist / "start.ps1")
     for name in ("README.md", "README.en.md", "VERSION", "CHANGELOG.md", "LICENSE"):
         source = ROOT / name
         if source.exists():
-            shutil.copy2(source, DIST / name)
+            shutil.copy2(source, target_dist / name)
     docs = ROOT / "docs"
     if docs.exists():
-        shutil.copytree(docs, DIST / "docs")
+        shutil.copytree(docs, target_dist / "docs")
     assets = ROOT / "assets"
     if assets.exists():
-        shutil.copytree(assets, DIST / "assets")
-    print(f"\nPortable build ready: {DIST}")
-    print("Launch with the desktop shortcut Git管理器.lnk (backed by dist/start.ps1).")
+        shutil.copytree(assets, target_dist / "assets")
+    print(f"\nPortable build ready: {target_dist}")
+    print("Launch with dist/Git管理器.exe or desktop shortcut Git管理器.lnk (dist/start.ps1 remains as fallback).")
 
 
-def package_release() -> Path:
+def package_release(dist_dir: Path = DIST, release_dir: Path = RELEASE) -> Path:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip() or "0.0.1"
-    RELEASE.mkdir(parents=True, exist_ok=True)
+    release_dir.mkdir(parents=True, exist_ok=True)
     archive_name = f"GitCore-v{version}-win-x64"
-    zip_path = RELEASE / f"{archive_name}.zip"
+    zip_path = release_dir / f"{archive_name}.zip"
     if zip_path.exists():
         zip_path.unlink()
 
     include_items = (
         "gitcore.exe",
+        "Git管理器.exe",
         "web",
         "assets",
         "docs",
@@ -142,7 +158,7 @@ def package_release() -> Path:
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for name in include_items:
-            item = DIST / name
+            item = dist_dir / name
             if not item.exists():
                 continue
             if item.is_file():
@@ -150,7 +166,7 @@ def package_release() -> Path:
             else:
                 for child in sorted(item.rglob("*")):
                     if child.is_file():
-                        rel = child.relative_to(DIST).as_posix()
+                        rel = child.relative_to(dist_dir).as_posix()
                         zf.write(child, f"{archive_name}/{rel}")
         portable_entry = (
             "@echo off\r\n"

@@ -46,6 +46,8 @@ if(MINGW)
 endif()
 if(MSVC)
     target_compile_options(launcher PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(launcher PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 set_target_properties(launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
