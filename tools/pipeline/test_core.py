@@ -7,6 +7,8 @@ import argparse
 import base64
 import ctypes
 import http.client
+import http.server
+import importlib.util
 import json
 import os
 import re
@@ -18,6 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -965,6 +968,142 @@ def main() -> int:
             check(b"42" in polled, "terminal long-poll read round-trip")
         finally:
             core.post_json("/terminal/close", {"id": poll_id})
+
+        # Verify native launcher build, build.py assembly/packaging, and loopback probe
+        launcher_exe = args.core.parent / "launcher.exe"
+        if not launcher_exe.exists():
+            launcher_exe = args.core.parent / "Git管理器.exe"
+        check(launcher_exe.exists(), "launcher executable exists")
+
+        build_spec = importlib.util.spec_from_file_location("pipeline_build", ROOT / "tools" / "pipeline" / "build.py")
+        assert build_spec is not None and build_spec.loader is not None
+        build_mod = importlib.util.module_from_spec(build_spec)
+        build_spec.loader.exec_module(build_mod)
+
+        root_stage = work / "root-stage"
+        dist_stage = root_stage / "dist"
+        release_stage = work / "release-stage"
+        build_mod.assemble(args.core, launcher_exe=launcher_exe, web_dir=args.web, dist_dir=dist_stage)
+        packaged_launcher = dist_stage / "Git管理器.exe"
+        check(packaged_launcher.exists(), "build.assemble outputs dist/Git管理器.exe")
+        check((dist_stage / "gitcore.exe").exists(), "build.assemble outputs dist/gitcore.exe")
+        check((dist_stage / "start.ps1").exists(), "build.assemble preserves dist/start.ps1 fallback")
+        check(
+            packaged_launcher.stat().st_size == launcher_exe.stat().st_size,
+            "packaged Git管理器.exe matches compiled launcher",
+        )
+
+        zip_path = build_mod.package_release(dist_dir=dist_stage, release_dir=release_stage)
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            version_str = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+            prefix = f"GitCore-v{version_str}-win-x64"
+            check(f"{prefix}/Git管理器.exe" in names, "release zip includes Git管理器.exe")
+            check(f"{prefix}/gitcore.exe" in names, "release zip includes gitcore.exe")
+            check(f"{prefix}/start.ps1" in names, "release zip includes start.ps1 fallback")
+
+        launcher_env = {**os.environ, "GIT_SWITCHER_LAUNCHER_NO_UI": "1"}
+        check(
+            subprocess.run([str(packaged_launcher), "--check-layout"], env=launcher_env, timeout=5).returncode == 0,
+            "launcher resolves dist/ layout",
+        )
+
+        root_launcher = root_stage / "Git管理器.exe"
+        shutil.copy2(launcher_exe, root_launcher)
+        check(
+            subprocess.run([str(root_launcher), "--check-layout"], env=launcher_env, timeout=5).returncode == 0,
+            "launcher resolves repo-root + dist/ layout",
+        )
+
+        empty_dir = work / "empty-stage"
+        empty_dir.mkdir(parents=True, exist_ok=True)
+        empty_launcher = empty_dir / "Git管理器.exe"
+        shutil.copy2(launcher_exe, empty_launcher)
+        check(
+            subprocess.run([str(empty_launcher), "--check-layout"], env=launcher_env, timeout=5).returncode != 0,
+            "launcher rejects missing layout",
+        )
+
+        check(
+            subprocess.run([str(packaged_launcher), "--probe", str(core.port)], env=launcher_env, timeout=5).returncode == 0,
+            "launcher /api/version loopback probe accepts running gitcore",
+        )
+        unused_port = free_port()
+        check(
+            subprocess.run([str(packaged_launcher), "--probe", str(unused_port)], env=launcher_env, timeout=5).returncode != 0,
+            "launcher /api/version loopback probe rejects closed port",
+        )
+
+        dummy_payload = {"version": "0.0.0-outdated"}
+
+        class DummyVersionHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                body = json.dumps(dummy_payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+        dummy_server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), DummyVersionHandler)
+        dummy_port = dummy_server.server_address[1]
+        dummy_thread = threading.Thread(target=dummy_server.serve_forever, daemon=True)
+        dummy_thread.start()
+        try:
+            check(
+                subprocess.run([str(packaged_launcher), "--probe", str(dummy_port)], env=launcher_env, timeout=5).returncode != 0,
+                "launcher /api/version probe rejects outdated version",
+            )
+            dummy_payload["version"] = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+            dummy_payload["app"] = "other-app"
+            check(
+                subprocess.run([str(packaged_launcher), "--probe", str(dummy_port)], env=launcher_env, timeout=5).returncode != 0,
+                "launcher /api/version probe rejects foreign app id",
+            )
+        finally:
+            dummy_server.shutdown()
+            dummy_server.server_close()
+
+        ps_exe = shutil.which("powershell.exe") or shutil.which("powershell")
+        if ps_exe:
+            shortcut_out = work / "desktop"
+            shortcut_out.mkdir(parents=True, exist_ok=True)
+            shortcut_script = ROOT / "tools" / "pipeline" / "create_shortcut.ps1"
+            subprocess.run(
+                [
+                    ps_exe,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(shortcut_script),
+                    "-Root",
+                    str(root_stage),
+                    "-OutDir",
+                    str(shortcut_out),
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                timeout=15,
+            )
+            lnk_path = shortcut_out / "Git管理器.lnk"
+            check(lnk_path.exists(), "create_shortcut.ps1 creates Git管理器.lnk")
+            inspect_cmd = (
+                "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{0}'); "
+                "Write-Output ($s.TargetPath + '|' + $s.Arguments)"
+            ).format(str(lnk_path).replace("'", "''"))
+            shortcut_info = subprocess.check_output(
+                [ps_exe, "-NoProfile", "-Command", inspect_cmd],
+                text=True,
+                timeout=15,
+            ).strip()
+            check(
+                shortcut_info == f"{packaged_launcher}|",
+                f"shortcut targets dist/Git管理器.exe directly ({shortcut_info})",
+            )
 
         core.stop()
         check(core.process.poll() is not None, "core quit")
