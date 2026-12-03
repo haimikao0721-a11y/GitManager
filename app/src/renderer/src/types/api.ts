@@ -417,3 +417,18 @@ export interface RepoFileResult {
   size?: number
   error?: string
 }
+
+export type RepoEventKind = 'worktree' | 'git' | 'head'
+
+export interface RepoChangeEvent {
+  path: string
+  kind: RepoEventKind
+  headChanged: boolean
+  seq: number
+}
+
+export interface RepoReadyEvent {
+  ok: boolean
+  path: string
+  seq: number
+}

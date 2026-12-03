@@ -5,6 +5,7 @@
 #include "git.hpp"
 #include "platform.hpp"
 #include "terminal.hpp"
+#include "watcher.hpp"
 #include "httplib.h"
 
 #include <shlobj.h>
@@ -27,6 +28,7 @@ Config g_config;
 std::mutex g_configMutex;
 std::string g_configPath;
 std::string g_dataDir;
+std::atomic<bool> g_shuttingDown{false};
 
 std::string S(const json& params, const std::string& key, const std::string& fallback = {}) {
     if (!params.is_object() || !params.contains(key) || !params[key].is_string()) return fallback;
@@ -949,6 +951,39 @@ int SelfTest() {
         }
     }
     if (credOk) std::cout << "PASS IsGitHubCredential host scope\n";
+
+    struct WatchCase {
+        std::string path;
+        bool ignore;
+        RepoEventKind kind;
+        bool headChanged;
+    };
+    const WatchCase watchCases[] = {
+        {"src/main.cpp", false, RepoEventKind::Worktree, false},
+        {"node_modules/pkg/index.js", true, RepoEventKind::Worktree, false},
+        {"app/node_modules/vite/dist/index.js", true, RepoEventKind::Worktree, false},
+        {".git", true, RepoEventKind::Worktree, false},
+        {".git/objects/aa/bbcc", true, RepoEventKind::Worktree, false},
+        {".git/logs/HEAD", true, RepoEventKind::Worktree, false},
+        {".git/index.lock", true, RepoEventKind::Worktree, false},
+        {".git/index", false, RepoEventKind::Git, false},
+        {".git/MERGE_HEAD", false, RepoEventKind::Git, false},
+        {".git/CHERRY_PICK_HEAD", false, RepoEventKind::Git, false},
+        {".git/refs/remotes/origin/main", false, RepoEventKind::Git, false},
+        {".git/refs/heads/main", false, RepoEventKind::Head, true},
+        {".git/HEAD", false, RepoEventKind::Head, true},
+    };
+    bool watchOk = true;
+    for (const auto& c : watchCases) {
+        auto got = ClassifyWatchedRelativePath(c.path);
+        if (got.ignore != c.ignore || (!c.ignore && (got.kind != c.kind || got.headChanged != c.headChanged))) {
+            std::cout << "FAIL ClassifyWatchedRelativePath for " << c.path << "\n";
+            watchOk = false;
+            ++failures;
+        }
+    }
+    if (watchOk) std::cout << "PASS RepoWatcher path classification\n";
+
     std::cout << (failures == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") << "\n";
     return failures == 0 ? 0 : 1;
 }
@@ -1352,7 +1387,8 @@ bool IsJsonContentType(const std::string& contentType) {
 }
 
 bool AuthorizeRequest(const httplib::Request& req, httplib::Response& res, int port,
-                      const std::string& authToken, bool requireToken, bool requireJson) {
+                      const std::string& authToken, bool requireToken, bool requireJson,
+                      bool allowQueryToken = false) {
     if (!IsAllowedHost(req.get_header_value("Host"), port)) {
         JsonReply(res, json{{"ok", false}, {"error", "Forbidden host."}}, 403);
         return false;
@@ -1369,9 +1405,15 @@ bool AuthorizeRequest(const httplib::Request& req, httplib::Response& res, int p
         JsonReply(res, json{{"ok", false}, {"error", "Content-Type must be application/json."}}, 415);
         return false;
     }
-    if (requireToken && !ConstantTimeEquals(req.get_header_value("X-GitCore-Token"), authToken)) {
-        JsonReply(res, json{{"ok", false}, {"error", "Unauthorized."}}, 401);
-        return false;
+    if (requireToken) {
+        std::string token = req.get_header_value("X-GitCore-Token");
+        if (token.empty() && allowQueryToken && req.has_param("token")) {
+            token = req.get_param_value("token");
+        }
+        if (!ConstantTimeEquals(token, authToken)) {
+            JsonReply(res, json{{"ok", false}, {"error", "Unauthorized."}}, 401);
+            return false;
+        }
     }
     return true;
 }
@@ -1753,7 +1795,9 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     });
     server.Post("/app/quit", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        g_shuttingDown.store(true);
         stopRequested->store(true);
+        RepoWatcherManager::Instance().Shutdown();
         JsonReply(res, json{{"ok", true}});
         std::thread([]() {
             std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -1895,6 +1939,104 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             [session](bool) { session->Detach(); });
     });
 
+    server.Get("/repo/events", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, false, true)) return;
+        if (g_shuttingDown.load() || RepoWatcherManager::Instance().IsShuttingDown()) {
+            JsonReply(res, json{{"ok", false}, {"error", "Server is shutting down."}}, 503);
+            return;
+        }
+        std::string repoPath = Trim(req.get_param_value("path"));
+        try {
+            EnsureRepo(repoPath);
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+            return;
+        }
+
+        std::string watchError;
+        auto watcher = RepoWatcherManager::Instance().Acquire(repoPath, watchError);
+        if (!watcher) {
+            JsonReply(res,
+                      json{{"ok", false},
+                           {"error", watchError.empty() ? "Failed to watch repository." : watchError}},
+                      500);
+            return;
+        }
+
+        struct SseStreamState {
+            std::shared_ptr<RepoWatcher> watcher;
+            std::string repoPath;
+            uint64_t lastSeq = 0;
+            bool sentReady = false;
+            std::chrono::steady_clock::time_point lastKeepalive = std::chrono::steady_clock::now();
+        };
+        auto state = std::make_shared<SseStreamState>();
+        state->watcher = std::move(watcher);
+        state->repoPath = repoPath;
+        state->lastSeq = state->watcher->CurrentSeq();
+
+        res.set_header("Cache-Control", "no-store");
+        res.set_header("X-Content-Type-Options", "nosniff");
+        res.set_header("X-Accel-Buffering", "no");
+
+        res.set_chunked_content_provider(
+            "text/event-stream; charset=utf-8",
+            [state](size_t, httplib::DataSink& sink) {
+                if (g_shuttingDown.load() || state->watcher->IsStopped() || !sink.is_writable()) {
+                    return false;
+                }
+                if (!state->sentReady) {
+                    state->sentReady = true;
+                    state->lastKeepalive = std::chrono::steady_clock::now();
+                    json readyPayload{
+                        {"ok", true},
+                        {"path", state->repoPath},
+                        {"seq", state->lastSeq},
+                    };
+                    std::string frame =
+                        "id: " + std::to_string(state->lastSeq) + "\n"
+                        "event: ready\n"
+                        "data: " + JsonDump(readyPayload) + "\n\n";
+                    return sink.write(frame.data(), frame.size());
+                }
+
+                RepoChangeEvent event;
+                if (state->watcher->WaitForEvent(state->lastSeq, event, 250)) {
+                    if (g_shuttingDown.load() || state->watcher->IsStopped() || !sink.is_writable()) {
+                        return false;
+                    }
+                    state->lastSeq = event.seq;
+                    state->lastKeepalive = std::chrono::steady_clock::now();
+                    json payload{
+                        {"path", state->repoPath},
+                        {"kind", event.kind},
+                        {"headChanged", event.headChanged},
+                        {"seq", event.seq},
+                    };
+                    std::string frame =
+                        "id: " + std::to_string(event.seq) + "\n"
+                        "event: repo-changed\n"
+                        "data: " + JsonDump(payload) + "\n\n";
+                    return sink.write(frame.data(), frame.size());
+                }
+
+                if (g_shuttingDown.load() || state->watcher->IsStopped() || !sink.is_writable()) {
+                    return false;
+                }
+
+                auto now = std::chrono::steady_clock::now();
+                if (now - state->lastKeepalive >= std::chrono::seconds(15)) {
+                    state->lastKeepalive = now;
+                    static const char kKeepalive[] = ": keepalive\n\n";
+                    return sink.write(kKeepalive, sizeof(kKeepalive) - 1);
+                }
+                return true;
+            },
+            [state](bool) {
+                RepoWatcherManager::Instance().Release(state->watcher);
+            });
+    });
+
     server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
         JsonReply(res, json{{"version", "0.1.0-beta.3"}});
@@ -1999,6 +2141,8 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             std::this_thread::sleep_for(std::chrono::seconds(5));
             long long last = lastHeartbeat->load();
             if (last > 0 && NowMs() - last > 90000) {
+                g_shuttingDown.store(true);
+                RepoWatcherManager::Instance().Shutdown();
                 TerminalManager::Instance().CloseAll();
                 CloseAppWindows();
                 ExitProcess(0);
@@ -2007,7 +2151,9 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     });
 
     serverThread.join();
+    g_shuttingDown.store(true);
     stopRequested->store(true);
+    RepoWatcherManager::Instance().Shutdown();
     if (monitor.joinable()) monitor.join();
 
     if (chromeProcess) {
