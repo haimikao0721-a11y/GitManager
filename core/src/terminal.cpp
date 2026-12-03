@@ -76,13 +76,13 @@ std::wstring ResolveShell(const std::string& requested, std::string& display,
 }
 
 int ClampCols(int cols) {
-    if (cols < 20) return 20;
+    if (cols < 2) return 2;
     if (cols > 400) return 400;
     return cols;
 }
 
 int ClampRows(int rows) {
-    if (rows < 5) return 5;
+    if (rows < 1) return 1;
     if (rows > 200) return 200;
     return rows;
 }

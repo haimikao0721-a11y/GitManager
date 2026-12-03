@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 const FONT_OPTIONS = [
   {
     label: 'OpenMono Nerd',
-    value: "'OpenMono Nerd', 'Microsoft YaHei UI', Consolas, monospace"
+    value: "'OpenMono Nerd', Consolas, 'Microsoft YaHei UI', monospace"
   },
   {
     label: 'Cascadia Code',
@@ -40,7 +40,7 @@ const FONT_OPTIONS = [
   },
   {
     label: 'Sarasa Mono SC',
-    value: "'Sarasa Mono SC', 'Microsoft YaHei UI', monospace"
+    value: "'Sarasa Mono SC', Consolas, 'Microsoft YaHei UI', monospace"
   }
 ]
 
@@ -224,7 +224,8 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
   }, [appearance.fontFamily])
 
   const commitFont = () => {
-    const next = fontDraft.trim() || DEFAULT_TERMINAL_APPEARANCE.fontFamily
+    const cleaned = fontDraft.replace(/[;{}<>\r\n]/g, '').trim()
+    const next = cleaned || DEFAULT_TERMINAL_APPEARANCE.fontFamily
     setFontDraft(next)
     if (next !== appearance.fontFamily) {
       void updateTerminalAppearance({ fontFamily: next })

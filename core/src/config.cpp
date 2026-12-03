@@ -287,6 +287,12 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
 }
 
 void TerminalAppearanceSettings::Normalize() {
+    fontFamily.erase(std::remove_if(fontFamily.begin(), fontFamily.end(),
+                                    [](unsigned char ch) {
+                                        return ch == ';' || ch == '{' || ch == '}' ||
+                                               ch == '<' || ch == '>' || ch < 0x20;
+                                    }),
+                     fontFamily.end());
     fontFamily = Trim(fontFamily);
     if (fontFamily.empty()) {
         fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
