@@ -15,7 +15,8 @@ import {
   Terminal,
   Trash2,
   Wifi,
-  WifiOff
+  WifiOff,
+  Wrench
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { formatCredentialTypeLabel, useI18n } from '@/lib/i18n'
@@ -57,6 +58,9 @@ export function SettingsPage() {
   const gitProxy = useAppStore((state) => state.gitProxy)
   const systemProxy = useAppStore((state) => state.systemProxy)
   const loading = useAppStore((state) => state.loading)
+  const envStatus = useAppStore((state) => state.envStatus)
+  const loadEnvStatus = useAppStore((state) => state.loadEnvStatus)
+  const setEnvSetupOpen = useAppStore((state) => state.setEnvSetupOpen)
   const updateSettings = useAppStore((state) => state.updateSettings)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const updateScanRoots = useAppStore((state) => state.updateScanRoots)
@@ -627,7 +631,22 @@ export function SettingsPage() {
             <SectionTitle
               title={t('envInfoSection')}
               action={
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => setEnvSetupOpen(true)}
+                  >
+                    <Wrench className="h-3.5 w-3.5" /> {t('envWizardBtn')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={Boolean(loading.env)}
+                    onClick={() => void loadEnvStatus(true)}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" /> {t('envRecheckBtn')}
+                  </Button>
                   <Button
                     size="sm"
                     variant="secondary"
@@ -647,8 +666,18 @@ export function SettingsPage() {
               }
             />
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              <AboutRow label={t('gitVersionLabel')} value={system?.git.version || t('notDetected')} />
-              <AboutRow label={t('gitPathLabel')} value={system?.git.path || '-'} mono />
+              <AboutRow label={t('gitVersionLabel')} value={envStatus?.git.version || system?.git.version || t('notDetected')} />
+              <AboutRow label={t('gitPathLabel')} value={envStatus?.git.path || system?.git.path || '-'} mono />
+              <AboutRow
+                label={t('envItemCredentialHelper')}
+                value={envStatus?.gitGlobal.credentialHelper || t('envUnsetBadge')}
+                mono
+              />
+              <AboutRow
+                label="winget / GitHub CLI"
+                value={`winget: ${envStatus?.winget.installed ? envStatus.winget.version || 'OK' : t('notDetected')} · gh: ${envStatus?.gh.installed ? envStatus.gh.version || 'OK' : t('notDetected')}`}
+                mono
+              />
               <AboutRow label={t('configFileLabel')} value={system?.configPath || '-'} mono />
               <AboutRow label={t('dataDirLabel')} value={system?.dataDir || '-'} mono />
             </div>

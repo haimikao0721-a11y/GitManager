@@ -419,6 +419,81 @@ export interface RepoFileResult {
   error?: string
 }
 
+export interface EnvToolInfo {
+  installed: boolean
+  path: string
+  version: string
+}
+
+export interface EnvGhInfo extends EnvToolInfo {
+  authenticated: boolean
+  account: string
+}
+
+export interface EnvStatus {
+  git: EnvToolInfo
+  winget: EnvToolInfo
+  gh: EnvGhInfo
+  ssh: {
+    installed: boolean
+    path: string
+    version: string
+    keyCount: number
+    hasConfig: boolean
+    sshDir: string
+  }
+  gitGlobal: {
+    userName: string
+    userEmail: string
+    credentialHelper: string
+    defaultBranch: string
+  }
+  credentials: {
+    githubCount: number
+    hasGitHubCredential: boolean
+  }
+  fonts: {
+    installed: string[]
+    missing: string[]
+  }
+  summary: {
+    gitReady: boolean
+    identityReady: boolean
+    helperReady: boolean
+    authReady: boolean
+    accountsCount: number
+    overallReady: boolean
+  }
+}
+
+export interface EnvQuickSetupAccountParams {
+  id?: string
+  authType: AuthType
+  name?: string
+  githubUser?: string
+  gitName?: string
+  email?: string
+  httpsUser?: string
+  token?: string
+  verifyToken?: boolean
+  sshHost?: string
+  sshKey?: string
+  overwriteSshKey?: boolean
+  applyGlobal?: boolean
+  makeDefault?: boolean
+}
+
+export interface EnvQuickSetupAccountResult {
+  ok: boolean
+  account: Account
+  config: AppConfig
+  publicKey: string
+  publicPath: string
+  githubLogin: string
+  gitGlobal?: EnvStatus['gitGlobal']
+  warnings: string[]
+}
+
 export type RepoEventKind = 'worktree' | 'git' | 'head'
 
 export interface RepoChangeEvent {

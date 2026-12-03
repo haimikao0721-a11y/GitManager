@@ -104,6 +104,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const { t } = useI18n()
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
+  const system = useAppStore((state) => state.system)
   const config = useAppStore((state) => state.config)
   const terminalTabs = useAppStore((state) => state.terminalTabs)
   const terminalActiveByRepo = useAppStore((state) => state.terminalActiveByRepo)
@@ -118,8 +119,10 @@ export function TerminalPage({ active }: { active: boolean }) {
   const toggleTerminalFullscreen = useAppStore((state) => state.toggleTerminalFullscreen)
   const toast = useAppStore((state) => state.toast)
   const loading = useAppStore((state) => state.loading)
+  const repo = repos.find((item) => item.path === selectedRepoPath)
+  const workspacePath = repo?.path || system?.home || system?.cwd || ''
   const layout = useAppStore(
-    (state) => state.terminalLayoutByRepo[selectedRepoPath] ?? null
+    (state) => state.terminalLayoutByRepo[workspacePath] ?? null
   )
 
   const [shell, setShell] = useState('auto')
@@ -166,20 +169,19 @@ export function TerminalPage({ active }: { active: boolean }) {
     [terminalAppearance.backgroundImage]
   )
 
-  const repo = repos.find((item) => item.path === selectedRepoPath)
   const setLayout = (
     updater: (current: TerminalLayoutNode | null) => TerminalLayoutNode | null
   ) => {
-    if (!repo) return
-    updateTerminalLayout(repo.path, updater)
+    if (!workspacePath) return
+    updateTerminalLayout(workspacePath, updater)
   }
   const repoTabs = useMemo(
-    () => terminalTabs.filter((tab) => tab.repoPath === selectedRepoPath),
-    [selectedRepoPath, terminalTabs]
+    () => terminalTabs.filter((tab) => tab.repoPath === workspacePath),
+    [terminalTabs, workspacePath]
   )
   const limit = Math.max(1, Math.min(8, config?.settings.terminalLimit ?? 4))
   const activeTab =
-    repoTabs.find((tab) => tab.id === terminalActiveByRepo[selectedRepoPath]) ??
+    repoTabs.find((tab) => tab.id === terminalActiveByRepo[workspacePath]) ??
     repoTabs[repoTabs.length - 1]
   const effectiveLayout = useMemo(
     () => layout ?? (activeTab ? terminalLeaf(activeTab.id) : null),
@@ -226,26 +228,26 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (repoTabs.length === 0) {
-      if (selectedRepoPath) setTerminalLayout(selectedRepoPath, null)
+      if (workspacePath) setTerminalLayout(workspacePath, null)
       setDragging(false)
       setDragSourceId(null)
       setDragHover(null)
       dragHoverRef.current = null
     }
-  }, [repoTabs.length, selectedRepoPath, setTerminalLayout])
+  }, [repoTabs.length, setTerminalLayout, workspacePath])
 
   useEffect(() => {
-    if (!repo || !activeTab) return
+    if (!workspacePath || !activeTab) return
     updateTerminalLayout(
-      repo.path,
+      workspacePath,
       (current) => current ?? terminalLeaf(activeTab.id)
     )
-  }, [activeTab?.id, layout, repo, updateTerminalLayout])
+  }, [activeTab?.id, layout, updateTerminalLayout, workspacePath])
 
   useEffect(() => {
-    if (!repo) return
+    if (!workspacePath) return
     const ids = new Set(repoTabs.map((tab) => tab.id))
-    updateTerminalLayout(repo.path, (current) => {
+    updateTerminalLayout(workspacePath, (current) => {
       if (!current) return current
       const leaves = collectTerminalLeafIds(current)
       if (leaves.every((id) => ids.has(id))) return current
@@ -255,7 +257,7 @@ export function TerminalPage({ active }: { active: boolean }) {
       }
       return next
     })
-  }, [repoTabs, repo, updateTerminalLayout])
+  }, [repoTabs, updateTerminalLayout, workspacePath])
 
   useEffect(
     () => () => {
@@ -265,14 +267,14 @@ export function TerminalPage({ active }: { active: boolean }) {
   )
 
   const newTerminal = async () => {
-    if (!repo) return
+    if (!workspacePath) return
     if (!activeTab) {
-      await createTerminal(repo.path, 100, 30, shell)
+      await createTerminal(workspacePath, 100, 30, shell)
       return
     }
     if (repoTabs.length >= limit || loading.terminal) return
     const focused = activeTab.id
-    const createdId = await createTerminal(repo.path, 100, 30, shell)
+    const createdId = await createTerminal(workspacePath, 100, 30, shell)
     if (!createdId) return
     setLayout((current) => {
       if (!current) return terminalLeaf(createdId)
@@ -282,7 +284,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   }
 
   const activateTerminal = (id: string) => {
-    if (!repo) return
+    if (!workspacePath) return
     setLayout((current) => {
       if (!current) return terminalLeaf(id)
       if (terminalLayoutContains(current, id)) return current
@@ -291,11 +293,11 @@ export function TerminalPage({ active }: { active: boolean }) {
       const replaced = replaceTerminalLeaf(current, focused, id)
       return replaced === current ? terminalLeaf(id) : replaced
     })
-    setActiveTerminal(repo.path, id)
+    setActiveTerminal(workspacePath, id)
   }
 
   const splitTerminal = async (direction: 'row' | 'column') => {
-    if (!repo || !activeTab) return
+    if (!workspacePath || !activeTab) return
     if (currentLeafCount + 1 > limit) return
     const targetId = activeTab.id
     const available = repoTabs.find(
@@ -304,7 +306,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     let newTabId = available?.id
     if (!newTabId) {
       if (repoTabs.length >= limit || loading.terminal) return
-      newTabId = (await createTerminal(repo.path, 100, 30, shell)) ?? undefined
+      newTabId = (await createTerminal(workspacePath, 100, 30, shell)) ?? undefined
       if (!newTabId) return
     }
     const splitId = nextTerminalSplitId()
@@ -315,18 +317,18 @@ export function TerminalPage({ active }: { active: boolean }) {
           : terminalLeaf(targetId)
       return splitTerminalLeaf(base, targetId, newTabId!, direction, splitId)
     })
-    if (available) setActiveTerminal(repo.path, newTabId)
+    if (available) setActiveTerminal(workspacePath, newTabId)
   }
 
   const closeTerminalTab = async (id: string) => {
-    if (!repo) return
+    if (!workspacePath) return
     const nextLayout = layout ? removeTerminalLeaf(layout, id) : null
     setLayout(() => nextLayout)
     await closeTerminal(id)
     const remaining = nextLayout ? collectTerminalLeafIds(nextLayout) : []
     if (remaining.length > 0) {
       const nextActive = remaining.includes(activeTab?.id ?? '') ? activeTab!.id : remaining[0]
-      setActiveTerminal(repo.path, nextActive)
+      setActiveTerminal(workspacePath, nextActive)
     }
   }
 
@@ -335,13 +337,13 @@ export function TerminalPage({ active }: { active: boolean }) {
     targetId: string,
     zone: TerminalDropZone
   ) => {
-    if (!repo || sourceId === targetId) return
+    if (!workspacePath || sourceId === targetId) return
     setLayout((current) =>
       current
         ? moveTerminalLeaf(current, sourceId, targetId, zone, nextTerminalSplitId())
         : current
     )
-    setActiveTerminal(repo.path, sourceId)
+    setActiveTerminal(workspacePath, sourceId)
   }
 
   const startTabDrag = (
@@ -484,7 +486,7 @@ export function TerminalPage({ active }: { active: boolean }) {
       divider.direction === 'row' ? 'col-resize' : 'row-resize'
   }
 
-  if (!repo) {
+  if (!repo && repoTabs.length === 0) {
     return (
       <div
         className="flex h-full items-center justify-center"
@@ -495,9 +497,17 @@ export function TerminalPage({ active }: { active: boolean }) {
           title={t('terminalNoRepoTitle')}
           description={t('terminalNoRepoDesc')}
           action={
-            <Button variant="primary" onClick={() => setActivePage('repos')}>
-              {t('navRepos')}
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {workspacePath ? (
+                <Button variant="secondary" onClick={() => void newTerminal()}>
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('terminalNewGlobal')}
+                </Button>
+              ) : null}
+              <Button variant="primary" onClick={() => setActivePage('repos')}>
+                {t('navRepos')}
+              </Button>
+            </div>
           }
         />
       </div>
@@ -506,7 +516,7 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   return (
     <div
-      data-terminal-repo={repo.path}
+      data-terminal-repo={workspacePath}
       data-terminal-fullscreen={terminalFullscreen ? 'true' : undefined}
       className="flex h-full min-w-0 flex-col overflow-hidden"
       style={terminalChrome}
@@ -531,9 +541,9 @@ export function TerminalPage({ active }: { active: boolean }) {
               <h1 className="text-sm font-semibold text-[var(--text-strong)]">
                 {t('terminalPageTitle')}
               </h1>
-              <Badge variant="outline">{repo.name}</Badge>
-              <span className="code-font truncate text-[10px] text-[var(--faint)]" title={repo.path}>
-                {shortPath(repo.path)}
+              <Badge variant="outline">{repo?.name ?? t('terminalSystemEnv')}</Badge>
+              <span className="code-font truncate text-[10px] text-[var(--faint)]" title={workspacePath}>
+                {shortPath(workspacePath)}
               </span>
             </div>
             <p className="mt-0.5 truncate text-[11px] text-[var(--faint)]">
@@ -588,7 +598,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               onClick={() => {
                 window.dispatchEvent(
                   new CustomEvent<TerminalRecoverDetail>(TERMINAL_RECOVER_EVENT, {
-                    detail: { repoPath: repo.path, action: 'refresh' }
+                    detail: { repoPath: workspacePath, action: 'refresh' }
                   })
                 )
                 toast('info', t('terminalRefreshedTitle'), t('terminalRefreshedDesc'))
@@ -607,7 +617,7 @@ export function TerminalPage({ active }: { active: boolean }) {
                 if (!activeTab) return
                 window.dispatchEvent(
                   new CustomEvent<TerminalRecoverDetail>(TERMINAL_RECOVER_EVENT, {
-                    detail: { repoPath: repo.path, tabId: activeTab.id, action: 'reset' }
+                    detail: { repoPath: workspacePath, tabId: activeTab.id, action: 'reset' }
                   })
                 )
                 toast('info', t('terminalResetDoneTitle'), t('terminalResetDoneDesc'))
@@ -621,7 +631,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               size="icon"
               variant="ghost"
               aria-label={t('terminalExternal')}
-              onClick={() => void window.api.openTerminal(repo.path)}
+              onClick={() => void window.api.openTerminal(workspacePath)}
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </Button>
@@ -656,7 +666,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               variant="ghost"
               aria-label={t('terminalCloseAll')}
               disabled={repoTabs.length === 0}
-              onClick={() => void closeRepoTerminals(repo.path)}
+              onClick={() => void closeRepoTerminals(workspacePath)}
             >
               <X className="h-3.5 w-3.5" />
             </Button>
@@ -761,7 +771,7 @@ export function TerminalPage({ active }: { active: boolean }) {
         ) : null}
         {terminalTabs.map((tab) => {
           const placement = layoutView?.leaves.find((leaf) => leaf.tabId === tab.id)
-          const visible = Boolean(placement) && tab.repoPath === repo.path
+          const visible = Boolean(placement) && tab.repoPath === workspacePath
           return (
             <TerminalPane
               key={tab.id}
@@ -770,7 +780,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               visible={visible}
               rect={placement?.rect}
               onActivate={() => {
-                if (tab.repoPath === repo.path) setActiveTerminal(repo.path, tab.id)
+                if (tab.repoPath === workspacePath) setActiveTerminal(workspacePath, tab.id)
               }}
             />
           )

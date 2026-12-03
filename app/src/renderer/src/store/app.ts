@@ -6,6 +6,9 @@ import type {
   AppearanceSettings,
   Branch,
   Credential,
+  EnvQuickSetupAccountParams,
+  EnvQuickSetupAccountResult,
+  EnvStatus,
   GitHubRepo,
   GitHubUser,
   GitProxyState,
@@ -50,6 +53,7 @@ type LoadingKey =
   | 'proxies'
   | 'github'
   | 'terminal'
+  | 'env'
 
 function call<T = any>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   return window.api.invoke<T>(method, params)
@@ -246,6 +250,24 @@ interface AppState {
   toasts: ToastItem[]
   paletteOpen: boolean
   bootError: string
+  envStatus: EnvStatus | null
+  envSetupOpen: boolean
+  envBannerDismissed: boolean
+
+  setEnvSetupOpen: (open: boolean) => void
+  dismissEnvBanner: () => void
+  loadEnvStatus: (refresh?: boolean) => Promise<EnvStatus | null>
+  setupGitDefaults: (params?: {
+    userName?: string
+    userEmail?: string
+    credentialHelper?: string
+    defaultBranch?: string
+    applyRecommended?: boolean
+  }) => Promise<boolean>
+  quickSetupAccount: (
+    params: EnvQuickSetupAccountParams
+  ) => Promise<EnvQuickSetupAccountResult | null>
+  runInTerminal: (command: string) => Promise<boolean>
 
   bootstrap: () => Promise<void>
   setActivePage: (page: PageId) => void
@@ -558,6 +580,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     toasts: [],
     paletteOpen: false,
     bootError: '',
+    envStatus: null,
+    envSetupOpen: false,
+    envBannerDismissed: false,
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -604,6 +629,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             persistOpenRepos(nextTabs, first.path, false)
           }
         }
+        void get().loadEnvStatus(false)
       } catch (error) {
         set({ bootError: errorMessage(error) })
         fail(error, tStatic('initFailed'))
@@ -1596,7 +1622,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     },
 
     createTerminal: async (repoPath, cols, rows, shell) => {
-      const path = repoPath || get().selectedRepoPath
+      const path = repoPath || get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
       if (!path) {
         get().toast('info', tStatic('selectRepoFirst'))
         return null
@@ -1929,6 +1955,100 @@ export const useAppStore = create<AppState>()((set, get) => {
       } finally {
         setLoading('github', false)
       }
+    },
+
+    setEnvSetupOpen: (open) => {
+      set({ envSetupOpen: open })
+      if (open && !get().envStatus) {
+        void get().loadEnvStatus(false)
+      }
+    },
+
+    dismissEnvBanner: () => set({ envBannerDismissed: true }),
+
+    loadEnvStatus: async (refresh = false) => {
+      setLoading('env', true)
+      try {
+        const status = await call<EnvStatus>('env.status', { refresh })
+        set((state) => ({
+          envStatus: status,
+          system: state.system ? { ...state.system, git: status.git } : state.system
+        }))
+        return status
+      } catch {
+        return null
+      } finally {
+        setLoading('env', false)
+      }
+    },
+
+    setupGitDefaults: async (params = { applyRecommended: true }) => {
+      setLoading('env', true)
+      try {
+        await call('env.setupGit', params)
+        await get().loadEnvStatus(false)
+        get().toast('success', tStatic('envGitDefaultsSaved'))
+        return true
+      } catch (error) {
+        fail(error, tStatic('envSetupGitFailed'))
+        return false
+      } finally {
+        setLoading('env', false)
+      }
+    },
+
+    quickSetupAccount: async (params) => {
+      setLoading('env', true)
+      try {
+        const res = await call<EnvQuickSetupAccountResult>('env.quickSetupAccount', { ...params })
+        set({ config: res.config })
+        get().toast('success', tStatic('envQuickSetupDoneTitle'), res.warnings[0])
+        await Promise.all([
+          get().loadCredentials(),
+          get().loadSsh(),
+          get().loadEnvStatus(false)
+        ])
+        return res
+      } catch (error) {
+        fail(error, tStatic('envQuickSetupFailed'))
+        return null
+      } finally {
+        setLoading('env', false)
+      }
+    },
+
+    runInTerminal: async (command) => {
+      const cleaned = command.trim()
+      if (!cleaned) return false
+      const targetPath =
+        get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
+      if (!targetPath) {
+        get().toast('info', tStatic('selectRepoFirst'))
+        return false
+      }
+      const tabs = get().terminalTabs.filter((tab) => tab.repoPath === targetPath && tab.running)
+      const limit = Math.max(1, Math.min(8, get().config?.settings.terminalLimit ?? 4))
+      let tabId = ''
+      let createdNew = false
+      if (tabs.length < limit) {
+        tabId = (await get().createTerminal(targetPath, 100, 30, 'auto')) ?? ''
+        createdNew = Boolean(tabId)
+      }
+      if (!tabId && tabs.length > 0) {
+        const activeId = get().terminalActiveByRepo[targetPath]
+        tabId = tabs.find((tab) => tab.id === activeId)?.id ?? tabs[tabs.length - 1].id
+      }
+      if (!tabId) return false
+      get().setActiveTerminal(targetPath, tabId)
+      set({ activePage: 'terminal', envSetupOpen: false })
+      window.setTimeout(
+        () => {
+          void window.api.terminal.write(tabId, `${cleaned}\r`).catch(() => {})
+        },
+        createdNew ? 450 : 60
+      )
+      get().toast('info', tStatic('envCommandSentTitle'), tStatic('envCommandSentDesc'))
+      return true
     },
 
     createGithubRepo: async (params) => {
