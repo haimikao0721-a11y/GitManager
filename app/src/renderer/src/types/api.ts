@@ -174,6 +174,7 @@ export type RepoOperation = '' | 'merge' | 'cherry-pick' | 'revert' | 'rebase'
 
 export interface RepoStatus {
   branch: string
+  headOid?: string
   upstream: string
   ahead: number
   behind: number

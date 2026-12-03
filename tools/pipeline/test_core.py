@@ -462,6 +462,15 @@ def main() -> int:
         status = core.rpc("repo.status", {"path": str(repo)})
         check(status["branch"] == "main", "status branch")
         check(status["files"] == [], "status clean")
+        check(len(status.get("headOid", "")) >= 7, "status exposes headOid")
+
+        bundle = core.rpc("repo.workspaceBundle", {"path": str(repo)})
+        check(
+            bundle["status"]["branch"] == "main"
+            and len(bundle["branches"]["branches"]) >= 2
+            and bundle["stashes"]["count"] >= 1,
+            "workspace bundle returns status, branches, and stashes",
+        )
 
         hidden_file = repo / ".hidden-test"
         hidden_file.write_text("hidden", encoding="utf-8")
@@ -704,9 +713,18 @@ def main() -> int:
         check((repo / "extra.txt").read_text(encoding="utf-8") == "cherry feature\n", "clean cherry-pick applied")
 
         with urllib.request.urlopen(core.base + "/", timeout=5) as response:
+            index_cache = response.headers.get("Cache-Control", "")
             html = response.read().decode()
         check("Git管理器" in html, "static index served")
+        check(index_cache == "no-store", "static index uses no-store cache")
         check(len(core.token) >= 32, "session token injected into index.html")
+        asset_match = re.search(r"/assets/[^\"'\s>]+", html)
+        check(asset_match is not None, "index references hashed asset")
+        if asset_match is not None:
+            with urllib.request.urlopen(core.base + asset_match.group(0), timeout=5) as asset_resp:
+                asset_cache = asset_resp.headers.get("Cache-Control", "")
+                asset_bytes = asset_resp.read()
+            check("immutable" in asset_cache and len(asset_bytes) > 0, "hashed asset served with immutable cache")
 
         def raw_post(path: str, body: bytes, headers: dict[str, str]) -> tuple[int, dict]:
             req = urllib.request.Request(core.base + path, data=body, headers=headers, method="POST")
