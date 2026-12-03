@@ -1,13 +1,9 @@
 import type { ElectronApi } from '@/types/global'
 import type { ResolvedBackgroundMedia, TerminalInfo } from '@/types/api'
+import { getAuthToken } from '@/lib/api'
 import { getStoredLanguage, translate } from '@/lib/i18n'
 
 let requestId = 1
-
-function getAuthToken(): string {
-  if (typeof document === 'undefined') return ''
-  return document.querySelector('meta[name="gitcore-token"]')?.getAttribute('content') ?? ''
-}
 
 function authHeaders(extra?: HeadersInit): Record<string, string> {
   const headers: Record<string, string> = {}

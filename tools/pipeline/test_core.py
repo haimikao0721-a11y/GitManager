@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -1105,8 +1106,182 @@ def main() -> int:
                 f"shortcut targets dist/Git管理器.exe directly ({shortcut_info})",
             )
 
-        core.stop()
-        check(core.process.poll() is not None, "core quit")
+        # RepoWatcher & SSE /repo/events tests
+        repo_q = urllib.parse.urlencode({"path": str(repo)})
+        missing_tok_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=5)
+        missing_tok_conn.request("GET", f"/repo/events?{repo_q}")
+        missing_tok_resp = missing_tok_conn.getresponse()
+        missing_tok_resp.read()
+        missing_tok_conn.close()
+        check(missing_tok_resp.status == 401, "repo/events rejects missing token")
+
+        bad_tok_q = urllib.parse.urlencode({"path": str(repo), "token": "0" * len(core.token)})
+        bad_tok_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=5)
+        bad_tok_conn.request("GET", f"/repo/events?{bad_tok_q}")
+        bad_tok_resp = bad_tok_conn.getresponse()
+        bad_tok_resp.read()
+        bad_tok_conn.close()
+        check(bad_tok_resp.status == 401, "repo/events rejects invalid query token")
+
+        bad_origin_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=5)
+        bad_origin_conn.request(
+            "GET",
+            f"/repo/events?{urllib.parse.urlencode({'path': str(repo), 'token': core.token})}",
+            headers={"Origin": "https://evil.example"},
+        )
+        bad_origin_resp = bad_origin_conn.getresponse()
+        bad_origin_resp.read()
+        bad_origin_conn.close()
+        check(bad_origin_resp.status == 403, "repo/events rejects cross-site Origin")
+
+        bad_path_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=5)
+        bad_path_conn.request(
+            "GET",
+            f"/repo/events?{urllib.parse.urlencode({'path': str(work / 'missing-repo'), 'token': core.token})}",
+        )
+        bad_path_resp = bad_path_conn.getresponse()
+        bad_path_resp.read()
+        bad_path_conn.close()
+        check(bad_path_resp.status == 400, "repo/events rejects non-repo path")
+
+        def read_next_sse(resp: http.client.HTTPResponse) -> tuple[str, dict] | None:
+            event_name = "message"
+            data_lines: list[str] = []
+            while True:
+                raw = resp.readline()
+                if not raw:
+                    return None
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if line == "":
+                    if data_lines:
+                        payload = json.loads("\n".join(data_lines))
+                        return event_name, payload
+                    event_name = "message"
+                    continue
+                if line.startswith(":"):
+                    continue
+                if line.startswith("event:"):
+                    event_name = line[len("event:"):].strip()
+                elif line.startswith("data:"):
+                    data_lines.append(line[len("data:"):].strip())
+
+        sse_q = urllib.parse.urlencode({"path": str(repo), "token": core.token})
+        sse_conn = http.client.HTTPConnection("127.0.0.1", core.port, timeout=6)
+        try:
+            sse_conn.request("GET", f"/repo/events?{sse_q}")
+            sse_resp = sse_conn.getresponse()
+            check(
+                sse_resp.status == 200
+                and "text/event-stream" in sse_resp.headers.get("Content-Type", ""),
+                "repo/events opens SSE stream with query token",
+            )
+
+            ready_ev = read_next_sse(sse_resp)
+            check(
+                ready_ev is not None
+                and ready_ev[0] == "ready"
+                and ready_ev[1].get("ok") is True
+                and ready_ev[1].get("path") == str(repo),
+                "repo/events emits initial ready event",
+            )
+            ready_seq = int(ready_ev[1].get("seq", 0)) if ready_ev else 0
+
+            watch_file = repo / "watch_test.txt"
+            watch_file.write_text("watcher worktree edit\n", encoding="utf-8")
+            worktree_ev = None
+            wt_deadline = time.time() + 5
+            while time.time() < wt_deadline:
+                ev = read_next_sse(sse_resp)
+                if ev is None:
+                    break
+                if ev[0] == "repo-changed":
+                    worktree_ev = ev
+                    break
+            check(
+                worktree_ev is not None
+                and worktree_ev[1].get("path") == str(repo)
+                and worktree_ev[1].get("kind") == "worktree"
+                and worktree_ev[1].get("headChanged") is False
+                and int(worktree_ev[1].get("seq", 0)) > ready_seq,
+                f"repo/events pushes worktree repo-changed ({worktree_ev})",
+            )
+            wt_seq = int(worktree_ev[1].get("seq", 0)) if worktree_ev else ready_seq
+
+            core.rpc("repo.stage", {"path": str(repo), "paths": ["watch_test.txt"]})
+            core.rpc("repo.commit", {"path": str(repo), "message": "watcher commit test"})
+            head_ev = None
+            head_deadline = time.time() + 5
+            while time.time() < head_deadline:
+                ev = read_next_sse(sse_resp)
+                if ev is None:
+                    break
+                if ev[0] == "repo-changed" and ev[1].get("kind") == "head":
+                    head_ev = ev
+                    break
+            check(
+                head_ev is not None
+                and head_ev[1].get("path") == str(repo)
+                and head_ev[1].get("kind") == "head"
+                and head_ev[1].get("headChanged") is True
+                and int(head_ev[1].get("seq", 0)) > wt_seq,
+                f"repo/events pushes head repo-changed on commit ({head_ev})",
+            )
+            commit_seq = int(head_ev[1].get("seq", 0)) if head_ev else wt_seq
+
+            # Ignored paths (node_modules/) should not generate events; the next real
+            # worktree edit should advance seq by exactly 1.
+            nm_dir = repo / "node_modules" / "pkg"
+            nm_dir.mkdir(parents=True, exist_ok=True)
+            (nm_dir / "ignored.js").write_text("console.log('ignore');\n", encoding="utf-8")
+            time.sleep(0.35)
+            (repo / "watch_after_ignore.txt").write_text("after ignore\n", encoding="utf-8")
+            after_ignore_ev = None
+            ignore_deadline = time.time() + 5
+            while time.time() < ignore_deadline:
+                ev = read_next_sse(sse_resp)
+                if ev is None:
+                    break
+                if ev[0] == "repo-changed":
+                    after_ignore_ev = ev
+                    break
+            check(
+                after_ignore_ev is not None
+                and after_ignore_ev[1].get("kind") == "worktree"
+                and int(after_ignore_ev[1].get("seq", 0)) == commit_seq + 1,
+                f"repo/events ignores node_modules noise ({after_ignore_ev})",
+            )
+            after_ignore_seq = int(after_ignore_ev[1].get("seq", 0)) if after_ignore_ev else commit_seq
+
+            # Branch switch should emit a head repo-changed event.
+            core.rpc("repo.branch.create", {"path": str(repo), "name": "watcher-branch", "base": "main", "switch": True})
+            branch_ev = None
+            branch_deadline = time.time() + 5
+            while time.time() < branch_deadline:
+                ev = read_next_sse(sse_resp)
+                if ev is None:
+                    break
+                if ev[0] == "repo-changed" and ev[1].get("kind") == "head":
+                    branch_ev = ev
+                    break
+            check(
+                branch_ev is not None
+                and branch_ev[1].get("kind") == "head"
+                and branch_ev[1].get("headChanged") is True
+                and int(branch_ev[1].get("seq", 0)) > after_ignore_seq,
+                f"repo/events pushes head repo-changed on branch switch ({branch_ev})",
+            )
+
+            # Verify app/quit completes promptly while /repo/events stream is still open.
+            quit_started = time.time()
+            core.stop()
+            quit_elapsed = time.time() - quit_started
+            check(
+                core.process.poll() is not None and quit_elapsed < 5.0,
+                f"core quit completes promptly with open SSE stream ({quit_elapsed:.2f}s)",
+            )
+        finally:
+            sse_conn.close()
+
         print(f"\nALL CORE INTEGRATION TESTS PASSED ({passed})")
         return 0
     finally:

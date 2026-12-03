@@ -11,6 +11,7 @@ add_executable(gitcore
     src/git.cpp
     src/platform.cpp
     src/terminal.cpp
+    src/watcher.cpp
     src/app.rc
 )
 

@@ -9,6 +9,7 @@ import { CommandPalette } from '@/components/CommandPalette'
 import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
+import { subscribeRepoEvents } from '@/lib/api'
 import { toggleFullscreen } from '@/lib/fullscreen'
 
 const AccountsPage = lazy(() =>
@@ -109,6 +110,9 @@ export default function App() {
   const terminalTabsCount = useAppStore((state) => state.terminalTabs.length)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const didAutoScan = useRef(false)
+  const [pageVisible, setPageVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  )
   const [terminalMounted, setTerminalMounted] = useState(
     () => activePage === 'terminal' || terminalTabsCount > 0
   )
@@ -135,6 +139,57 @@ export default function App() {
       void refreshRepo({ history: true })
     }
   }, [activePage, refreshRepo, selectedRepoPath])
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      setPageVisible(document.visibilityState !== 'hidden')
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [])
+
+  useEffect(() => {
+    if (!config || !selectedRepoPath || !pageVisible) return
+    let disposed = false
+    let timer = 0
+    let pendingHistory = false
+
+    const scheduleRefresh = (needsHistory: boolean) => {
+      pendingHistory = pendingHistory || needsHistory
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (disposed) return
+        const state = useAppStore.getState()
+        if (state.selectedRepoPath !== selectedRepoPath) return
+        if (state.loading.mutation || state.loading.repo) {
+          scheduleRefresh(false)
+          return
+        }
+        const history = pendingHistory && state.activePage === 'workspace'
+        pendingHistory = false
+        void state.refreshRepo({ history })
+      }, 160)
+    }
+
+    const unsubscribe = subscribeRepoEvents(
+      selectedRepoPath,
+      (event) => {
+        if (disposed || event.path !== selectedRepoPath) return
+        const isGitOrHead =
+          event.kind === 'git' || event.kind === 'head' || event.headChanged
+        scheduleRefresh(isGitOrHead)
+      },
+      () => {
+        // EventSource automatically retries transient disconnects.
+      }
+    )
+
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [config, pageVisible, selectedRepoPath])
 
   useEffect(() => {
     let timer = 0
