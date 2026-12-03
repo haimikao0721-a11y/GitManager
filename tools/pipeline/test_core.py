@@ -232,6 +232,7 @@ def main() -> int:
         check(
             terminal_defaults.get("fontSize") == 13
             and terminal_defaults.get("lineHeight") == 1.2
+            and terminal_defaults.get("letterSpacing") == 0
             and terminal_defaults.get("opacity") == 100,
             "terminal appearance defaults",
         )
@@ -298,6 +299,7 @@ def main() -> int:
             "fontFamily": "  Consolas, monospace  ",
             "fontSize": 99,
             "lineHeight": 0.1,
+            "letterSpacing": 12,
             "opacity": 140,
             "colorScheme": " Tokyo-Night ",
             "foreground": "#ABCDEF",
@@ -312,8 +314,9 @@ def main() -> int:
         ]
         check(
             terminal_saved["fontFamily"] == "Consolas, monospace"
-            and terminal_saved["fontSize"] == 48
+            and terminal_saved["fontSize"] == 24
             and terminal_saved["lineHeight"] == 1.0
+            and terminal_saved["letterSpacing"] == 4
             and terminal_saved["opacity"] == 100
             and terminal_saved["colorScheme"] == "tokyo-night"
             and terminal_saved["foreground"] == "#abcdef"
@@ -323,6 +326,20 @@ def main() -> int:
             and terminal_saved["ansiRed"] == "#f7768e"
             and terminal_saved["ansiCyan"] == "",
             "terminal appearance normalization persists",
+        )
+
+        low_terminal_cfg = json.loads(json.dumps(terminal_cfg))
+        low_terminal_cfg["settings"]["terminalAppearance"].update({
+            "fontSize": 4,
+            "letterSpacing": -9,
+        })
+        low_terminal_saved = core.rpc("config.save", {"config": low_terminal_cfg})["config"][
+            "settings"
+        ]["terminalAppearance"]
+        check(
+            low_terminal_saved["fontSize"] == 12
+            and low_terminal_saved["letterSpacing"] == -2,
+            "terminal fontSize and letterSpacing lower bounds persist",
         )
 
         remote_cfg = json.loads(json.dumps(config))

@@ -81,7 +81,12 @@ export function TerminalPreview({
             color: resolvedTheme.foreground,
             fontFamily: appearance.fontFamily,
             fontSize: appearance.fontSize,
-            lineHeight: appearance.lineHeight
+            lineHeight: appearance.lineHeight,
+            letterSpacing: appearance.letterSpacing
+              ? `${appearance.letterSpacing}px`
+              : undefined,
+            fontVariantLigatures: 'none',
+            fontFeatureSettings: '"liga" 0, "calt" 0, "dlig" 0'
           }}
         >
           <div className="whitespace-pre-wrap break-all">
@@ -119,7 +124,11 @@ export function TerminalPreview({
 
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[10px] text-[var(--faint)]">
         <span className="font-mono">
-          {appearance.fontSize}px · {appearance.lineHeight}× · {appearance.opacity}%
+          {appearance.fontSize}px · {appearance.lineHeight}×
+          {appearance.letterSpacing
+            ? ` · ${appearance.letterSpacing > 0 ? `+${appearance.letterSpacing}` : appearance.letterSpacing}px`
+            : ''}
+          {' '}· {appearance.opacity}%
         </span>
         <span>{t('terminalGlobalIndependent')}</span>
       </div>

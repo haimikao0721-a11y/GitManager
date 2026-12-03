@@ -64,6 +64,7 @@ struct TerminalAppearanceSettings {
     std::string fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
     int fontSize = 13;
     double lineHeight = 1.2;
+    int letterSpacing = 0;
     int opacity = 100;
     std::string colorScheme;
     std::string foreground;

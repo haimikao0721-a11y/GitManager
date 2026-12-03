@@ -3,10 +3,16 @@ import type { TerminalAppearanceSettings, Theme } from '@/types/api'
 import { normalizeHex } from '@/lib/appearance'
 import { terminalColorScheme, terminalTheme } from '@/lib/terminalTheme'
 
+export const FONT_SIZE_MIN = 12
+export const FONT_SIZE_MAX = 24
+export const LETTER_SPACING_MIN = -2
+export const LETTER_SPACING_MAX = 4
+
 export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   fontFamily: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace",
   fontSize: 13,
   lineHeight: 1.2,
+  letterSpacing: 0,
   opacity: 100,
   colorScheme: '',
   foreground: '',
@@ -20,6 +26,45 @@ export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   ansiMagenta: '',
   ansiCyan: '',
   backgroundImage: ''
+}
+
+const GENERIC_FONT_FAMILIES = new Set([
+  'monospace',
+  'sans-serif',
+  'serif',
+  'ui-monospace',
+  'system-ui'
+])
+
+export function normalizeFontFamilyStack(raw?: string | null): string {
+  const cleaned = (raw ?? '').replace(/[;{}<>\r\n]/g, '').trim()
+  if (!cleaned) return DEFAULT_TERMINAL_APPEARANCE.fontFamily
+  const parts = cleaned
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map((item) => {
+      const lower = item.toLowerCase()
+      if (GENERIC_FONT_FAMILIES.has(lower)) return lower
+      if (
+        (item.startsWith("'") && item.endsWith("'")) ||
+        (item.startsWith('"') && item.endsWith('"'))
+      ) {
+        return item
+      }
+      return /\s/.test(item) ? `'${item.replace(/'/g, '')}'` : item
+    })
+  if (parts.length === 0) return DEFAULT_TERMINAL_APPEARANCE.fontFamily
+  const normalizedSet = new Set(
+    parts.map((item) => item.replace(/^['"]|['"]$/g, '').toLowerCase())
+  )
+  if (!normalizedSet.has('monospace') && !normalizedSet.has('ui-monospace')) {
+    if (!normalizedSet.has('consolas')) {
+      parts.push('Consolas')
+    }
+    parts.push('monospace')
+  }
+  return parts.join(', ').slice(0, 160)
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -41,18 +86,23 @@ function isLightColor(hex: string): boolean {
 export function normalizeTerminalAppearance(
   raw?: Partial<TerminalAppearanceSettings> | null
 ): TerminalAppearanceSettings {
-  const fontFamily = (raw?.fontFamily ?? '').trim() || DEFAULT_TERMINAL_APPEARANCE.fontFamily
+  const fontFamily = normalizeFontFamilyStack(raw?.fontFamily)
   return {
     fontFamily,
     fontSize: clamp(
       Math.round(raw?.fontSize ?? DEFAULT_TERMINAL_APPEARANCE.fontSize),
-      12,
-      48
+      FONT_SIZE_MIN,
+      FONT_SIZE_MAX
     ),
     lineHeight:
       Math.round(
         clamp(raw?.lineHeight ?? DEFAULT_TERMINAL_APPEARANCE.lineHeight, 1, 2) * 100
       ) / 100,
+    letterSpacing: clamp(
+      Math.round(raw?.letterSpacing ?? DEFAULT_TERMINAL_APPEARANCE.letterSpacing),
+      LETTER_SPACING_MIN,
+      LETTER_SPACING_MAX
+    ),
     opacity: clamp(
       Math.round(raw?.opacity ?? DEFAULT_TERMINAL_APPEARANCE.opacity),
       0,
