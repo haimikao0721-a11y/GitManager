@@ -43,8 +43,24 @@ function Write-LauncherLog([string]$message) {
 $versionFile = Join-Path $root 'VERSION'
 $expectedVersion = if (Test-Path $versionFile) { (Get-Content $versionFile -Raw).Trim() } else { '' }
 
-function Test-AppServer([int]$port) {
+function Test-TcpPort([int]$port) {
   if ($port -le 0) { return $false }
+  $client = New-Object System.Net.Sockets.TcpClient
+  try {
+    $iar = $client.BeginConnect('127.0.0.1', $port, $null, $null)
+    $ok = $iar.AsyncWaitHandle.WaitOne(80, $false)
+    if (-not $ok) { return $false }
+    $client.EndConnect($iar)
+    return $true
+  } catch {
+    return $false
+  } finally {
+    $client.Close()
+  }
+}
+
+function Test-AppServer([int]$port) {
+  if (-not (Test-TcpPort $port)) { return $false }
   try {
     $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/version" -TimeoutSec 1
     if ($expectedVersion) {
@@ -94,7 +110,7 @@ if (-not (Test-AppServer $port)) {
 
   $deadline = (Get-Date).AddSeconds(20)
   while ((Get-Date) -lt $deadline) {
-    Start-Sleep -Milliseconds 150
+    Start-Sleep -Milliseconds 40
     if ($serverProcess.HasExited) {
       Write-LauncherLog "server exited early: code=$($serverProcess.ExitCode)"
       break
@@ -103,7 +119,7 @@ if (-not (Test-AppServer $port)) {
       try {
         $port = [int]((Get-Content $runtime -Raw | ConvertFrom-Json).port)
       } catch {}
-      if (Test-AppServer $port) { break }
+      if ((Test-TcpPort $port) -and (Test-AppServer $port)) { break }
     }
   }
 }
@@ -139,7 +155,10 @@ function Start-AppBrowser([string]$exe) {
   Write-LauncherLog "opening $exe $url"
   try {
     $browserProcess = Start-Process -FilePath $exe -ArgumentList $browserArgs -PassThru
-    Start-Sleep -Seconds 3
+    for ($i = 0; $i -lt 5; $i++) {
+      if ($browserProcess.HasExited) { break }
+      Start-Sleep -Milliseconds 100
+    }
     if (-not $browserProcess.HasExited) {
       Write-LauncherLog "browser running pid=$($browserProcess.Id)"
       return $true

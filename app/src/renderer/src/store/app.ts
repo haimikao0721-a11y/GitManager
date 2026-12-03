@@ -299,7 +299,7 @@ interface AppState {
   selectRepo: (path: string) => Promise<void>
   closeRepoTab: (path: string) => Promise<void>
   switchRepoTabByOffset: (delta: -1 | 1) => Promise<void>
-  refreshRepo: (options?: { history?: boolean }) => Promise<void>
+  refreshRepo: (options?: { history?: boolean | 'ifHeadChanged'; force?: boolean }) => Promise<void>
   refreshHistory: (filter?: string) => Promise<void>
   refreshReposLight: () => Promise<void>
   clearLockAndRetry: () => Promise<void>
@@ -1214,56 +1214,119 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    refreshRepo: async (options = {}) => {
-      const path = get().selectedRepoPath
-      if (!path) return
-      setLoading('repo', true)
-      try {
-        const [status, branchesResult, stashesResult] = await Promise.all([
-          call<RepoStatus>('repo.status', { path }),
-          call<{ branches: Branch[] }>('repo.branches', { path }),
-          call<StashesResult>('repo.stashes', { path })
-        ])
-        if (get().selectedRepoPath !== path) return
-        set((state) => ({
-          status,
-          branches: branchesResult.branches,
-          stashes: stashesResult.stashes,
-          conflictUndoStack: status.operation ? state.conflictUndoStack : []
-        }))
-        if (options.history) await get().refreshHistory()
-      } catch (error) {
-        if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
-      } finally {
-        if (get().selectedRepoPath === path) setLoading('repo', false)
-      }
-    },
+    refreshRepo: (() => {
+      let inFlightPath = ''
+      let inFlightPromise: Promise<void> | null = null
+      let pendingHistory: boolean | 'ifHeadChanged' = false
 
-    refreshHistory: async (filter) => {
-      const path = get().selectedRepoPath
-      if (!path) return
-      const nextFilter = filter ?? get().historyFilter
-      set({ historyFilter: nextFilter })
-      setLoading('history', true)
-      try {
-        const limit = get().config?.settings.historyLimit ?? 2000
-        const history = await call<HistoryResult>('repo.history', {
-          path,
-          filter: nextFilter,
-          limit
-        })
-        if (get().selectedRepoPath !== path) return
-        set({
-          history,
-          historyFilter:
-            nextFilter === 'current' && !history.current ? 'all' : nextFilter
-        })
-      } catch (error) {
-        if (get().selectedRepoPath === path) fail(error, tStatic('readHistoryFailed'))
-      } finally {
-        if (get().selectedRepoPath === path) setLoading('history', false)
+      return async (options = {}) => {
+        const path = get().selectedRepoPath
+        if (!path) return
+
+        const reqHistory = options.history ?? false
+        if (inFlightPromise && inFlightPath === path && !options.force) {
+          if (reqHistory === true) pendingHistory = true
+          else if (reqHistory === 'ifHeadChanged' && pendingHistory === false) {
+            pendingHistory = 'ifHeadChanged'
+          }
+          return inFlightPromise
+        }
+
+        inFlightPath = path
+        pendingHistory = reqHistory
+        const run = (async () => {
+          setLoading('repo', true)
+          try {
+            const prevState = get()
+            const sameRepo = prevState.selectedRepoPath === path
+            const prevHeadOid = sameRepo ? prevState.status?.headOid ?? '' : ''
+            const prevBranch = sameRepo ? prevState.status?.branch ?? '' : ''
+            const hasHistory = sameRepo && prevState.history !== null
+
+            const bundle = await call<{
+              status: RepoStatus
+              branches: { branches: Branch[] }
+              stashes: StashesResult
+            }>('repo.workspaceBundle', { path })
+            if (get().selectedRepoPath !== path) return
+
+            const { status, branches: branchesResult, stashes: stashesResult } = bundle
+            set((state) => ({
+              status,
+              branches: branchesResult.branches,
+              stashes: stashesResult.stashes,
+              conflictUndoStack: status.operation ? state.conflictUndoStack : []
+            }))
+
+            const needHistory =
+              pendingHistory === true ||
+              (pendingHistory === 'ifHeadChanged' &&
+                (!hasHistory ||
+                  (status.headOid ?? '') !== prevHeadOid ||
+                  status.branch !== prevBranch))
+            if (needHistory) await get().refreshHistory()
+          } catch (error) {
+            if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
+          } finally {
+            if (get().selectedRepoPath === path) setLoading('repo', false)
+            if (inFlightPath === path) {
+              inFlightPromise = null
+              inFlightPath = ''
+              pendingHistory = false
+            }
+          }
+        })()
+
+        inFlightPromise = run
+        return run
       }
-    },
+    })(),
+
+    refreshHistory: (() => {
+      let inFlightKey = ''
+      let inFlightPromise: Promise<void> | null = null
+
+      return async (filter) => {
+        const path = get().selectedRepoPath
+        if (!path) return
+        const nextFilter = filter ?? get().historyFilter
+        const key = `${path}|${nextFilter}`
+        if (inFlightPromise && inFlightKey === key) {
+          return inFlightPromise
+        }
+
+        set({ historyFilter: nextFilter })
+        inFlightKey = key
+        const run = (async () => {
+          setLoading('history', true)
+          try {
+            const limit = get().config?.settings.historyLimit ?? 2000
+            const history = await call<HistoryResult>('repo.history', {
+              path,
+              filter: nextFilter,
+              limit
+            })
+            if (get().selectedRepoPath !== path) return
+            set({
+              history,
+              historyFilter:
+                nextFilter === 'current' && !history.current ? 'all' : nextFilter
+            })
+          } catch (error) {
+            if (get().selectedRepoPath === path) fail(error, tStatic('readHistoryFailed'))
+          } finally {
+            if (get().selectedRepoPath === path) setLoading('history', false)
+            if (inFlightKey === key) {
+              inFlightPromise = null
+              inFlightKey = ''
+            }
+          }
+        })()
+
+        inFlightPromise = run
+        return run
+      }
+    })(),
 
     refreshReposLight: async () => {
       await refreshSelectedInfo()

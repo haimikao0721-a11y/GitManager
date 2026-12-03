@@ -3,10 +3,13 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,7 +18,7 @@ namespace gs {
 namespace {
 
 std::mutex g_repoLocksMutex;
-std::unordered_map<std::string, std::shared_ptr<std::mutex>> g_repoLocks;
+std::unordered_map<std::string, std::shared_ptr<std::shared_mutex>> g_repoLocks;
 
 std::string RepoLockKey(const std::string& path) {
     std::string key = ToLower(Trim(path));
@@ -24,11 +27,11 @@ std::string RepoLockKey(const std::string& path) {
     return key;
 }
 
-std::shared_ptr<std::mutex> RepoLock(const std::string& path) {
+std::shared_ptr<std::shared_mutex> RepoLock(const std::string& path) {
     std::lock_guard<std::mutex> guard(g_repoLocksMutex);
     const std::string key = RepoLockKey(path);
-    std::shared_ptr<std::mutex>& lock = g_repoLocks[key];
-    if (!lock) lock = std::make_shared<std::mutex>();
+    std::shared_ptr<std::shared_mutex>& lock = g_repoLocks[key];
+    if (!lock) lock = std::make_shared<std::shared_mutex>();
     return lock;
 }
 
@@ -129,10 +132,14 @@ json HistoryRowJson(const HistoryRow& row) {
 }
 
 std::pair<std::string, std::string> CurrentBranchAndUpstream(const std::string& path) {
-    std::string current = Trim(RunGit(path, {"branch", "--show-current"}, false, 15000).output);
+    bool detached = false;
+    std::string current = ReadHeadBranch(path, &detached);
+    if (detached) current.clear();
     std::string upstream;
-    auto up = RunGit(path, {"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"}, false, 15000);
-    if (up.ok) upstream = Trim(up.output);
+    if (!current.empty()) {
+        auto up = RunGitRead(path, {"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"}, 15000);
+        if (up.ok) upstream = Trim(up.output);
+    }
     return {current, upstream};
 }
 
@@ -245,11 +252,15 @@ const Account* FindAccountForRemote(const Config& config, const RemoteInfo& remo
 
 std::vector<std::string> SplitLines(const std::string& text) {
     std::vector<std::string> lines;
-    std::istringstream stream(text);
-    std::string line;
-    while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (!line.empty()) lines.push_back(line);
+    size_t start = 0;
+    const size_t n = text.size();
+    while (start < n) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = n;
+        size_t len = end - start;
+        while (len > 0 && text[start + len - 1] == '\r') --len;
+        if (len > 0) lines.emplace_back(text, start, len);
+        start = end + 1;
     }
     return lines;
 }
@@ -428,11 +439,36 @@ json ClearRepoLockJson(const std::string& path, bool force) {
     return json{{"cleared", true}, {"backup", PathToUtf8(backup)}};
 }
 
+std::string ReadHeadBranch(const std::string& path, bool* detached) {
+    if (detached) *detached = false;
+    fs::path gitDir = GitDirForRepo(path);
+    if (!gitDir.empty()) {
+        std::string head = Trim(ReadFileUtf8(gitDir / L"HEAD"));
+        constexpr const char* kPrefix = "ref: refs/heads/";
+        if (StartsWith(head, kPrefix)) {
+            return head.substr(16);
+        }
+        if (!head.empty() && head.rfind("ref: ", 0) != 0) {
+            if (detached) *detached = true;
+            return head.size() > 7 ? head.substr(0, 7) : head;
+        }
+    }
+    std::string branch = Trim(RunGitRead(path, {"branch", "--show-current"}, 15000).output);
+    if (branch.empty()) {
+        auto rev = RunGitRead(path, {"rev-parse", "--short", "HEAD"}, 15000);
+        if (rev.ok) {
+            if (detached) *detached = true;
+            return Trim(rev.output);
+        }
+    }
+    return branch;
+}
+
 GitResult RunGit(const std::string& repoPath, const std::vector<std::string>& args,
                  bool allowPrompt, int timeoutMs) {
-    std::unique_lock<std::mutex> guard;
+    std::unique_lock<std::shared_mutex> guard;
     if (!repoPath.empty()) {
-        guard = std::unique_lock<std::mutex>(*RepoLock(repoPath));
+        guard = std::unique_lock<std::shared_mutex>(*RepoLock(repoPath));
     }
 
     // A repository has one index.lock. Other Git clients (Cursor, PyCharm, a
@@ -454,11 +490,34 @@ GitResult RunGit(const std::string& repoPath, const std::vector<std::string>& ar
     }
 }
 
+GitResult RunGitRead(const std::string& repoPath, const std::vector<std::string>& args,
+                     int timeoutMs) {
+    std::shared_lock<std::shared_mutex> guard;
+    if (!repoPath.empty()) {
+        guard = std::shared_lock<std::shared_mutex>(*RepoLock(repoPath));
+    }
+    std::vector<std::string> fullArgs;
+    if (args.empty() || args.front() != "--no-optional-locks") {
+        fullArgs.reserve(args.size() + 1);
+        fullArgs.push_back("--no-optional-locks");
+        fullArgs.insert(fullArgs.end(), args.begin(), args.end());
+    } else {
+        fullArgs = args;
+    }
+    return RunGitOnce(repoPath, fullArgs, false, timeoutMs);
+}
+
 GitResult RunGitGlobal(const std::vector<std::string>& args, int timeoutMs) {
     return RunGit("", args, false, timeoutMs);
 }
 
 json CheckGitVersion() {
+    static std::mutex cacheMutex;
+    static json cached;
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (!cached.is_null()) return cached;
+    }
     auto where = RunProcess(L"where.exe", {L"git"}, L"", 10000);
     auto version = RunGitGlobal({"version"}, 10000);
     bool whereOk = where.launched && where.exitCode == 0;
@@ -467,6 +526,10 @@ json CheckGitVersion() {
         {"version", version.ok ? version.Text() : ""},
         {"path", whereOk ? FirstLine(where.output) : ""},
     };
+    if (version.ok) {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        cached = result;
+    }
     return result;
 }
 
@@ -493,23 +556,57 @@ json RepoInfoJson(const std::string& path, const Config& config, bool includeSta
         {"behind", 0},
     };
 
-    auto remotes = RunGit(path, {"remote"}, false, 15000);
-    std::vector<std::string> remoteNames = SplitLines(remotes.output);
+    // Single git config invocation to retrieve all remotes, user.name, user.email,
+    // and check for any url.*.insteadOf rewrite rules.
+    std::vector<std::string> remoteOrder;
+    std::unordered_map<std::string, std::string> remoteUrls;
+    std::string userName;
+    std::string userEmail;
+    bool hasInsteadOf = false;
+
+    auto cfg = RunGitRead(
+        path,
+        {"config", "--get-regexp", "^(remote\\..+\\.url|user\\.(name|email)|url\\..+\\.insteadof)$"},
+        15000);
+    if (cfg.ok || !cfg.output.empty()) {
+        for (const auto& line : SplitLines(cfg.output)) {
+            size_t sp = line.find(' ');
+            std::string key = sp == std::string::npos ? line : line.substr(0, sp);
+            std::string val = sp == std::string::npos ? std::string{} : Trim(line.substr(sp + 1));
+            std::string keyLower = ToLower(key);
+            if (keyLower == "user.name") {
+                userName = val;
+            } else if (keyLower == "user.email") {
+                userEmail = val;
+            } else if (StartsWith(keyLower, "url.") && EndsWith(keyLower, ".insteadof")) {
+                hasInsteadOf = true;
+            } else if (StartsWith(keyLower, "remote.") && EndsWith(keyLower, ".url") &&
+                       key.size() > 11) {
+                std::string rName = key.substr(7, key.size() - 11);
+                if (!remoteUrls.count(rName)) remoteOrder.push_back(rName);
+                remoteUrls[rName] = val;
+            }
+        }
+    }
+
     std::string remoteName;
-    for (const auto& name : remoteNames) {
+    for (const auto& name : remoteOrder) {
         if (name == "origin") {
             remoteName = name;
             break;
         }
     }
-    if (remoteName.empty() && !remoteNames.empty()) remoteName = remoteNames.front();
+    if (remoteName.empty() && !remoteOrder.empty()) remoteName = remoteOrder.front();
     info["remoteName"] = remoteName;
     const Account* matchedAccount = nullptr;
 
     if (!remoteName.empty()) {
-        auto url = RunGit(path, {"remote", "get-url", remoteName}, false, 15000);
-        if (url.ok) {
-            std::string remoteUrl = Trim(url.output);
+        std::string remoteUrl = remoteUrls[remoteName];
+        if (hasInsteadOf) {
+            auto rewritten = RunGitRead(path, {"remote", "get-url", remoteName}, 15000);
+            if (rewritten.ok) remoteUrl = Trim(rewritten.output);
+        }
+        if (!remoteUrl.empty()) {
             info["url"] = remoteUrl;
             RemoteInfo remote = ParseRemoteUrl(remoteUrl);
             info["protocol"] = remote.protocol;
@@ -526,31 +623,26 @@ json RepoInfoJson(const std::string& path, const Config& config, bool includeSta
         }
     }
 
-    auto userName = Trim(RunGit(path, {"config", "--get", "user.name"}, false, 15000).output);
-    auto userEmail = Trim(RunGit(path, {"config", "--get", "user.email"}, false, 15000).output);
     info["userName"] = userName;
     info["userEmail"] = userEmail;
     info["identityMismatch"] =
         matchedAccount && !Trim(matchedAccount->email).empty() && !userEmail.empty() &&
         !IEquals(userEmail, Trim(matchedAccount->email));
 
-    std::string branch = Trim(RunGit(path, {"branch", "--show-current"}, false, 15000).output);
-    if (branch.empty()) {
-        auto rev = RunGit(path, {"rev-parse", "--short", "HEAD"}, false, 15000);
-        if (rev.ok) {
-            info["detached"] = true;
-            branch = Trim(rev.output);
-        }
-    }
+    bool detached = false;
+    std::string branch = ReadHeadBranch(path, &detached);
+    info["detached"] = detached;
     info["branch"] = branch;
 
-    auto last = RunGit(path, {"log", "-1", "--date=short", "--format=%h%x1f%ad%x1f%s"}, false, 15000);
+    auto last = RunGitRead(path, {"log", "-1", "--date=short", "--format=%h%x1f%ad%x1f%s"}, 15000);
     if (last.ok) {
         auto parts = Split(last.output, '\x1f', 3);
         if (parts.size() >= 3) {
-            info["lastCommitHash"] = Trim(parts[0]);
+            std::string shortHash = Trim(parts[0]);
+            info["lastCommitHash"] = shortHash;
             info["lastCommitDate"] = Trim(parts[1]);
             info["lastCommitSubject"] = Trim(parts[2]);
+            if (detached && !shortHash.empty()) info["branch"] = shortHash;
         }
     }
 
@@ -600,6 +692,8 @@ json ScanRepos(const Config& config, const std::vector<std::string>& roots) {
                     seen[normalized] = true;
                     repoPaths.push_back(PathToUtf8(item.path));
                 }
+                // Stop descending once inside a Git repository worktree.
+                continue;
             }
             if (item.depth >= 8) continue;
 
@@ -621,16 +715,37 @@ json ScanRepos(const Config& config, const std::vector<std::string>& roots) {
         return ToLower(a) < ToLower(b);
     });
 
+    std::vector<json> results(repoPaths.size());
+    if (repoPaths.size() <= 1) {
+        if (!repoPaths.empty()) results[0] = RepoInfoJson(repoPaths[0], config, false);
+    } else {
+        unsigned hw = std::thread::hardware_concurrency();
+        unsigned workerCount = std::max(2u, std::min(8u, hw == 0 ? 4u : hw));
+        workerCount = std::min<unsigned>(workerCount, static_cast<unsigned>(repoPaths.size()));
+        std::atomic<size_t> nextIndex{0};
+        std::vector<std::thread> workers;
+        workers.reserve(workerCount);
+        for (unsigned w = 0; w < workerCount; ++w) {
+            workers.emplace_back([&]() {
+                while (true) {
+                    size_t i = nextIndex.fetch_add(1, std::memory_order_relaxed);
+                    if (i >= repoPaths.size()) break;
+                    results[i] = RepoInfoJson(repoPaths[i], config, false);
+                }
+            });
+        }
+        for (auto& worker : workers) worker.join();
+    }
+
     json repos = json::array();
-    for (const auto& repo : repoPaths) repos.push_back(RepoInfoJson(repo, config, false));
+    for (auto& entry : results) repos.push_back(std::move(entry));
     return json{{"repos", repos}, {"count", repos.size()}, {"roots", scanRoots}};
 }
 
 json RepoStatusJson(const std::string& path) {
-    auto [current, upstream] = CurrentBranchAndUpstream(path);
     json result{
-        {"branch", current},
-        {"upstream", upstream},
+        {"branch", ""},
+        {"upstream", ""},
         {"ahead", 0},
         {"behind", 0},
         {"files", json::array()},
@@ -662,40 +777,110 @@ json RepoStatusJson(const std::string& path) {
         }
     }
 
-    if (!upstream.empty()) {
-        auto counts = RunGit(path, {"rev-list", "--left-right", "--count", upstream + "...HEAD"},
-                             false, 15000);
-        if (counts.ok) {
-            auto parts = SplitWhitespace(Trim(counts.output));
-            if (parts.size() >= 2) {
-                result["behind"] = std::stoi(parts[0]);
-                result["ahead"] = std::stoi(parts[1]);
-            }
-        }
-    }
-
-    auto status = RunGit(path, {"status", "--porcelain=v1"}, false, 30000);
+    auto status = RunGitRead(
+        path, {"-c", "core.quotepath=false", "status", "--porcelain=v2", "--branch", "-z"}, 30000);
     if (!status.ok) {
+        auto [current, upstream] = CurrentBranchAndUpstream(path);
+        result["branch"] = current;
+        result["upstream"] = upstream;
         result["error"] = status.Text();
         return result;
     }
 
+    std::vector<std::string> records;
+    {
+        const std::string& out = status.output;
+        size_t start = 0;
+        while (start < out.size()) {
+            size_t nul = out.find('\0', start);
+            if (nul == std::string::npos) {
+                records.push_back(out.substr(start));
+                break;
+            }
+            records.push_back(out.substr(start, nul - start));
+            start = nul + 1;
+        }
+    }
+
+    auto afterSpaces = [](const std::string& s, int spaces) -> std::string {
+        size_t pos = 0;
+        for (int i = 0; i < spaces; ++i) {
+            pos = s.find(' ', pos);
+            if (pos == std::string::npos) return {};
+            ++pos;
+        }
+        return s.substr(pos);
+    };
+
     static const std::vector<std::string> conflicts = {"DD", "AU", "UD", "UA", "DU", "AA", "UU"};
     json files = json::array();
-    for (const auto& line : SplitLines(status.output)) {
-        if (line.size() < 3) continue;
-        std::string xy = line.substr(0, 2);
-        std::string rest = line.substr(3);
-        std::string pathValue = rest;
-        std::string displayPath = rest;
-        size_t renamePos = rest.find(" -> ");
-        if ((xy[0] == 'R' || xy[0] == 'C') && renamePos != std::string::npos) {
-            pathValue = rest.substr(renamePos + 4);
+    for (size_t idx = 0; idx < records.size(); ++idx) {
+        const std::string& rec = records[idx];
+        if (rec.empty()) continue;
+
+        if (rec[0] == '#') {
+            if (StartsWith(rec, "# branch.oid ")) {
+                std::string oid = Trim(rec.substr(13));
+                if (oid != "(initial)") result["headOid"] = oid;
+            } else if (StartsWith(rec, "# branch.head ")) {
+                std::string head = Trim(rec.substr(14));
+                if (head != "(detached)" && head != "(unknown)") {
+                    result["branch"] = head;
+                }
+            } else if (StartsWith(rec, "# branch.upstream ")) {
+                result["upstream"] = Trim(rec.substr(18));
+            } else if (StartsWith(rec, "# branch.ab ")) {
+                auto parts = SplitWhitespace(Trim(rec.substr(12)));
+                for (const auto& part : parts) {
+                    try {
+                        if (part.size() > 1 && part[0] == '+') result["ahead"] = std::stoi(part.substr(1));
+                        else if (part.size() > 1 && part[0] == '-') result["behind"] = std::stoi(part.substr(1));
+                    } catch (...) {
+                    }
+                }
+            }
+            continue;
         }
-        bool untracked = xy == "??";
-        bool conflicted = std::find(conflicts.begin(), conflicts.end(), xy) != conflicts.end();
-        bool staged = xy[0] != ' ' && xy[0] != '?';
-        bool unstaged = xy[1] != ' ' && xy[1] != '?';
+
+        std::string xy;
+        std::string pathValue;
+        std::string displayPath;
+        bool conflicted = false;
+        bool untracked = false;
+
+        if (rec[0] == '?' && rec.size() >= 3) {
+            xy = "??";
+            pathValue = rec.substr(2);
+            displayPath = pathValue;
+            untracked = true;
+        } else if (rec[0] == '1' && rec.size() >= 5) {
+            xy = rec.substr(2, 2);
+            pathValue = afterSpaces(rec, 8);
+            displayPath = pathValue;
+        } else if (rec[0] == '2' && rec.size() >= 5) {
+            xy = rec.substr(2, 2);
+            pathValue = afterSpaces(rec, 9);
+            std::string origPath;
+            if (idx + 1 < records.size()) {
+                origPath = records[++idx];
+            }
+            displayPath = origPath.empty() ? pathValue : (origPath + " -> " + pathValue);
+        } else if (rec[0] == 'u' && rec.size() >= 5) {
+            xy = rec.substr(2, 2);
+            pathValue = afterSpaces(rec, 10);
+            displayPath = pathValue;
+            conflicted = std::find(conflicts.begin(), conflicts.end(), xy) != conflicts.end();
+        } else {
+            continue;
+        }
+
+        if (pathValue.empty()) continue;
+        if (!untracked && !conflicted && xy.size() == 2) {
+            if (xy[0] == '.') xy[0] = ' ';
+            if (xy[1] == '.') xy[1] = ' ';
+        }
+        bool staged = !untracked && xy.size() >= 1 && xy[0] != ' ' && xy[0] != '?';
+        bool unstaged = !untracked && xy.size() >= 2 && xy[1] != ' ' && xy[1] != '?';
         bool hidden = false;
         fs::path fullPath = PathFromUtf8(path) / PathFromUtf8(pathValue);
         DWORD attributes = GetFileAttributesW(fullPath.c_str());
@@ -724,17 +909,17 @@ json RepoDiffJson(const std::string& path, bool staged, const std::string& file)
     if (staged) args.push_back("--cached");
     args.push_back("--");
     if (!file.empty()) args.push_back(file);
-    auto result = RunGit(path, args, false, 60000);
+    auto result = RunGitRead(path, args, 60000);
     if (!result.ok) {
         return json{{"diff", ""}, {"error", result.Text()}};
     }
     if (result.output.empty() && !staged && !file.empty()) {
-        auto fileStatus = RunGit(path, {"status", "--porcelain", "--", file}, false, 15000);
+        auto fileStatus = RunGitRead(path, {"status", "--porcelain", "--", file}, 15000);
         if (fileStatus.ok && StartsWith(Trim(fileStatus.output), "??")) {
-            auto untracked = RunGit(path,
-                                    {"diff", "--no-index", "--no-color", "--unified=3",
-                                     "--", "/dev/null", file},
-                                    false, 60000);
+            auto untracked = RunGitRead(path,
+                                        {"diff", "--no-index", "--no-color", "--unified=3",
+                                         "--", "/dev/null", file},
+                                        60000);
             if (untracked.output.find("diff --git") != std::string::npos) {
                 return json{{"diff", untracked.output}};
             }
@@ -751,7 +936,7 @@ json RepoShowJson(const std::string& path, const std::string& hash, const std::s
     std::vector<std::string> args = {"show", "--no-ext-diff", "--no-color", "--unified=3",
                                      "--format=", hash, "--"};
     if (!file.empty()) args.push_back(file);
-    auto result = RunGit(path, args, false, 120000);
+    auto result = RunGitRead(path, args, 120000);
     if (!result.ok) {
         return json{{"diff", ""}, {"error", result.Text()}};
     }
@@ -814,7 +999,7 @@ json RepoCommitDetailsJson(const std::string& path, const std::string& hash) {
     }
 
     if (hash == "HEAD") {
-        auto verify = RunGit(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, false, 15000);
+        auto verify = RunGitRead(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, 15000);
         if (!verify.ok) {
             return json{
                 {"empty", true},
@@ -833,10 +1018,28 @@ json RepoCommitDetailsJson(const std::string& path, const std::string& hash) {
         }
     }
 
-    auto meta = RunGit(path,
-                       {"show", "-s", "--date=short",
-                        "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%ad%x1f%s%x1f%b", hash},
-                       false, 30000);
+    GitResult meta;
+    GitResult nameStatus;
+    GitResult numStat;
+    std::thread nameThread([&]() {
+        nameStatus = RunGitRead(path,
+                                {"diff-tree", "--no-commit-id", "-r", "--root", "--first-parent",
+                                 "-M", "--name-status", hash, "--"},
+                                30000);
+    });
+    std::thread numThread([&]() {
+        numStat = RunGitRead(path,
+                             {"diff-tree", "--no-commit-id", "-r", "--root", "--first-parent",
+                              "-M", "--numstat", hash, "--"},
+                             30000);
+    });
+    meta = RunGitRead(path,
+                      {"show", "-s", "--date=short",
+                       "--format=%H%x1f%h%x1f%an%x1f%ae%x1f%ad%x1f%s%x1f%b", hash},
+                      30000);
+    nameThread.join();
+    numThread.join();
+
     if (!meta.ok) {
         return json{{"error", meta.Text()}, {"files", json::array()}, {"fileCount", 0}};
     }
@@ -848,15 +1051,6 @@ json RepoCommitDetailsJson(const std::string& path, const std::string& hash) {
     std::string date = metaParts.size() > 4 ? Trim(metaParts[4]) : "";
     std::string subject = metaParts.size() > 5 ? Trim(metaParts[5]) : "";
     std::string body = metaParts.size() > 6 ? TrimTrailingNewlines(metaParts[6]) : "";
-
-    auto nameStatus = RunGit(path,
-                             {"diff-tree", "--no-commit-id", "-r", "--root", "--first-parent",
-                              "-M", "--name-status", hash, "--"},
-                             false, 30000);
-    auto numStat = RunGit(path,
-                          {"diff-tree", "--no-commit-id", "-r", "--root", "--first-parent",
-                           "-M", "--numstat", hash, "--"},
-                          false, 30000);
 
     std::vector<std::pair<int, int>> stats;
     std::vector<bool> binaries;
@@ -931,7 +1125,7 @@ json RepoTreeJson(const std::string& path, const std::string& ref) {
     }
 
     if (target == "HEAD") {
-        auto verify = RunGit(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, false, 15000);
+        auto verify = RunGitRead(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, 15000);
         if (!verify.ok) {
             return json{
                 {"ref", target},
@@ -943,7 +1137,7 @@ json RepoTreeJson(const std::string& path, const std::string& ref) {
         }
     }
 
-    auto result = RunGit(path, {"ls-tree", "-r", "-l", "--full-tree", target}, false, 60000);
+    auto result = RunGitRead(path, {"ls-tree", "-r", "-l", "--full-tree", target}, 60000);
     if (!result.ok) {
         return json{
             {"ref", target},
@@ -1034,7 +1228,7 @@ json RepoFileJson(const std::string& path, const std::string& ref, const std::st
         };
     }
 
-    auto result = RunGit(path, {"show", target + ":" + file}, false, 30000);
+    auto result = RunGitRead(path, {"show", target + ":" + file}, 30000);
     if (!result.ok) {
         return json{{"path", file}, {"ref", target}, {"content", ""}, {"error", result.Text()}};
     }
@@ -1064,7 +1258,7 @@ struct StageReadResult {
 StageReadResult ReadStageBlob(const std::string& path, const std::string& stageSpec) {
     constexpr size_t kMaxConflictBytes = 524288;
     StageReadResult out;
-    auto res = RunGit(path, {"show", stageSpec}, false, 30000);
+    auto res = RunGitRead(path, {"show", stageSpec}, 30000);
     if (!res.ok) return out;
     out.exists = true;
     out.binary = res.output.find('\0') != std::string::npos;
@@ -1197,11 +1391,15 @@ json ApplyPatchJson(const std::string& path, const std::string& patch, bool cach
 }
 
 json RepoBranchesJson(const std::string& path) {
-    auto [current, upstream] = CurrentBranchAndUpstream(path);
+    bool detached = false;
+    std::string current = ReadHeadBranch(path, &detached);
+    if (detached) current.clear();
+    std::string upstream;
+
     const std::string format =
         "%(refname)|%(refname:short)|%(upstream:short)|%(objectname:short)|%(committerdate:relative)|%(contents:subject)";
-    auto result = RunGit(path, {"for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"},
-                         false, 30000);
+    auto result = RunGitRead(path, {"for-each-ref", "--format=" + format, "refs/heads", "refs/remotes"},
+                             30000);
     json branches = json::array();
     if (!result.ok) return json{{"branches", branches}, {"current", current}, {"error", result.Text()}};
 
@@ -1210,6 +1408,8 @@ json RepoBranchesJson(const std::string& path) {
         if (parts.size() < 6) continue;
         if (EndsWith(parts[0], "/HEAD")) continue;
         std::string type = StartsWith(parts[0], "refs/heads/") ? "local" : "remote";
+        bool isCurrent = type == "local" && !current.empty() && parts[1] == current;
+        if (isCurrent) upstream = parts[2];
         branches.push_back(json{
             {"refName", parts[0]},
             {"shortName", parts[1]},
@@ -1218,7 +1418,7 @@ json RepoBranchesJson(const std::string& path) {
             {"hash", parts[3]},
             {"date", parts[4]},
             {"subject", parts[5]},
-            {"isCurrent", type == "local" && parts[1] == current},
+            {"isCurrent", isCurrent},
         });
     }
 
@@ -1232,7 +1432,7 @@ json RepoBranchesJson(const std::string& path) {
 }
 
 json RepoStashesJson(const std::string& path) {
-    auto result = RunGit(path, {"stash", "list", "--format=%gd%x1f%s%x1f%ci"}, false, 30000);
+    auto result = RunGitRead(path, {"stash", "list", "--format=%gd%x1f%s%x1f%ci"}, 30000);
     json stashes = json::array();
     if (!result.ok) return json{{"stashes", stashes}, {"count", 0}, {"error", result.Text()}};
 
@@ -1256,10 +1456,10 @@ json RepoStashesJson(const std::string& path) {
 json RepoStashDiffJson(const std::string& path, int index) {
     if (index < 0) throw std::runtime_error(UiText("无效的 Stash 序号。", "Invalid stash index."));
     std::string ref = "stash@{" + std::to_string(index) + "}";
-    auto result = RunGit(path,
-                         {"stash", "show", "-p", "--include-untracked", "--no-ext-diff",
-                          "--no-color", "--unified=3", ref},
-                         false, 60000);
+    auto result = RunGitRead(path,
+                             {"stash", "show", "-p", "--include-untracked", "--no-ext-diff",
+                              "--no-color", "--unified=3", ref},
+                             60000);
     if (!result.ok) {
         return json{{"diff", ""}, {"error", result.Text()}};
     }
@@ -1267,25 +1467,51 @@ json RepoStashDiffJson(const std::string& path, int index) {
 }
 
 json RepoHistoryJson(const std::string& path, const std::string& filter, int limit) {
-    auto [current, upstream] = CurrentBranchAndUpstream(path);
-    std::string headHash;
-    auto headRes = RunGit(path, {"log", "-n", "1", "--format=%h", "HEAD"}, false, 15000);
-    if (headRes.ok) headHash = Trim(headRes.output);
+    std::pair<std::string, std::string> branchInfo;
+    if (filter.empty() || filter == "current") {
+        branchInfo = CurrentBranchAndUpstream(path);
+    } else {
+        bool detached = false;
+        std::string cur = ReadHeadBranch(path, &detached);
+        if (!detached) branchInfo.first = cur;
+    }
+    const std::string& current = branchInfo.first;
+    const std::string& upstream = branchInfo.second;
+
+    bool hasHead = false;
+    {
+        fs::path gitDir = GitDirForRepo(path);
+        if (!gitDir.empty()) {
+            std::string head = Trim(ReadFileUtf8(gitDir / L"HEAD"));
+            if (StartsWith(head, "ref: ")) {
+                std::string refRel = Trim(head.substr(5));
+                std::error_code refEc;
+                if (fs::exists(gitDir / PathFromUtf8(refRel), refEc)) {
+                    hasHead = true;
+                } else {
+                    auto verify = RunGitRead(path, {"rev-parse", "--verify", "--quiet", "HEAD"}, 15000);
+                    hasHead = verify.ok;
+                }
+            } else if (!head.empty()) {
+                hasHead = true;
+            }
+        }
+    }
 
     std::vector<std::string> revs;
     std::string filterLabel;
 
     if (filter == "all") {
-        if (!headHash.empty()) revs.push_back("HEAD");
+        if (hasHead) revs.push_back("HEAD");
         revs.push_back("--branches");
         revs.push_back("--remotes");
         revs.push_back("--tags");
         filterLabel = UiText("全部", "All");
     } else if (filter.empty() || filter == "current") {
-        if (!current.empty()) revs.push_back(current);
+        if (!current.empty() && hasHead) revs.push_back(current);
         if (!upstream.empty() && upstream != current) revs.push_back(upstream);
         if (revs.empty()) {
-            if (!headHash.empty()) revs.push_back("HEAD");
+            if (hasHead) revs.push_back("HEAD");
             revs.push_back("--branches");
             revs.push_back("--remotes");
             revs.push_back("--tags");
@@ -1305,20 +1531,26 @@ json RepoHistoryJson(const std::string& path, const std::string& filter, int lim
     for (const auto& rev : revs) logArgs.push_back(rev);
     logArgs.push_back("--");
 
-    auto log = RunGit(path, logArgs, false, 60000);
+    auto log = RunGitRead(path, logArgs, 60000);
+    std::string headHash;
     std::vector<HistoryRow> rows;
     if (log.ok) {
-        for (const auto& line : SplitLines(log.output)) {
+        auto lines = SplitLines(log.output);
+        rows.reserve(lines.size());
+        for (const auto& line : lines) {
             auto parts = Split(line, '\x1f', 7);
             if (parts.size() < 7) continue;
             HistoryRow row;
-            row.hash = parts[1];
-            for (const auto& parent : SplitWhitespace(parts[2])) row.parents.push_back(parent);
-            row.date = parts[3];
-            row.author = parts[4];
+            row.hash = std::move(parts[1]);
+            row.parents = SplitWhitespace(parts[2]);
+            row.date = std::move(parts[3]);
+            row.author = std::move(parts[4]);
             row.decorations = Trim(parts[5]);
-            row.subject = parts[6];
-            rows.push_back(row);
+            row.subject = std::move(parts[6]);
+            if (headHash.empty() && StartsWith(row.decorations, "(HEAD")) {
+                headHash = row.hash;
+            }
+            rows.emplace_back(std::move(row));
         }
     }
 
@@ -1557,12 +1789,19 @@ json SwitchRepoAccount(const std::string& path, const Account& account,
 }
 
 json RepoRemotesJson(const std::string& path) {
-    auto result = RunGit(path, {"remote"}, false, 15000);
+    auto result = RunGitRead(path, {"remote", "-v"}, 15000);
     json remotes = json::array();
     if (!result.ok) return json{{"remotes", remotes}};
-    for (const auto& name : SplitLines(result.output)) {
-        auto urlResult = RunGit(path, {"remote", "get-url", name}, false, 15000);
-        remotes.push_back(json{{"name", name}, {"url", urlResult.ok ? Trim(urlResult.output) : ""}});
+    std::unordered_set<std::string> seen;
+    for (const auto& line : SplitLines(result.output)) {
+        size_t tab = line.find('\t');
+        if (tab == std::string::npos) continue;
+        std::string name = Trim(line.substr(0, tab));
+        if (name.empty() || !seen.insert(name).second) continue;
+        std::string rest = Trim(line.substr(tab + 1));
+        if (EndsWith(rest, " (fetch)")) rest = Trim(rest.substr(0, rest.size() - 8));
+        else if (EndsWith(rest, " (push)")) rest = Trim(rest.substr(0, rest.size() - 7));
+        remotes.push_back(json{{"name", name}, {"url", rest}});
     }
     return json{{"remotes", remotes}};
 }

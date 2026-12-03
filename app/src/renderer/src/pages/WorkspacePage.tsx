@@ -154,11 +154,6 @@ export function WorkspacePage() {
   } | null>(null)
 
   useEffect(() => {
-    if (!selectedRepoPath) return
-    refreshRepo()
-  }, [refreshRepo, selectedRepoPath])
-
-  useEffect(() => {
     setInspectedBranch(null)
     setBranchNodes([])
     setDiffTarget(null)

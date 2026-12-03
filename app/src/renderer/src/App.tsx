@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
@@ -7,15 +7,32 @@ import { Sidebar } from '@/components/Sidebar'
 import { Toasts } from '@/components/Toasts'
 import { CommandPalette } from '@/components/CommandPalette'
 import { BackgroundMedia } from '@/components/BackgroundMedia'
-import { AccountsPage } from '@/pages/AccountsPage'
-import { ReposPage } from '@/pages/ReposPage'
-import { WorkspacePage } from '@/pages/WorkspacePage'
-import { ThemePage } from '@/pages/ThemePage'
-import { TerminalPage } from '@/pages/TerminalPage'
-import { SettingsPage } from '@/pages/SettingsPage'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { toggleFullscreen } from '@/lib/fullscreen'
+
+const AccountsPage = lazy(() =>
+  import('@/pages/AccountsPage').then((m) => ({ default: m.AccountsPage }))
+)
+const ReposPage = lazy(() => import('@/pages/ReposPage').then((m) => ({ default: m.ReposPage })))
+const WorkspacePage = lazy(() =>
+  import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
+)
+const ThemePage = lazy(() => import('@/pages/ThemePage').then((m) => ({ default: m.ThemePage })))
+const TerminalPage = lazy(() =>
+  import('@/pages/TerminalPage').then((m) => ({ default: m.TerminalPage }))
+)
+const SettingsPage = lazy(() =>
+  import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+
+function PageFallback() {
+  return (
+    <div className="flex h-full items-center justify-center text-[var(--muted)]">
+      <Loader2 className="h-4 w-4 animate-spin" />
+    </div>
+  )
+}
 
 const pages = {
   accounts: AccountsPage,
@@ -89,9 +106,18 @@ export default function App() {
   const bootstrap = useAppStore((state) => state.bootstrap)
   const scanRepos = useAppStore((state) => state.scanRepos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
+  const terminalTabsCount = useAppStore((state) => state.terminalTabs.length)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
-  const refreshHistory = useAppStore((state) => state.refreshHistory)
   const didAutoScan = useRef(false)
+  const [terminalMounted, setTerminalMounted] = useState(
+    () => activePage === 'terminal' || terminalTabsCount > 0
+  )
+
+  useEffect(() => {
+    if ((activePage === 'terminal' || terminalTabsCount > 0) && !terminalMounted) {
+      setTerminalMounted(true)
+    }
+  }, [activePage, terminalMounted, terminalTabsCount])
 
   useEffect(() => {
     applyLanguage(getStoredLanguage())
@@ -106,10 +132,9 @@ export default function App() {
 
   useEffect(() => {
     if (activePage === 'workspace' && selectedRepoPath) {
-      refreshRepo()
-      refreshHistory()
+      void refreshRepo({ history: true })
     }
-  }, [activePage, refreshHistory, refreshRepo, selectedRepoPath])
+  }, [activePage, refreshRepo, selectedRepoPath])
 
   useEffect(() => {
     let timer = 0
@@ -119,7 +144,7 @@ export default function App() {
         const state = useAppStore.getState()
         if (state.activePage !== 'workspace' || !state.selectedRepoPath) return
         if (state.loading.mutation) return
-        void state.refreshRepo({ history: true })
+        void state.refreshRepo({ history: 'ifHeadChanged' })
       }, 450)
     }
     const onVisibility = () => {
@@ -248,22 +273,28 @@ export default function App() {
         <main className="relative min-w-0 flex-1 overflow-hidden">
           {Page ? (
             <PageErrorBoundary pageKey={activePage}>
-              <div key={activePage} className="h-full">
-                {selfScroll ? (
-                  <Page />
-                ) : (
-                  <div className="h-full overflow-y-auto">
+              <Suspense fallback={<PageFallback />}>
+                <div key={activePage} className="h-full">
+                  {selfScroll ? (
                     <Page />
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div className="h-full overflow-y-auto">
+                      <Page />
+                    </div>
+                  )}
+                </div>
+              </Suspense>
             </PageErrorBoundary>
           ) : null}
-          <PageErrorBoundary pageKey="terminal">
-            <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
-              <TerminalPage active={activePage === 'terminal'} />
-            </div>
-          </PageErrorBoundary>
+          {terminalMounted ? (
+            <PageErrorBoundary pageKey="terminal">
+              <Suspense fallback={<PageFallback />}>
+                <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
+                  <TerminalPage active={activePage === 'terminal'} />
+                </div>
+              </Suspense>
+            </PageErrorBoundary>
+          ) : null}
         </main>
       </div>
       <Toasts />

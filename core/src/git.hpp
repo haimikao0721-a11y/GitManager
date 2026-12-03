@@ -30,7 +30,10 @@ const Account* FindAccountForRemote(const Config& config, const RemoteInfo& remo
 
 GitResult RunGit(const std::string& repoPath, const std::vector<std::string>& args,
                  bool allowPrompt = false, int timeoutMs = 180000);
+GitResult RunGitRead(const std::string& repoPath, const std::vector<std::string>& args,
+                     int timeoutMs = 180000);
 GitResult RunGitGlobal(const std::vector<std::string>& args, int timeoutMs = 30000);
+std::string ReadHeadBranch(const std::string& path, bool* detached = nullptr);
 bool IsIndexLockError(const std::string& output);
 json RepoLockStatusJson(const std::string& path);
 json ClearRepoLockJson(const std::string& path, bool force);

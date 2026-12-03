@@ -174,9 +174,13 @@ export function TerminalPage({ active }: { active: boolean }) {
   const activeTab =
     repoTabs.find((tab) => tab.id === terminalActiveByRepo[selectedRepoPath]) ??
     repoTabs[repoTabs.length - 1]
+  const effectiveLayout = useMemo(
+    () => layout ?? (activeTab ? terminalLeaf(activeTab.id) : null),
+    [activeTab, layout]
+  )
   const layoutView = useMemo(
-    () => (layout ? computeTerminalLayout(layout) : null),
-    [layout]
+    () => (effectiveLayout ? computeTerminalLayout(effectiveLayout) : null),
+    [effectiveLayout]
   )
   const leafIds = layoutView?.leaves.map((leaf) => leaf.tabId) ?? []
   const currentLeafCount = layout ? leafIds.length : activeTab ? 1 : 0

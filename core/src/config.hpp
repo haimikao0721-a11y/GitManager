@@ -65,10 +65,17 @@ struct TerminalAppearanceSettings {
     int fontSize = 13;
     double lineHeight = 1.2;
     int opacity = 100;
+    std::string colorScheme;
     std::string foreground;
     std::string background;
     std::string cursor;
     std::string selectionBackground;
+    std::string ansiRed;
+    std::string ansiGreen;
+    std::string ansiYellow;
+    std::string ansiBlue;
+    std::string ansiMagenta;
+    std::string ansiCyan;
     std::string backgroundImage;
 
     json ToJson() const;

@@ -33,6 +33,29 @@ import type {
   StatusFile
 } from '@/types/api'
 import { Badge, Button, EmptyState, Input, Spinner, Tooltip } from '@/components/ui'
+
+const MAX_DETAILS_CACHE = 40
+const MAX_TREE_CACHE = 16
+const commitDetailsCache = new Map<string, CommitDetailsResult>()
+const repoTreeCache = new Map<string, RepoTreeResult>()
+
+function getCached<V>(cache: Map<string, V>, key: string): V | undefined {
+  const hit = cache.get(key)
+  if (hit !== undefined) {
+    cache.delete(key)
+    cache.set(key, hit)
+  }
+  return hit
+}
+
+function setCached<V>(cache: Map<string, V>, key: string, value: V, limit: number): void {
+  if (cache.has(key)) cache.delete(key)
+  cache.set(key, value)
+  if (cache.size > limit) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) cache.delete(oldest)
+  }
+}
 import { DiffView } from '@/components/DiffView'
 import { cn, copyText, parseDecorations } from '@/lib/utils'
 
@@ -161,6 +184,10 @@ export function SideInspectorPanel({
   const isHistoryMode = inspectorFocus === 'commit'
 
   const targetRef = isHistoryMode ? selectedHistoryRow?.hash || 'HEAD' : 'HEAD'
+  const headStateTag = status?.headOid || status?.branch || repo?.lastCommitHash || ''
+  const resolvedCacheKey = selectedRepoPath
+    ? `${selectedRepoPath}|${targetRef === 'HEAD' ? `HEAD:${headStateTag}` : targetRef}`
+    : ''
 
   const [details, setDetails] = useState<CommitDetailsResult | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
@@ -191,12 +218,18 @@ export function SideInspectorPanel({
   }, [resizing, setInspectorWidth])
 
   useEffect(() => {
-    if (!selectedRepoPath) {
+    if (!selectedRepoPath || !resolvedCacheKey) {
       setDetails(null)
       return
     }
     if (isHistoryMode && !selectedHistoryRow?.hash) {
       setDetails(null)
+      return
+    }
+    const cached = getCached(commitDetailsCache, resolvedCacheKey)
+    if (cached) {
+      setDetails(cached)
+      setDetailsLoading(false)
       return
     }
     let cancelled = false
@@ -207,6 +240,7 @@ export function SideInspectorPanel({
         hash: targetRef
       })
       .then((result) => {
+        if (!result.error) setCached(commitDetailsCache, resolvedCacheKey, result, MAX_DETAILS_CACHE)
         if (!cancelled) setDetails(result)
       })
       .catch((error) => {
@@ -233,15 +267,26 @@ export function SideInspectorPanel({
     return () => {
       cancelled = true
     }
-  }, [isHistoryMode, selectedHistoryRow?.hash, selectedRepoPath, targetRef, status?.branch])
+  }, [isHistoryMode, resolvedCacheKey, selectedHistoryRow?.hash, selectedRepoPath, targetRef])
 
   useEffect(() => {
-    if (!selectedRepoPath) {
+    if (!selectedRepoPath || !resolvedCacheKey) {
       setTreeResult(null)
       return
     }
     if (isHistoryMode && !selectedHistoryRow?.hash) {
       setTreeResult(null)
+      return
+    }
+    const cached = getCached(repoTreeCache, resolvedCacheKey)
+    if (cached) {
+      setTreeResult(cached)
+      setTreeLoading(false)
+      return
+    }
+    if (inspectorTab !== 'tree') {
+      setTreeResult(null)
+      setTreeLoading(false)
       return
     }
     let cancelled = false
@@ -252,6 +297,7 @@ export function SideInspectorPanel({
         ref: targetRef
       })
       .then((result) => {
+        if (!result.error) setCached(repoTreeCache, resolvedCacheKey, result, MAX_TREE_CACHE)
         if (!cancelled) setTreeResult(result)
       })
       .catch((error) => {
@@ -272,7 +318,14 @@ export function SideInspectorPanel({
     return () => {
       cancelled = true
     }
-  }, [isHistoryMode, selectedHistoryRow?.hash, selectedRepoPath, targetRef, status?.branch])
+  }, [
+    inspectorTab,
+    isHistoryMode,
+    resolvedCacheKey,
+    selectedHistoryRow?.hash,
+    selectedRepoPath,
+    targetRef
+  ])
 
   const workingFiles = status?.files ?? []
   const mergedTreeEntries = useMemo(() => {
@@ -449,7 +502,7 @@ export function SideInspectorPanel({
         <InspectorTabButton
           active={inspectorTab === 'tree'}
           label={t('inspectorTabTree')}
-          count={treeCount}
+          count={treeResult && !treeLoading ? treeCount : undefined}
           onClick={() => setInspectorTab('tree')}
         />
       </div>

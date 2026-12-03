@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
-import { Image as ImageIcon, Info, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { Image as ImageIcon, Info, Palette, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import {
@@ -8,13 +8,15 @@ import {
   resolveTerminalTheme,
   terminalAppearanceIsDefault
 } from '@/lib/terminalAppearance'
+import { TERMINAL_COLOR_SCHEMES, terminalTheme } from '@/lib/terminalTheme'
 import { normalizeHex, backgroundMediaUrl } from '@/lib/appearance'
 import { Button, Card, Field, Input, SectionTitle, Select, Tooltip } from '@/components/ui'
+import { cn } from '@/lib/utils'
 
 const FONT_OPTIONS = [
   {
     label: 'OpenMono Nerd',
-    value: "'OpenMono Nerd', 'Microsoft YaHei UI', Consolas, monospace"
+    value: "'OpenMono Nerd', Consolas, 'Microsoft YaHei UI', monospace"
   },
   {
     label: 'Cascadia Code',
@@ -38,7 +40,7 @@ const FONT_OPTIONS = [
   },
   {
     label: 'Sarasa Mono SC',
-    value: "'Sarasa Mono SC', 'Microsoft YaHei UI', monospace"
+    value: "'Sarasa Mono SC', Consolas, 'Microsoft YaHei UI', monospace"
   }
 ]
 
@@ -183,7 +185,7 @@ function ColorControl({
 }
 
 export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => void }) {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
   const config = useAppStore((state) => state.config)
   const updateTerminalAppearance = useAppStore((state) => state.updateTerminalAppearance)
   const uploadTerminalBackground = useAppStore((state) => state.uploadTerminalBackground)
@@ -222,7 +224,8 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
   }, [appearance.fontFamily])
 
   const commitFont = () => {
-    const next = fontDraft.trim() || DEFAULT_TERMINAL_APPEARANCE.fontFamily
+    const cleaned = fontDraft.replace(/[;{}<>\r\n]/g, '').trim()
+    const next = cleaned || DEFAULT_TERMINAL_APPEARANCE.fontFamily
     setFontDraft(next)
     if (next !== appearance.fontFamily) {
       void updateTerminalAppearance({ fontFamily: next })
@@ -371,6 +374,59 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
             />
           </div>
 
+          <Field label={t('terminalColorScheme')}>
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {[
+                {
+                  id: '',
+                  label: t('terminalColorSchemeAuto'),
+                  palette: terminalTheme(theme)
+                },
+                ...TERMINAL_COLOR_SCHEMES.map((scheme) => ({
+                  id: scheme.id,
+                  label: language === 'en' ? scheme.nameEn : scheme.nameZh,
+                  palette: scheme.theme
+                }))
+              ].map((option) => {
+                const active = appearance.colorScheme === option.id
+                const swatches = [
+                  option.palette.red,
+                  option.palette.green,
+                  option.palette.yellow,
+                  option.palette.blue,
+                  option.palette.magenta,
+                  option.palette.cyan
+                ]
+                return (
+                  <button
+                    key={option.id || '__auto'}
+                    type="button"
+                    onClick={() =>
+                      void updateTerminalAppearance({ colorScheme: option.id }, { saveNow: true })
+                    }
+                    className={cn(
+                      'focus-ring flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[11px] font-medium transition-colors',
+                      active
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                        : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+                    )}
+                  >
+                    <span className="truncate">{option.label}</span>
+                    <span className="flex shrink-0 items-center gap-0.5">
+                      {swatches.map((hex, index) => (
+                        <span
+                          key={index}
+                          className="h-2 w-2 rounded-full border border-black/15"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          </Field>
+
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <ColorControl
               label={t('terminalTextColor')}
@@ -406,6 +462,91 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
                 void updateTerminalAppearance({ selectionBackground })
               }
             />
+          </div>
+
+          <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
+                <Palette className="h-3 w-3 text-[var(--accent)]" />
+                {t('terminalAnsiPaletteTitle')}
+              </div>
+              {appearance.ansiRed ||
+              appearance.ansiGreen ||
+              appearance.ansiYellow ||
+              appearance.ansiBlue ||
+              appearance.ansiMagenta ||
+              appearance.ansiCyan ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateTerminalAppearance(
+                      {
+                        ansiRed: '',
+                        ansiGreen: '',
+                        ansiYellow: '',
+                        ansiBlue: '',
+                        ansiMagenta: '',
+                        ansiCyan: ''
+                      },
+                      { saveNow: true }
+                    )
+                  }
+                  className="text-[10px] text-[var(--muted)] hover:text-[var(--text-strong)]"
+                >
+                  {t('terminalAnsiResetAll')}
+                </button>
+              ) : null}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              <ColorControl
+                label={t('terminalAnsiRed')}
+                value={appearance.ansiRed}
+                fallback={resolvedTheme.red ?? '#f87171'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiRed) => void updateTerminalAppearance({ ansiRed })}
+              />
+              <ColorControl
+                label={t('terminalAnsiGreen')}
+                value={appearance.ansiGreen}
+                fallback={resolvedTheme.green ?? '#4ade80'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiGreen) => void updateTerminalAppearance({ ansiGreen })}
+              />
+              <ColorControl
+                label={t('terminalAnsiYellow')}
+                value={appearance.ansiYellow}
+                fallback={resolvedTheme.yellow ?? '#facc15'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiYellow) => void updateTerminalAppearance({ ansiYellow })}
+              />
+              <ColorControl
+                label={t('terminalAnsiBlue')}
+                value={appearance.ansiBlue}
+                fallback={resolvedTheme.blue ?? '#60a5fa'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiBlue) => void updateTerminalAppearance({ ansiBlue })}
+              />
+              <ColorControl
+                label={t('terminalAnsiMagenta')}
+                value={appearance.ansiMagenta}
+                fallback={resolvedTheme.magenta ?? '#c084fc'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiMagenta) => void updateTerminalAppearance({ ansiMagenta })}
+              />
+              <ColorControl
+                label={t('terminalAnsiCyan')}
+                value={appearance.ansiCyan}
+                fallback={resolvedTheme.cyan ?? '#22d3ee'}
+                followLabel={t('terminalFollowTheme')}
+                resetLabel={t('terminalResetColor')}
+                onChange={(ansiCyan) => void updateTerminalAppearance({ ansiCyan })}
+              />
+            </div>
           </div>
 
           <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5">

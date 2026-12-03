@@ -17,7 +17,25 @@ export default defineConfig({
   },
   build: {
     outDir: resolve(__dirname, 'out/renderer'),
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('@xterm/')) return 'xterm'
+          if (id.includes('lucide-react')) return 'icons'
+          if (
+            id.includes('/node_modules/react/') ||
+            id.includes('/node_modules/react-dom/') ||
+            id.includes('\\node_modules\\react\\') ||
+            id.includes('\\node_modules\\react-dom\\') ||
+            id.includes('zustand')
+          ) {
+            return 'react-vendor'
+          }
+          return undefined
+        }
+      }
+    }
   },
   server: {
     port: 5173,

@@ -297,6 +297,23 @@ json Dispatch(const std::string& method, const json& params) {
         EnsureRepo(path);
         return RepoStatusJson(path);
     }
+    if (method == "repo.workspaceBundle") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        json status;
+        json branches;
+        json stashes;
+        std::thread branchesThread([&]() { branches = RepoBranchesJson(path); });
+        std::thread stashesThread([&]() { stashes = RepoStashesJson(path); });
+        status = RepoStatusJson(path);
+        branchesThread.join();
+        stashesThread.join();
+        return json{
+            {"status", std::move(status)},
+            {"branches", std::move(branches)},
+            {"stashes", std::move(stashes)},
+        };
+    }
     if (method == "repo.diff") {
         std::string path = S(params, "path");
         EnsureRepo(path);
@@ -1018,8 +1035,44 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
         return;
     }
 
-    fs::path file = root / PathFromUtf8(path.substr(1));
+    struct CachedStaticAsset {
+        std::string body;
+        std::string mime;
+    };
+    static std::mutex staticCacheMutex;
+    static std::unordered_map<std::string, std::string> canonicalRootCache;
+    static std::unordered_map<std::string, CachedStaticAsset> assetCache;
+
+    std::string rawRootKey = PathToUtf8(root);
+    std::string rootStr;
+    {
+        std::lock_guard<std::mutex> lock(staticCacheMutex);
+        auto it = canonicalRootCache.find(rawRootKey);
+        if (it != canonicalRootCache.end()) rootStr = it->second;
+    }
     std::error_code ec;
+    if (rootStr.empty()) {
+        fs::path canonicalRoot = fs::weakly_canonical(root, ec);
+        rootStr = ToLower(PathToUtf8(canonicalRoot));
+        if (!rootStr.empty() && rootStr.back() != '\\' && rootStr.back() != '/') rootStr.push_back('\\');
+        std::lock_guard<std::mutex> lock(staticCacheMutex);
+        canonicalRootCache[rawRootKey] = rootStr;
+    }
+
+    const bool isImmutableAsset = StartsWith(path, "/assets/");
+    if (isImmutableAsset) {
+        std::lock_guard<std::mutex> lock(staticCacheMutex);
+        auto cachedIt = assetCache.find(rawRootKey + "|" + path);
+        if (cachedIt != assetCache.end()) {
+            res.set_content(cachedIt->second.body, cachedIt->second.mime);
+            res.set_header("Cache-Control", "public, max-age=31536000, immutable");
+            res.set_header("X-Content-Type-Options", "nosniff");
+            res.set_header("X-Frame-Options", "DENY");
+            return;
+        }
+    }
+
+    fs::path file = root / PathFromUtf8(path.substr(1));
     if (!fs::exists(file, ec) || !fs::is_regular_file(file, ec)) {
         if (path.find('.') == std::string::npos) {
             file = root / L"index.html";
@@ -1030,11 +1083,8 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
         }
     }
 
-    fs::path canonicalRoot = fs::weakly_canonical(root, ec);
     fs::path canonicalFile = fs::weakly_canonical(file, ec);
-    std::string rootStr = ToLower(PathToUtf8(canonicalRoot));
     std::string fileStr = ToLower(PathToUtf8(canonicalFile));
-    if (!rootStr.empty() && rootStr.back() != '\\' && rootStr.back() != '/') rootStr.push_back('\\');
     if (fileStr.rfind(rootStr, 0) != 0) {
         res.status = 403;
         res.set_content("Forbidden", "text/plain; charset=utf-8");
@@ -1050,12 +1100,17 @@ void ServeStaticFile(const fs::path& root, const httplib::Request& req, httplib:
     std::ostringstream buffer;
     buffer << stream.rdbuf();
     std::string body = buffer.str();
+    std::string mime = MimeType(file);
     std::string ext = ToLower(PathToUtf8(file.extension()));
-    if (ext == ".html" || ext == ".htm") {
+    const bool isHtml = (ext == ".html" || ext == ".htm");
+    if (isHtml) {
         body = InjectTokenMeta(std::move(body), authToken);
+    } else if (isImmutableAsset && body.size() <= 8 * 1024 * 1024) {
+        std::lock_guard<std::mutex> lock(staticCacheMutex);
+        assetCache[rawRootKey + "|" + path] = CachedStaticAsset{body, mime};
     }
-    res.set_content(body, MimeType(file));
-    res.set_header("Cache-Control", "no-store");
+    res.set_content(body, mime);
+    res.set_header("Cache-Control", isImmutableAsset ? "public, max-age=31536000, immutable" : "no-store");
     res.set_header("X-Content-Type-Options", "nosniff");
     res.set_header("X-Frame-Options", "DENY");
 }
@@ -1930,7 +1985,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     }
 
     std::thread serverThread([&]() { server.listen_after_bind(); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(350));
+    server.wait_until_ready();
 
     DWORD chromePid = 0;
     HANDLE chromeProcess = nullptr;

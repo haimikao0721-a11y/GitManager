@@ -145,9 +145,19 @@ inline std::vector<std::string> Split(const std::string& value, char delim, size
 
 inline std::vector<std::string> SplitWhitespace(const std::string& value) {
     std::vector<std::string> out;
-    std::istringstream stream(value);
-    std::string part;
-    while (stream >> part) out.push_back(part);
+    size_t i = 0;
+    const size_t n = value.size();
+    while (i < n) {
+        while (i < n && (value[i] == ' ' || value[i] == '\t' || value[i] == '\r' || value[i] == '\n')) {
+            ++i;
+        }
+        if (i >= n) break;
+        size_t start = i;
+        while (i < n && value[i] != ' ' && value[i] != '\t' && value[i] != '\r' && value[i] != '\n') {
+            ++i;
+        }
+        out.emplace_back(value, start, i - start);
+    }
     return out;
 }
 

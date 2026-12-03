@@ -248,10 +248,17 @@ json TerminalAppearanceSettings::ToJson() const {
         {"fontSize", fontSize},
         {"lineHeight", lineHeight},
         {"opacity", opacity},
+        {"colorScheme", colorScheme},
         {"foreground", foreground},
         {"background", background},
         {"cursor", cursor},
         {"selectionBackground", selectionBackground},
+        {"ansiRed", ansiRed},
+        {"ansiGreen", ansiGreen},
+        {"ansiYellow", ansiYellow},
+        {"ansiBlue", ansiBlue},
+        {"ansiMagenta", ansiMagenta},
+        {"ansiCyan", ansiCyan},
         {"backgroundImage", backgroundImage},
     };
 }
@@ -263,16 +270,29 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.fontSize = SafeInt(value, "fontSize", 13);
     item.lineHeight = SafeDouble(value, "lineHeight", 1.2);
     item.opacity = SafeInt(value, "opacity", 100);
+    item.colorScheme = SafeString(value, "colorScheme", "");
     item.foreground = SafeString(value, "foreground", "");
     item.background = SafeString(value, "background", "");
     item.cursor = SafeString(value, "cursor", "");
     item.selectionBackground = SafeString(value, "selectionBackground", "");
+    item.ansiRed = SafeString(value, "ansiRed", "");
+    item.ansiGreen = SafeString(value, "ansiGreen", "");
+    item.ansiYellow = SafeString(value, "ansiYellow", "");
+    item.ansiBlue = SafeString(value, "ansiBlue", "");
+    item.ansiMagenta = SafeString(value, "ansiMagenta", "");
+    item.ansiCyan = SafeString(value, "ansiCyan", "");
     item.backgroundImage = SafeString(value, "backgroundImage", "");
     item.Normalize();
     return item;
 }
 
 void TerminalAppearanceSettings::Normalize() {
+    fontFamily.erase(std::remove_if(fontFamily.begin(), fontFamily.end(),
+                                    [](unsigned char ch) {
+                                        return ch == ';' || ch == '{' || ch == '}' ||
+                                               ch == '<' || ch == '>' || ch < 0x20;
+                                    }),
+                     fontFamily.end());
     fontFamily = Trim(fontFamily);
     if (fontFamily.empty()) {
         fontFamily = "'Cascadia Code', 'JetBrains Mono', Consolas, monospace";
@@ -283,10 +303,18 @@ void TerminalAppearanceSettings::Normalize() {
     lineHeight = std::max(1.0, std::min(2.0, lineHeight));
     lineHeight = std::round(lineHeight * 100.0) / 100.0;
     opacity = ClampInt(opacity, 0, 100);
+    colorScheme = ToLower(Trim(colorScheme));
+    if (colorScheme.size() > 48) colorScheme.resize(48);
     foreground = NormalizeHexColor(foreground);
     background = NormalizeHexColor(background);
     cursor = NormalizeHexColor(cursor);
     selectionBackground = NormalizeHexColor(selectionBackground);
+    ansiRed = NormalizeHexColor(ansiRed);
+    ansiGreen = NormalizeHexColor(ansiGreen);
+    ansiYellow = NormalizeHexColor(ansiYellow);
+    ansiBlue = NormalizeHexColor(ansiBlue);
+    ansiMagenta = NormalizeHexColor(ansiMagenta);
+    ansiCyan = NormalizeHexColor(ansiCyan);
     backgroundImage = Trim(backgroundImage);
     if (backgroundImage.size() > 2048) backgroundImage.resize(2048);
 }
