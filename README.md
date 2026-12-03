@@ -4,11 +4,20 @@
 
 > Windows 上的多仓库 Git 工作台：账号切换、提交与 Diff、分支图谱、内嵌终端和可定制外观。
 
-当前版本：**v0.1.0 Beta 3** · Windows 10/11 x64 · MIT License
+当前版本：**v0.1.1** · Windows 10/11 x64 · MIT License
 
 Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Git 账号、仓库扫描、提交工作台、分支历史、Diff/冲突处理和内嵌终端集中到一个窗口中，适合需要频繁在多个仓库和身份之间切换的开发者。
 
 项目由 C++ 本地核心和 React/TypeScript 界面组成，默认只监听 `127.0.0.1`，不依赖云端服务。
+
+## v0.1.1 更新亮点（对比 v0.1.0-beta.3）
+
+- **环境体检与一键配置向导**：新增本机 `Git` / `winget` / `GitHub CLI (gh)` / `OpenSSH` / 字体状态检测，支持终端一键运行安装指令，并提供 HTTPS (PAT) 与 SSH (Ed25519) 新手一键登录配置与全局 Git 默认项设置。
+- **实时文件监听与 SSE 自动推送**：后端通过 `ReadDirectoryChangesW` + `/repo/events` SSE 实时监听工作区修改、提交与分支切换并自动防抖刷新，不再依赖手动或切回窗口刷新。
+- **原生启动器与加载加速**：新增原生 `Git管理器.exe`（Edge `--app=` 免 PowerShell 秒级启动）、`std::shared_mutex` 并发 Git 读取、聚合工作区接口与前端懒加载分包。
+- **终端多色方案与字体渲染加固**：新增终端多色预设与 6 色 ANSI 调色板、字号安全限位 **`12–24px`**、字间距微调（`-2–4px`）、禁用连字干扰，以及不中断会话的「刷新重绘 / 重置显示」按钮。
+
+完整变更记录见 [更新记录](CHANGELOG.md)（英文见 [CHANGELOG.en.md](CHANGELOG.en.md)）。
 
 ## 主要功能
 
@@ -36,10 +45,10 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 ### 内嵌终端
 
-- 每个仓库独立终端标签，默认最多 4 个，可配置 1–8 个。
-- 基于 ConPTY + xterm.js，支持 `git`、`opencode`、`claude` 等交互式 TUI/CLI。
+- 每个仓库独立终端标签，默认最多 4 个，可配置 1–8 个；无仓库时也可打开“全局环境”终端执行配置命令。
+- 基于 ConPTY + xterm.js，支持 `git`、`opencode`、`claude` 等交互式 TUI/CLI，顶部提供不中断会话的「刷新重绘 / 重置显示」按钮。
 - 自动选择 PowerShell 7 → Windows PowerShell → cmd。
-- 终端外观全局生效：字体、12–48px 字号、行高、文字/背景/光标/选中颜色。
+- 终端外观全局生效：字体、12–24px 字号、行高、字间距（-2–4px）、多色方案与 ANSI 调色板、文字/背景/光标/选中颜色。
 - 终端背景不透明度独立可调，不跟随全局面板透明度或毛玻璃。
 - 关闭终端标签或应用时通过 Job Object 结束进程树。
 
@@ -69,17 +78,18 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 ## 下载与启动
 
-1. 下载并解压 `GitCore-v0.1.0-beta.3-win-x64.zip`。
-2. 双击解压目录中的 **`GitManager.cmd`**。
-3. 程序会启动本地核心，并打开 Edge 的 `Git管理器` 独立窗口。
+1. 下载并解压 `GitCore-v0.1.1-win-x64.zip`。
+2. 直接双击解压目录中的原生启动器 **`Git管理器.exe`**（或运行备用入口 `GitManager.cmd` / `start.ps1`）。
+3. 程序会快速拉起本地核心，并打开 Edge 的 `Git管理器` 独立窗口。
 
-本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会调用 `dist\start.ps1`。启动器不会额外拉起 `explorer.exe`，用于规避 `0xc0000142` 启动错误。如果快捷方式丢失，运行 `tools\pipeline\create_shortcut.ps1` 重建。
+本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会优先调用 `dist\Git管理器.exe`（找不到时回退 `dist\start.ps1`）。如果快捷方式丢失，运行 `tools\pipeline\create_shortcut.ps1` 重建。
 
 首次启动后：
 
-1. 在「设置 → 扫描目录」添加你的代码根目录。
-2. 扫描仓库，或在「仓库」页手动添加。
-3. 在「账户」页添加 Git 账号并设为默认账号。
+1. 若本机尚未安装 Git 或未配置账号，可直接点顶部「一键配置向导」安装环境与完成 GitHub 登录。
+2. 在「设置 → 扫描目录」添加你的代码根目录。
+3. 扫描仓库，或在「仓库」页手动添加。
+4. 在「账户」页添加 Git 账号并设为默认账号。
 
 ## 常用快捷键
 
@@ -166,7 +176,8 @@ release/              发布 ZIP（不提交 Git）
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [本地协议](docs/PROTOCOL.md)
-- [更新记录](CHANGELOG.md)
+- [更新记录（中文）](CHANGELOG.md)
+- [Changelog (English)](CHANGELOG.en.md)
 
 ## 数据位置
 
@@ -180,7 +191,7 @@ release/              发布 ZIP（不提交 Git）
 
 ## Beta 说明
 
-- 当前为 `0.1.0-beta.3`，建议在重要仓库上先确认提交/冲突操作流程。
+- 当前为 `0.1.1`，建议在重要仓库上先确认提交/冲突操作流程。
 - 动态网页壁纸需要目标网站允许被 iframe 嵌入。
 - 视频背景能否播放取决于浏览器支持的编码，推荐 MP4（H.264）或 WebM。
 - 目前仅支持 Windows；后续会继续完善快捷键自定义、稳定性和大仓库性能。

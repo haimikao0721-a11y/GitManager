@@ -1,15 +1,36 @@
-﻿# 更新记录
+﻿# 更新记录 / Changelog
 
-## Unreleased
+[English Changelog](CHANGELOG.en.md)
 
-### UI 修复
+## 0.1.1 - 2026-12-03
 
-- **背景位置生效**：覆盖/拉伸模式下改用平移加自动 overscan，解决图片比例与窗口接近时水平位置或垂直位置调整没有视觉效果的问题；移动到边缘会自动放大以避免露底。
-- **全屏模式**：新增 `F11` 进入/退出全屏，标题栏按钮和命令面板也可操作。
+对比上个版本（`0.1.0-beta.3`），`v0.1.1` 重点围绕**启动与底层加载加速、工作区文件实时监听、一键环境安装与账号登录向导、终端多色与字体渲染稳定性**做了全面升级：
 
-### 启动器
+### 新增功能（对比 v0.1.0-beta.3）
 
-- **ASCII 脚本名**：`启动.ps1` 改名为 `start.ps1`；桌面快捷方式重建后指向 `dist\start.ps1`，便携包内的 `GitManager.cmd` 也改用新文件名。
+- **环境体检、一键安装指令与新手引导向导**：
+  - 新增后端 `env.status`（支持刷新注册表 `PATH`，无需重启核心即可识别刚安装的工具）、`env.setupGit` 与 `env.quickSetupAccount` 接口，实时检查 `Git`、`winget`、`GitHub CLI (gh)`、`OpenSSH`、全局 Git 身份、`credential.helper`、Windows 凭据与等宽字体。
+  - 新增「环境检测与一键配置」向导与顶部轻量引导条：缺 Git 或未配置账号时提供一键跳转引导，支持 **HTTPS PAT 一键校验写入凭据并设为全局默认**、**SSH Ed25519 一键生成/写入 `~/.ssh/config` 与连通性测试**，以及 **一键配置 `credential.helper=manager` / `init.defaultBranch=main`**。
+  - 支持在内置终端中一键执行常用安装/登录命令（如 `winget` 安装 Git / `gh`、`gh auth login`、`ssh -T git@github.com`）与命令复制；无任何本地仓库时也可使用“全局环境”内置终端运行环境指令。
+- **工作区文件实时监听与 SSE 自动推送**：
+  - 新增基于 Windows `ReadDirectoryChangesW`（重叠 I/O、180ms 突发防抖、自动过滤 `.git/objects/` / `.git/*.lock` / `node_modules/` 噪音）的仓库变更监听器与 `GET /repo/events` SSE 推送通道。
+  - 工作区文件修改、提交或分支切换无需再等切回窗口才刷新，界面会自动实时同步最新状态与提交历史。
+- **终端多色预设与可定制 ANSI 调色板**：
+  - 外观页「终端外观」新增多套终端配色方案预设及 6 项 ANSI 基础语法色自定义（红/绿/黄/蓝/紫/青），并支持独立预览；终端会话默认启用 `CLICOLOR=1` 以更好呈现 CLI 彩色输出。
+- **终端显示刷新重绘与状态重置**：
+  - 终端顶部工具栏新增**「刷新重绘终端」**（强制清缓存重测字距、重对齐分屏尺寸并触发 ConPTY 画面重绘）与**「重置终端显示」**（清理异常 VT/Alt-Screen 残留而不中断 CLI 进程）。
+
+### 性能与架构优化（对比 v0.1.0-beta.3）
+
+- **原生 Win32 启动器（`Git管理器.exe`）**：升级 `launcher.cpp` 并正式随构建与发布包产出 `dist/Git管理器.exe`；接入 `/api/version` 探针、`20ms` 就绪轮询、无 `--user-data-dir` 的 Edge 优先 `--app=` 独立窗口启动，消除了 PowerShell 冷启耗时与黑框闪烁（保留 `start.ps1` 作为回退）。
+- **底层加载与渲染加速**：
+  - Git 只读操作改用按仓库读写锁（`std::shared_mutex`）并发执行；使用单进程 `git status --porcelain=v2 --branch -z` 合并状态与 `headOid` 查询；优化字符串切分与历史/详情缓存，并新增 `repo.workspaceBundle` 聚合接口与静态资源内存强缓存。
+  - 前端开启路由级 `React.lazy` 按需加载与 `manualChunks` 拆包、详情栏文件树懒加载与 LRU 缓存，以及聚焦防抖去重刷新。
+
+### 修复与界面打磨（对比 v0.1.0-beta.3）
+
+- **终端字号收口与字体字距稳定**：将终端全局字号区间收紧为 **`12px–24px`**，新增 **`字间距`（`-2px–4px`）** 微调与自定义字体栈自动等宽回退规范；禁用 `liga`/`calt` 连字干扰，修复隐藏容器挂载导致的 xterm `letter-spacing` 异常膨胀及分屏调整 ConPTY 尺寸错位问题。
+- **透明终端背景与视觉修复**：修复 `@xterm/xterm@6` 透明主题回退颜色问题、背景覆盖/拉伸模式位置调节自动 overscan 防露底、支持 `F11` 全局全屏切换，以及启动脚本规范化为 `start.ps1`。
 
 ## 0.1.0-beta.3 - 2026-12-01
 

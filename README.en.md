@@ -4,11 +4,20 @@
 
 > A Windows multi-repository Git workbench with account switching, commits and diffs, branch graphs, embedded terminals, and customizable appearance.
 
-Current version: **v0.1.0 Beta 3** · Windows 10/11 x64 · MIT License
+Current version: **v0.1.1** · Windows 10/11 x64 · MIT License
 
 Git Manager is a local-first Windows desktop Git tool. It brings multiple Git accounts, repository scanning, a commit workbench, branch history, diff/conflict resolution, and embedded terminals into one window. It is built for developers who frequently switch between repositories and identities.
 
 The app combines a C++ local core with a React/TypeScript UI. The core listens only on `127.0.0.1` and does not require a cloud service.
+
+## What's New in v0.1.1 (vs. v0.1.0-beta.3)
+
+- **Environment Doctor & One-Click Setup Wizard**: Detects local `Git`, `winget`, `GitHub CLI (gh)`, `OpenSSH`, global Git config, Windows credentials, and monospace terminal fonts; provides one-click terminal install presets (`Git.Git`, `GitHub.cli`, `gh auth login`, `ssh -T`) plus guided HTTPS (PAT) & SSH (Ed25519) onboarding.
+- **Real-Time Repository Watcher & SSE Push**: Background `ReadDirectoryChangesW` monitoring paired with an authenticated `/repo/events` SSE stream refreshes workspace changes, commits, and branch switches automatically.
+- **Native Win32 Launcher & Faster Loading**: Replaced PowerShell startup overhead with native `Git管理器.exe` (`/api/version` probe, 20ms polling, Edge-first `--app=` launch), concurrent per-repo Git reads, `repo.workspaceBundle`, and lazy-loaded UI chunks.
+- **Terminal Color Schemes & Font Rendering Stability**: Added preset terminal color schemes and 6 customizable ANSI syntax colors, bounded font sizes to **`12–24px`**, added **`Letter spacing` (`-2–4px`)** and ligature-free CSS, and added non-destructive **Refresh & Redraw** / **Reset State** actions.
+
+See [Changelog (English)](CHANGELOG.en.md) or [更新记录 (中文)](CHANGELOG.md) for full details.
 
 ## Key Features
 
@@ -36,10 +45,10 @@ The app combines a C++ local core with a React/TypeScript UI. The core listens o
 
 ### Embedded Terminals
 
-- Independent terminal tabs per repository, 4 by default and configurable from 1 to 8.
-- Built on ConPTY + xterm.js for `git`, `opencode`, `claude`, and other interactive TUI/CLI tools.
+- Independent terminal tabs per repository, 4 by default and configurable from 1 to 8; also supports a Global Env terminal when no repository is open.
+- Built on ConPTY + xterm.js for `git`, `opencode`, `claude`, and other interactive TUI/CLI tools, with non-destructive Refresh & Redraw / Reset State toolbar actions.
 - Automatic shell selection: PowerShell 7 → Windows PowerShell → cmd.
-- Global terminal appearance: font family, 12–48px size, line height, and text/background/cursor/selection colors.
+- Global terminal appearance: font family, 12–24px size, line height, letter spacing (-2–4px), preset color schemes, ANSI palette, and text/background/cursor/selection colors.
 - Independent terminal background opacity, separate from global panel opacity and glass blur.
 - Terminal process trees are cleaned up through Job Objects.
 
@@ -69,17 +78,18 @@ Supported links:
 
 ## Download and Launch
 
-1. Download and extract `GitCore-v0.1.0-beta.3-win-x64.zip`.
-2. Double-click **`GitManager.cmd`** in the extracted folder.
+1. Download and extract `GitCore-v0.1.1-win-x64.zip`.
+2. Double-click the native launcher **`Git管理器.exe`** in the extracted folder (or use the fallback `GitManager.cmd` / `start.ps1`).
 3. The launcher starts the local core and opens a standalone Edge `Git管理器` window.
 
-For local builds, the desktop shortcut `Git管理器` runs `dist\start.ps1`. The launcher avoids spawning `explorer.exe` to prevent `0xc0000142` startup errors. If the shortcut is missing, run `tools\pipeline\create_shortcut.ps1` to recreate it.
+For local builds, the desktop shortcut `Git管理器` targets `dist\Git管理器.exe` directly (falling back to `dist\start.ps1`). If the shortcut is missing, run `tools\pipeline\create_shortcut.ps1` to recreate it.
 
 On first launch:
 
-1. Add your code roots in Settings → Scan Roots.
-2. Scan repositories, or add one manually from the Repositories page.
-3. Add a Git account on the Accounts page and make it the default.
+1. If Git or an account is not configured yet, open the **Quick Setup Wizard** from the banner or Accounts page to install tools and sign in.
+2. Add your code roots in Settings → Scan Roots.
+3. Scan repositories, or add one manually from the Repositories page.
+4. Add a Git account on the Accounts page and make it the default.
 
 ## Shortcuts
 
@@ -167,7 +177,8 @@ More documentation:
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Local protocol](docs/PROTOCOL.md)
-- [Changelog](CHANGELOG.md)
+- [Changelog (English)](CHANGELOG.en.md)
+- [更新记录 (中文)](CHANGELOG.md)
 
 ## Data Location
 
@@ -181,7 +192,7 @@ Background media lives in its `appearance\` directory. If that location is not w
 
 ## Beta Notes
 
-- This is `0.1.0-beta.3`. Verify commit and conflict workflows on important repositories first.
+- This is `0.1.1`. Verify commit and conflict workflows on important repositories first.
 - Dynamic web wallpapers require the target site to allow iframe embedding.
 - Video playback depends on browser codec support; MP4 (H.264) or WebM are recommended.
 - Windows only for now. Custom shortcuts, stability, and large-repository performance will continue to improve.

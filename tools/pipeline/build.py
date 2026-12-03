@@ -110,7 +110,7 @@ def assemble(
         raise SystemExit(f"launcher not found: {source_launcher}")
 
     target_dist.mkdir(parents=True, exist_ok=True)
-    for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
+    for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
         target = target_dist / name
         if target.is_dir():
             shutil.rmtree(target)
@@ -120,7 +120,7 @@ def assemble(
     shutil.copy2(source_launcher, target_dist / "Git管理器.exe")
     shutil.copytree(source_web, target_dist / "web")
     shutil.copy2(ROOT / "start.ps1", target_dist / "start.ps1")
-    for name in ("README.md", "README.en.md", "VERSION", "CHANGELOG.md", "LICENSE"):
+    for name in ("README.md", "README.en.md", "VERSION", "CHANGELOG.md", "CHANGELOG.en.md", "LICENSE"):
         source = ROOT / name
         if source.exists():
             shutil.copy2(source, target_dist / name)
@@ -151,6 +151,7 @@ def package_release(dist_dir: Path = DIST, release_dir: Path = RELEASE) -> Path:
         "README.md",
         "README.en.md",
         "CHANGELOG.md",
+        "CHANGELOG.en.md",
         "VERSION",
         "LICENSE",
         "start.ps1",
