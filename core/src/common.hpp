@@ -233,6 +233,17 @@ inline fs::path PathFromUtf8(const std::string& path) {
     return fs::path(Utf8ToWide(path));
 }
 
+inline std::string NormalizeRepoKey(const std::string& path) {
+    std::error_code ec;
+    fs::path p = PathFromUtf8(Trim(path));
+    if (p.empty()) return {};
+    fs::path canonical = fs::weakly_canonical(p, ec);
+    std::string key = PathToUtf8(ec ? p : canonical);
+    std::replace(key.begin(), key.end(), '/', '\\');
+    while (key.size() > 3 && key.back() == '\\') key.pop_back();
+    return ToLower(std::move(key));
+}
+
 inline bool EnsureDirectory(const fs::path& path) {
     DWORD attributes = GetFileAttributesW(path.c_str());
     if (attributes != INVALID_FILE_ATTRIBUTES) {

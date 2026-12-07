@@ -34,6 +34,7 @@ export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
 export type AuthType = 'https' | 'ssh'
+export type AccountQuickMode = 'safe' | 'fast'
 
 export interface Account {
   id: string
@@ -48,6 +49,9 @@ export interface Account {
   note: string
   authType: AuthType
   isDefault: boolean
+  worktreeRoot?: string
+  branchPrefix?: string
+  quickMode?: AccountQuickMode
 }
 
 export interface ResolvedBackgroundMedia {
@@ -93,6 +97,7 @@ export interface AppConfig {
   version: number
   scanRoots: string[]
   accounts: Account[]
+  repoAccountBindings?: Record<string, string>
   settings: Settings
   updatedAt?: string
 }
@@ -164,6 +169,10 @@ export interface RepoInfo {
   userName: string
   userEmail: string
   identityMismatch: boolean
+  isWorktree?: boolean
+  quickMode?: AccountQuickMode
+  branchPrefix?: string
+  worktreeRoot?: string
 }
 
 export interface StatusFile {
@@ -246,6 +255,20 @@ export interface BranchesResult {
   current: string
   upstream?: string
   error?: string
+}
+
+export interface WorktreeInfo {
+  path: string
+  head: string
+  branch: string
+  detached: boolean
+  bare: boolean
+  locked: boolean
+  lockReason?: string
+  prunable: boolean
+  pruneReason?: string
+  isMain: boolean
+  isCurrent: boolean
 }
 
 export interface LaneRef {

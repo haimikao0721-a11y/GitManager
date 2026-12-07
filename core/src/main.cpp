@@ -470,6 +470,20 @@ json EnvQuickSetupAccountJson(const json& params) {
 }
 
 json Dispatch(const std::string& method, const json& params) {
+    auto bindRepoAccount = [&](const std::string& repoPath, const std::string& accountId) -> Config {
+        std::string key = NormalizeRepoKey(repoPath);
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (!key.empty()) {
+            if (accountId.empty()) {
+                g_config.repoAccountBindings.erase(key);
+            } else {
+                g_config.repoAccountBindings[key] = accountId;
+            }
+            SaveConfigLockedOrThrow();
+        }
+        return g_config;
+    };
+
     // system / config -------------------------------------------------
     if (method == "system.info") {
         return json{
@@ -586,15 +600,19 @@ json Dispatch(const std::string& method, const json& params) {
         json status;
         json branches;
         json stashes;
+        json worktrees;
         std::thread branchesThread([&]() { branches = RepoBranchesJson(path); });
         std::thread stashesThread([&]() { stashes = RepoStashesJson(path); });
+        std::thread worktreesThread([&]() { worktrees = RepoWorktreesJson(path); });
         status = RepoStatusJson(path);
         branchesThread.join();
         stashesThread.join();
+        worktreesThread.join();
         return json{
             {"status", std::move(status)},
             {"branches", std::move(branches)},
             {"stashes", std::move(stashes)},
+            {"worktrees", worktrees.value("worktrees", json::array())},
         };
     }
     if (method == "repo.diff") {
@@ -643,6 +661,59 @@ json Dispatch(const std::string& method, const json& params) {
         EnsureRepo(path);
         return RepoBranchesJson(path);
     }
+    if (method == "repo.worktrees") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoWorktreesJson(path);
+    }
+    if (method == "repo.worktreeAdd") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        Config snapshot = SnapshotConfig();
+        json res = WorktreeAddJson(path, params, snapshot);
+        std::string boundAcct = res.value("accountId", std::string{});
+        std::string createdPath = res.value("path", std::string{});
+        if (!createdPath.empty() && !boundAcct.empty()) {
+            Config updated = bindRepoAccount(createdPath, boundAcct);
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
+    if (method == "repo.worktreeRemove") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string targetPath = S(params, "targetPath");
+        json res = WorktreeRemoveJson(
+            path,
+            targetPath,
+            B(params, "force", false),
+            B(params, "deleteBranch", false),
+            S(params, "branchName"));
+        std::string removedPath = res.value("removedPath", targetPath);
+        if (!removedPath.empty()) {
+            Config updated = bindRepoAccount(removedPath, "");
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
+    if (method == "repo.worktreePrune") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return WorktreePruneJson(path);
+    }
+    if (method == "repo.splitPatchToWorktree") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        Config snapshot = SnapshotConfig();
+        json res = SplitPatchToWorktreeJson(path, params, snapshot);
+        std::string boundAcct = res.value("accountId", std::string{});
+        std::string createdPath = res.value("path", std::string{});
+        if (!createdPath.empty() && !boundAcct.empty()) {
+            Config updated = bindRepoAccount(createdPath, boundAcct);
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
     if (method == "repo.stashes") {
         std::string path = S(params, "path");
         EnsureRepo(path);
@@ -683,8 +754,11 @@ json Dispatch(const std::string& method, const json& params) {
                                                 "No available account. Create an account first."));
             }
         }
-        json result = SwitchRepoAccount(path, *account, S(params, "protocol", ""));
-        result["repo"] = RepoInfoJson(path, snapshot, false);
+        Account selected = *account;
+        json result = SwitchRepoAccount(path, selected, S(params, "protocol", ""));
+        Config updated = bindRepoAccount(path, selected.id);
+        result["repo"] = RepoInfoJson(path, updated, false);
+        result["config"] = updated.ToJson();
         return result;
     }
     if (method == "repo.fetch") {
@@ -1264,6 +1338,29 @@ int SelfTest() {
         }
     }
     if (watchOk) std::cout << "PASS RepoWatcher path classification\n";
+
+    Account acctSample = Account::FromJson(json{
+        {"id", "w1"},
+        {"name", "Work"},
+        {"worktreeRoot", "D:\\Worktrees"},
+        {"branchPrefix", "feat/"},
+        {"quickMode", "fast"},
+    });
+    Account acctFallback = Account::FromJson(json{{"id", "w2"}, {"quickMode", "unknown"}});
+    if (acctSample.worktreeRoot != "D:\\Worktrees" || acctSample.branchPrefix != "feat/" ||
+        acctSample.quickMode != "fast" || acctFallback.quickMode != "safe") {
+        std::cout << "FAIL Account workflow presets\n";
+        ++failures;
+    } else {
+        std::cout << "PASS Account workflow presets\n";
+    }
+
+    if (NormalizeRepoKey("C:/Users/Demo/Repo///") != "c:\\users\\demo\\repo") {
+        std::cout << "FAIL NormalizeRepoKey\n";
+        ++failures;
+    } else {
+        std::cout << "PASS NormalizeRepoKey\n";
+    }
 
     std::cout << (failures == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") << "\n";
     return failures == 0 ? 0 : 1;

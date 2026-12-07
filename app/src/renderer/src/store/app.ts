@@ -30,6 +30,7 @@ import type {
   Theme,
   ThemeCombo,
   ToastItem,
+  WorktreeInfo,
   WorkspaceTab
 } from '@/types/api'
 import {
@@ -128,6 +129,14 @@ interface ConflictUndoEntry {
   file: string
 }
 
+interface SplitChunkDraft {
+  repoPath: string
+  file: string
+  patch: string
+  hunkHeader: string
+  sourceStaged: boolean
+}
+
 interface RepoWorkspaceSnapshot {
   historyFilter: string
   inspectorFocus: InspectorFocus
@@ -139,6 +148,7 @@ interface RepoWorkspaceSnapshot {
   branches: Branch[]
   history: HistoryResult | null
   stashes: Stash[]
+  worktrees: WorktreeInfo[]
 }
 
 const OPEN_REPOS_STORAGE_KEY = 'gitmanager.openRepos.v1'
@@ -236,6 +246,9 @@ interface AppState {
   branches: Branch[]
   history: HistoryResult | null
   stashes: Stash[]
+  worktrees: WorktreeInfo[]
+  splitChunkDraft: SplitChunkDraft | null
+  worktreeDialogOpen: boolean
   lockIssue: RepoLockStatus | null
   pendingMutation: PendingMutation | null
   terminalTabs: TerminalTab[]
@@ -350,6 +363,34 @@ interface AppState {
   abortOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
   continueOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
   cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
+  addWorktree: (params: {
+    branch: string
+    baseRef?: string
+    targetPath?: string
+    createBranch?: boolean
+    accountId?: string
+    openAfter?: boolean
+  }) => Promise<string | null>
+  removeWorktree: (
+    targetPath: string,
+    opts?: { force?: boolean; deleteBranch?: boolean; branchName?: string }
+  ) => Promise<boolean>
+  pruneWorktrees: () => Promise<void>
+  openWorktreeWorkspace: (targetPath: string) => Promise<void>
+  openWorktreeTerminal: (targetPath: string) => Promise<void>
+  splitPatchToWorktree: (params: {
+    patch: string
+    sourceStaged?: boolean
+    removeFromSource?: boolean
+    branch: string
+    baseRef?: string
+    targetPath?: string
+    createBranch?: boolean
+    accountId?: string
+    openAfter?: boolean
+  }) => Promise<string | null>
+  setSplitChunkDraft: (draft: SplitChunkDraft | null) => void
+  setWorktreeDialogOpen: (open: boolean) => void
   resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   saveConflictResolution: (file: string, content: string) => Promise<boolean>
   undoConflictResolution: (file?: string) => Promise<boolean>
@@ -537,7 +578,8 @@ export const useAppStore = create<AppState>()((set, get) => {
         status: state.status,
         branches: state.branches,
         history: state.history,
-        stashes: state.stashes
+        stashes: state.stashes,
+        worktrees: state.worktrees
       }
     }
   }
@@ -566,6 +608,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     branches: [],
     history: null,
     stashes: [],
+    worktrees: [],
+    splitChunkDraft: null,
+    worktreeDialogOpen: false,
     lockIssue: null,
     pendingMutation: null,
     terminalTabs: [],
@@ -1159,6 +1204,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           status: cached.status,
           branches: cached.branches,
           stashes: cached.stashes,
+          worktrees: cached.worktrees ?? [],
           history: cached.history,
           lockIssue: null,
           pendingMutation: null
@@ -1180,6 +1226,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         status: null,
         branches: [],
         stashes: [],
+        worktrees: [],
         history: null,
         lockIssue: null,
         pendingMutation: null
@@ -1273,14 +1320,16 @@ export const useAppStore = create<AppState>()((set, get) => {
               status: RepoStatus
               branches: { branches: Branch[] }
               stashes: StashesResult
+              worktrees?: WorktreeInfo[]
             }>('repo.workspaceBundle', { path })
             if (get().selectedRepoPath !== path) return
 
-            const { status, branches: branchesResult, stashes: stashesResult } = bundle
+            const { status, branches: branchesResult, stashes: stashesResult, worktrees } = bundle
             set((state) => ({
               status,
               branches: branchesResult.branches,
               stashes: stashesResult.stashes,
+              worktrees: worktrees ?? [],
               conflictUndoStack: status.operation ? state.conflictUndoStack : []
             }))
 
@@ -1391,7 +1440,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!path) return false
       setLoading('mutation', true)
       try {
-        await call('repo.switchAccount', { path, accountId, protocol })
+        const res = await call<{ config?: AppConfig }>('repo.switchAccount', { path, accountId, protocol })
+        if (res?.config) {
+          set({ config: res.config })
+        }
         get().toast('success', tStatic('accountSwitched'))
         await refreshSelectedInfo()
         await get().refreshRepo()
@@ -1519,6 +1571,146 @@ export const useAppStore = create<AppState>()((set, get) => {
         tStatic('checkedOutTarget', { target }),
         { history: get().activePage === 'workspace' }
       )
+    },
+
+    setSplitChunkDraft: (draft) => set({ splitChunkDraft: draft }),
+    setWorktreeDialogOpen: (open) => set({ worktreeDialogOpen: open }),
+
+    openWorktreeWorkspace: async (targetPath) => {
+      if (!targetPath) return
+      const exists = get().repos.some(
+        (item) => item.path.toLowerCase() === targetPath.toLowerCase()
+      )
+      if (!exists) {
+        try {
+          const info = await call<RepoInfo>('repo.info', { path: targetPath, includeStatus: false })
+          set((state) => ({
+            repos: [...state.repos.filter((r) => r.path.toLowerCase() !== info.path.toLowerCase()), info]
+          }))
+        } catch {
+          await get().refreshReposLight()
+        }
+      }
+      await get().selectRepo(targetPath)
+      set({ activePage: 'workspace' })
+    },
+
+    openWorktreeTerminal: async (targetPath) => {
+      if (!targetPath) return
+      await get().openWorktreeWorkspace(targetPath)
+      set({ activePage: 'terminal' })
+    },
+
+    addWorktree: async (params) => {
+      const path = requireRepo()
+      if (!path) return null
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          path: string
+          branch: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+        }>('repo.worktreeAdd', { path, ...params })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        get().toast('success', tStatic('worktreeCreatedSuccess', { branch: res.branch || params.branch }))
+        await get().refreshRepo({ history: false })
+        if (params.openAfter && res.path) {
+          await get().openWorktreeWorkspace(res.path)
+        }
+        return res.path || null
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('newWorktreeBtn') }))
+        return null
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    removeWorktree: async (targetPath, opts) => {
+      const path = requireRepo()
+      if (!path) return false
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          removedPath?: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+          branchWarning?: string
+        }>('repo.worktreeRemove', {
+          path,
+          targetPath,
+          force: opts?.force ?? false,
+          deleteBranch: opts?.deleteBranch ?? false,
+          branchName: opts?.branchName ?? ''
+        })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        if (get().openRepoPaths.some((p) => p.toLowerCase() === targetPath.toLowerCase())) {
+          await get().closeRepoTab(targetPath)
+        }
+        set((state) => ({
+          repos: state.repos.filter((r) => r.path.toLowerCase() !== targetPath.toLowerCase())
+        }))
+        get().toast('success', tStatic('worktreeRemovedSuccess'), res.branchWarning || undefined)
+        await get().refreshRepo({ history: false })
+        return true
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('worktreeRemoveBtn') }))
+        return false
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    pruneWorktrees: async () => {
+      const path = requireRepo()
+      if (!path) return
+      setLoading('mutation', true)
+      try {
+        const res = await call<{ worktrees?: WorktreeInfo[] }>('repo.worktreePrune', { path })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        get().toast('success', tStatic('worktreePruned'))
+        await get().refreshRepo({ history: false })
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('worktreePruneBtn') }))
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    splitPatchToWorktree: async (params) => {
+      const path = requireRepo()
+      if (!path) return null
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          path: string
+          branch: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+          sourceWarning?: string
+        }>('repo.splitPatchToWorktree', { path, ...params })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        set({ splitChunkDraft: null })
+        if (res.sourceWarning) {
+          get().toast('info', tStatic('splitHunkSourceWarn', { msg: res.sourceWarning }))
+        } else {
+          get().toast('success', tStatic('splitHunkSuccess', { branch: res.branch || params.branch }))
+        }
+        await get().refreshRepo({ history: false })
+        if (params.openAfter && res.path) {
+          await get().openWorktreeWorkspace(res.path)
+        }
+        return res.path || null
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('newWorktreeBtn') }))
+        return null
+      } finally {
+        setLoading('mutation', false)
+      }
     },
 
     mergeBranch: async (target, noFf = false) => {

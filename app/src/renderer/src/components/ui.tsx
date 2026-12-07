@@ -274,11 +274,11 @@ export function Dialog({
         <DialogPrimitive.Content
           style={{ boxShadow: 'var(--shadow-lg)' }}
           className={cn(
-            'glass-surface fixed left-1/2 top-1/2 z-[90] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-5',
+            "glass-surface fixed left-1/2 top-1/2 z-[90] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-5 has-[[data-diff-fullscreen='true']]:flex has-[[data-diff-fullscreen='true']]:!h-[calc(100vh-1.5rem)] has-[[data-diff-fullscreen='true']]:!max-h-[calc(100vh-1.5rem)] has-[[data-diff-fullscreen='true']]:!w-[calc(100vw-1.5rem)] has-[[data-diff-fullscreen='true']]:!max-w-[calc(100vw-1.5rem)] has-[[data-diff-fullscreen='true']]:flex-col",
             width
           )}
         >
-          <div className="mb-4 pr-7">
+          <div className="mb-4 shrink-0 pr-7">
             <DialogPrimitive.Title className="text-[15px] font-semibold text-[var(--text-strong)]">
               {title}
             </DialogPrimitive.Title>
@@ -288,7 +288,9 @@ export function Dialog({
               </DialogPrimitive.Description>
             ) : null}
           </div>
-          <div className="space-y-3.5">{children}</div>
+          <div className="space-y-3.5 has-[[data-diff-fullscreen='true']]:flex has-[[data-diff-fullscreen='true']]:min-h-0 has-[[data-diff-fullscreen='true']]:flex-1 has-[[data-diff-fullscreen='true']]:flex-col">
+            {children}
+          </div>
           {footer ? <div className="mt-5 flex justify-end gap-2">{footer}</div> : null}
           <DialogPrimitive.Close asChild>
             <button

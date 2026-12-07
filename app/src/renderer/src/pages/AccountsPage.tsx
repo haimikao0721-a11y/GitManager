@@ -30,7 +30,10 @@ function emptyAccount(configAccounts: number): Account {
     defaultOwner: '',
     note: '',
     authType: 'https',
-    isDefault: configAccounts === 0
+    isDefault: configAccounts === 0,
+    worktreeRoot: '',
+    branchPrefix: '',
+    quickMode: 'safe'
   }
 }
 
@@ -147,6 +150,14 @@ export function AccountsPage() {
                     <Badge variant={account.authType === 'ssh' ? 'success' : 'outline'}>
                       {account.authType === 'ssh' ? 'SSH' : 'HTTPS'}
                     </Badge>
+                    <Badge variant={account.quickMode === 'fast' ? 'accent' : 'muted'}>
+                      {account.quickMode === 'fast' ? t('quickModeFast') : t('quickModeSafe')}
+                    </Badge>
+                    {account.branchPrefix ? (
+                      <Badge variant="outline" className="code-font">
+                        {account.branchPrefix}
+                      </Badge>
+                    ) : null}
                   </div>
                   <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[var(--muted)]">
                     <span className="truncate">{account.githubUser || t('noGithubUser')}</span>
@@ -295,6 +306,55 @@ export function AccountsPage() {
                 className="code-font"
               />
             </Field>
+
+            <div className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
+              <div className="text-[11px] font-medium text-[var(--muted)]">{t('workflowPresetHint')}</div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label={t('branchPrefixLabel')}>
+                  <Input
+                    value={editing.branchPrefix ?? ''}
+                    onChange={(event) => setEditing({ ...editing, branchPrefix: event.target.value })}
+                    placeholder={t('branchPrefixPlaceholder')}
+                    className="code-font"
+                  />
+                </Field>
+                <Field label={t('worktreeRootLabel')}>
+                  <Input
+                    value={editing.worktreeRoot ?? ''}
+                    onChange={(event) => setEditing({ ...editing, worktreeRoot: event.target.value })}
+                    placeholder={t('worktreeRootPlaceholder')}
+                    className="code-font"
+                  />
+                </Field>
+              </div>
+              <Field label={t('quickModeLabel')}>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(['safe', 'fast'] as const).map((mode) => {
+                    const active = (editing.quickMode ?? 'safe') === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setEditing({ ...editing, quickMode: mode })}
+                        className={cn(
+                          'focus-ring rounded-md border px-3 py-2 text-left transition-colors',
+                          active
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                            : 'border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] hover:border-[var(--border-strong)]'
+                        )}
+                      >
+                        <div className="text-xs font-semibold">
+                          {mode === 'fast' ? t('quickModeFast') : t('quickModeSafe')}
+                        </div>
+                        <div className="mt-0.5 text-[11px] opacity-80">
+                          {mode === 'fast' ? t('quickModeFastDesc') : t('quickModeSafeDesc')}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </Field>
+            </div>
 
             <Field label={t('noteLabel')}>
               <Textarea

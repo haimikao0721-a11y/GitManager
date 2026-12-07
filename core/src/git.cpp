@@ -266,8 +266,6 @@ std::vector<std::string> SplitLines(const std::string& text) {
     return lines;
 }
 
-namespace {
-
 fs::path GitDirForRepo(const std::string& repoPath) {
     fs::path repo = PathFromUtf8(repoPath);
     fs::path dotGit = repo / L".git";
@@ -284,6 +282,14 @@ fs::path GitDirForRepo(const std::string& repoPath) {
     }
     return {};
 }
+
+bool IsLinkedWorktree(const std::string& path) {
+    std::error_code ec;
+    fs::path dotGit = PathFromUtf8(path) / L".git";
+    return fs::is_regular_file(dotGit, ec);
+}
+
+namespace {
 
 bool IsLockFileHeld(const fs::path& lock) {
     HANDLE handle = CreateFileW(lock.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
@@ -657,6 +663,10 @@ json RepoInfoJson(const std::string& path, const Config& config, bool includeSta
         {"dirty", false},
         {"ahead", 0},
         {"behind", 0},
+        {"isWorktree", IsLinkedWorktree(path)},
+        {"quickMode", "safe"},
+        {"branchPrefix", ""},
+        {"worktreeRoot", ""},
     };
 
     // Single git config invocation to retrieve all remotes, user.name, user.email,
@@ -702,6 +712,10 @@ json RepoInfoJson(const std::string& path, const Config& config, bool includeSta
     if (remoteName.empty() && !remoteOrder.empty()) remoteName = remoteOrder.front();
     info["remoteName"] = remoteName;
     const Account* matchedAccount = nullptr;
+    auto boundIt = config.repoAccountBindings.find(NormalizeRepoKey(path));
+    if (boundIt != config.repoAccountBindings.end()) {
+        matchedAccount = config.FindAccount(boundIt->second);
+    }
 
     if (!remoteName.empty()) {
         std::string remoteUrl = remoteUrls[remoteName];
@@ -717,13 +731,18 @@ json RepoInfoJson(const std::string& path, const Config& config, bool includeSta
             info["owner"] = remote.owner;
             info["repo"] = remote.repo;
             info["isGitHub"] = remote.isGitHub;
-            const Account* account = FindAccountForRemote(config, remote);
-            if (account) {
-                matchedAccount = account;
-                info["accountId"] = account->id;
-                info["accountName"] = account->name;
+            if (!matchedAccount) {
+                matchedAccount = FindAccountForRemote(config, remote);
             }
         }
+    }
+
+    if (matchedAccount) {
+        info["accountId"] = matchedAccount->id;
+        info["accountName"] = matchedAccount->name;
+        info["quickMode"] = matchedAccount->quickMode == "fast" ? "fast" : "safe";
+        info["branchPrefix"] = matchedAccount->branchPrefix;
+        info["worktreeRoot"] = matchedAccount->worktreeRoot;
     }
 
     info["userName"] = userName;
@@ -1459,7 +1478,8 @@ json ApplyPatchJson(const std::string& path, const std::string& patch, bool cach
     std::vector<fs::path> dirs;
     dirs.push_back(fs::temp_directory_path(ec));
     dirs.push_back(fs::current_path(ec));
-    dirs.push_back(PathFromUtf8(path) / L".git");
+    fs::path repoGitDir = GitDirForRepo(path);
+    if (!repoGitDir.empty()) dirs.push_back(repoGitDir);
     fs::path patchPath;
     for (const auto& dir : dirs) {
         if (dir.empty()) continue;
@@ -1863,19 +1883,28 @@ json SwitchRepoAccount(const std::string& path, const Account& account,
                                         "Failed to update remote URL: " + setUrl.Text()));
     }
 
-    if (!account.EffectiveGitName().empty()) {
-        auto nameResult = RunGit(path, {"config", "user.name", account.EffectiveGitName()}, false, 15000);
-        if (!nameResult.ok) {
-            throw std::runtime_error(UiText("设置 user.name 失败：" + nameResult.Text(),
-                                            "Failed to set user.name: " + nameResult.Text()));
+    bool linkedWt = IsLinkedWorktree(path);
+    if (linkedWt) {
+        RunGit(path, {"config", "extensions.worktreeConfig", "true"}, false, 15000);
+    }
+
+    auto setCfg = [&](const std::string& key, const std::string& val, const char* label) {
+        std::vector<std::string> args = {"config"};
+        if (linkedWt) args.push_back("--worktree");
+        args.push_back(key);
+        args.push_back(val);
+        auto res = RunGit(path, args, false, 15000);
+        if (!res.ok) {
+            throw std::runtime_error(UiText(std::string("设置 ") + label + " 失败：" + res.Text(),
+                                            std::string("Failed to set ") + label + ": " + res.Text()));
         }
+    };
+
+    if (!account.EffectiveGitName().empty()) {
+        setCfg("user.name", account.EffectiveGitName(), "user.name");
     }
     if (!account.email.empty()) {
-        auto emailResult = RunGit(path, {"config", "user.email", account.email}, false, 15000);
-        if (!emailResult.ok) {
-            throw std::runtime_error(UiText("设置 user.email 失败：" + emailResult.Text(),
-                                            "Failed to set user.email: " + emailResult.Text()));
-        }
+        setCfg("user.email", account.email, "user.email");
     }
 
     return json{
@@ -1888,7 +1917,280 @@ json SwitchRepoAccount(const std::string& path, const Account& account,
         {"accountName", account.name},
         {"gitName", account.EffectiveGitName()},
         {"email", account.email},
+        {"isWorktree", linkedWt},
     };
+}
+
+namespace {
+
+std::string SanitizeWorktreeSlug(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' ||
+            ch == '"' || ch == '<' || ch == '>' || ch == '|' || ch == ' ') {
+            out.push_back('-');
+        } else {
+            out.push_back(static_cast<char>(ch));
+        }
+    }
+    while (!out.empty() && (out.front() == '-' || out.front() == '.')) out.erase(out.begin());
+    while (!out.empty() && (out.back() == '-' || out.back() == '.')) out.pop_back();
+    if (out.empty()) out = "branch";
+    return out;
+}
+
+fs::path ResolveWorktreeBaseDir(const std::string& repoPath) {
+    // If called from a linked worktree, place sibling worktrees alongside the main repository root.
+    auto list = RunGitRead(repoPath, {"worktree", "list", "--porcelain"}, 15000);
+    if (list.ok) {
+        for (const auto& line : SplitLines(list.output)) {
+            if (StartsWith(line, "worktree ")) {
+                std::string mainPath = Trim(line.substr(9));
+                if (!mainPath.empty()) return PathFromUtf8(mainPath);
+            }
+        }
+    }
+    return PathFromUtf8(repoPath);
+}
+
+std::string SuggestWorktreePath(const std::string& repoPath, const std::string& branch,
+                                const Account* account) {
+    fs::path mainRepo = ResolveWorktreeBaseDir(repoPath);
+    std::string repoName = PathToUtf8(mainRepo.filename());
+    if (repoName.empty()) repoName = "repo";
+    std::string slug = SanitizeWorktreeSlug(branch);
+
+    std::error_code ec;
+    fs::path baseParent;
+    if (account && !Trim(account->worktreeRoot).empty()) {
+        baseParent = PathFromUtf8(Trim(account->worktreeRoot));
+    } else {
+        baseParent = mainRepo.parent_path();
+        if (baseParent.empty()) baseParent = mainRepo;
+    }
+
+    auto candidateFor = [&](int suffix) -> fs::path {
+        std::string folder = (account && !Trim(account->worktreeRoot).empty())
+                                 ? (repoName + "-" + slug)
+                                 : (repoName + ".wt-" + slug);
+        if (suffix > 1) folder += "-" + std::to_string(suffix);
+        return baseParent / PathFromUtf8(folder);
+    };
+
+    fs::path chosen = candidateFor(1);
+    for (int n = 2; n < 50 && fs::exists(chosen, ec); ++n) {
+        chosen = candidateFor(n);
+    }
+    return PathToUtf8(chosen);
+}
+
+}  // namespace
+
+json RepoWorktreesJson(const std::string& path) {
+    auto res = RunGitRead(path, {"worktree", "list", "--porcelain"}, 15000);
+    json items = json::array();
+    if (!res.ok) return json{{"worktrees", items}, {"error", res.Text()}};
+
+    const std::string currentKey = NormalizeRepoKey(path);
+    json cur = json::object();
+    bool hasCur = false;
+    int index = 0;
+
+    auto flushCur = [&]() {
+        if (!hasCur) return;
+        std::string wtPath = cur.value("path", "");
+        std::replace(wtPath.begin(), wtPath.end(), '/', '\\');
+        cur["path"] = wtPath;
+        cur["isMain"] = (index == 0);
+        cur["isCurrent"] = (!wtPath.empty() && NormalizeRepoKey(wtPath) == currentKey);
+        if (!cur.contains("head")) cur["head"] = "";
+        if (!cur.contains("branch")) cur["branch"] = "";
+        if (!cur.contains("detached")) cur["detached"] = false;
+        if (!cur.contains("bare")) cur["bare"] = false;
+        if (!cur.contains("locked")) cur["locked"] = false;
+        if (!cur.contains("lockReason")) cur["lockReason"] = "";
+        if (!cur.contains("prunable")) cur["prunable"] = false;
+        if (!cur.contains("pruneReason")) cur["pruneReason"] = "";
+        items.push_back(cur);
+        ++index;
+        cur = json::object();
+        hasCur = false;
+    };
+
+    for (const auto& rawLine : SplitLines(res.output)) {
+        std::string line = Trim(rawLine);
+        if (line.empty()) {
+            flushCur();
+            continue;
+        }
+        if (StartsWith(line, "worktree ")) {
+            flushCur();
+            hasCur = true;
+            cur["path"] = Trim(line.substr(9));
+        } else if (StartsWith(line, "HEAD ")) {
+            std::string sha = Trim(line.substr(5));
+            cur["head"] = sha.size() > 7 ? sha.substr(0, 7) : sha;
+        } else if (StartsWith(line, "branch ")) {
+            std::string ref = Trim(line.substr(7));
+            if (StartsWith(ref, "refs/heads/")) ref = ref.substr(11);
+            cur["branch"] = ref;
+        } else if (line == "detached") {
+            cur["detached"] = true;
+        } else if (line == "bare") {
+            cur["bare"] = true;
+        } else if (line == "locked" || StartsWith(line, "locked ")) {
+            cur["locked"] = true;
+            cur["lockReason"] = line.size() > 7 ? Trim(line.substr(7)) : "";
+        } else if (line == "prunable" || StartsWith(line, "prunable ")) {
+            cur["prunable"] = true;
+            cur["pruneReason"] = line.size() > 9 ? Trim(line.substr(9)) : "";
+        }
+    }
+    flushCur();
+
+    return json{{"worktrees", items}};
+}
+
+json WorktreeAddJson(const std::string& path, const json& params, const Config& config) {
+    std::string branch = Trim(params.value("branch", std::string{}));
+    std::string baseRef = Trim(params.value("baseRef", std::string{}));
+    std::string targetPath = Trim(params.value("targetPath", std::string{}));
+    std::string accountId = Trim(params.value("accountId", std::string{}));
+    bool createBranch = params.value("createBranch", true);
+
+    if (branch.empty()) {
+        throw std::runtime_error(UiText("请输入分支名称。", "Branch name is required."));
+    }
+
+    const Account* account = accountId.empty() ? nullptr : config.FindAccount(accountId);
+    if (targetPath.empty()) {
+        targetPath = SuggestWorktreePath(path, branch, account);
+    }
+
+    fs::path targetFs = PathFromUtf8(targetPath);
+    if (!targetFs.parent_path().empty()) {
+        EnsureDirectory(targetFs.parent_path());
+    }
+
+    std::vector<std::string> args = {"worktree", "add"};
+    if (createBranch) {
+        args.push_back("-b");
+        args.push_back(branch);
+        args.push_back(targetPath);
+        if (!baseRef.empty()) args.push_back(baseRef);
+    } else {
+        args.push_back(targetPath);
+        args.push_back(branch);
+    }
+
+    auto res = RunGit(path, args, false, 60000);
+    if (!res.ok) throw std::runtime_error(res.Text());
+
+    std::string createdPath = PathToUtf8(targetFs);
+    std::replace(createdPath.begin(), createdPath.end(), '/', '\\');
+
+    if (account) {
+        RunGit(createdPath, {"config", "extensions.worktreeConfig", "true"}, false, 15000);
+        if (!account->EffectiveGitName().empty()) {
+            RunGit(createdPath, {"config", "--worktree", "user.name", account->EffectiveGitName()},
+                   false, 15000);
+        }
+        if (!account->email.empty()) {
+            RunGit(createdPath, {"config", "--worktree", "user.email", account->email},
+                   false, 15000);
+        }
+    }
+
+    json list = RepoWorktreesJson(path);
+    return json{
+        {"ok", true},
+        {"path", createdPath},
+        {"branch", branch},
+        {"accountId", account ? account->id : ""},
+        {"output", res.Text()},
+        {"worktrees", list["worktrees"]},
+    };
+}
+
+json WorktreeRemoveJson(const std::string& path, const std::string& targetPath, bool force,
+                        bool deleteBranch, const std::string& branchName) {
+    std::string target = Trim(targetPath);
+    if (target.empty()) {
+        throw std::runtime_error(UiText("缺少 Worktree 路径。", "Missing worktree path."));
+    }
+    std::vector<std::string> args = {"worktree", "remove"};
+    if (force) args.push_back("--force");
+    args.push_back(target);
+
+    auto res = RunGit(path, args, false, 60000);
+    if (!res.ok) throw std::runtime_error(res.Text());
+
+    std::string extraOutput;
+    if (deleteBranch && !Trim(branchName).empty()) {
+        auto delRes = RunGit(path, {"branch", force ? "-D" : "-d", Trim(branchName)}, false, 15000);
+        if (!delRes.ok) {
+            extraOutput = delRes.Text();
+        }
+    }
+
+    json list = RepoWorktreesJson(path);
+    return json{
+        {"ok", true},
+        {"removedPath", target},
+        {"output", res.Text()},
+        {"branchWarning", extraOutput},
+        {"worktrees", list["worktrees"]},
+    };
+}
+
+json WorktreePruneJson(const std::string& path) {
+    auto res = RunGit(path, {"worktree", "prune"}, false, 30000);
+    if (!res.ok) throw std::runtime_error(res.Text());
+    json list = RepoWorktreesJson(path);
+    return json{{"ok", true}, {"output", res.Text()}, {"worktrees", list["worktrees"]}};
+}
+
+json SplitPatchToWorktreeJson(const std::string& path, const json& params, const Config& config) {
+    std::string patch = params.value("patch", std::string{});
+    bool sourceStaged = params.value("sourceStaged", false);
+    bool removeFromSource = params.value("removeFromSource", true);
+    if (Trim(patch).empty()) {
+        throw std::runtime_error(UiText("补丁内容为空。", "Patch content is empty."));
+    }
+
+    json wtCreated = WorktreeAddJson(path, params, config);
+    std::string createdPath = wtCreated.value("path", std::string{});
+    std::string branch = wtCreated.value("branch", std::string{});
+
+    try {
+        ApplyPatchJson(createdPath, patch, false, false);
+    } catch (const std::exception& exc) {
+        // Roll back empty worktree if patch failed to apply cleanly.
+        RunGit(path, {"worktree", "remove", "--force", createdPath}, false, 30000);
+        if (params.value("createBranch", true) && !branch.empty()) {
+            RunGit(path, {"branch", "-D", branch}, false, 15000);
+        }
+        throw std::runtime_error(
+            UiText("未能将代码块应用到新工作树：" + std::string(exc.what()),
+                   "Failed to apply chunk to new worktree: " + std::string(exc.what())));
+    }
+
+    std::string sourceWarn;
+    if (removeFromSource) {
+        try {
+            if (sourceStaged) {
+                ApplyPatchJson(path, patch, true, true);
+            }
+            ApplyPatchJson(path, patch, false, true);
+        } catch (const std::exception& exc) {
+            sourceWarn = exc.what();
+        }
+    }
+
+    wtCreated["sourceWarning"] = sourceWarn;
+    wtCreated["worktrees"] = RepoWorktreesJson(path)["worktrees"];
+    return wtCreated;
 }
 
 json RepoRemotesJson(const std::string& path) {

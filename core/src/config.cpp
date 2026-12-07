@@ -97,6 +97,9 @@ json Account::ToJson() const {
         {"note", note},
         {"authType", authType},
         {"isDefault", isDefault},
+        {"worktreeRoot", worktreeRoot},
+        {"branchPrefix", branchPrefix},
+        {"quickMode", quickMode == "fast" ? "fast" : "safe"},
     };
 }
 
@@ -114,6 +117,9 @@ Account Account::FromJson(const json& value) {
     account.note = SafeString(value, "note");
     account.authType = NormalizeAuthType(SafeString(value, "authType", "https"));
     account.isDefault = SafeBool(value, "isDefault", false);
+    account.worktreeRoot = SafeString(value, "worktreeRoot");
+    account.branchPrefix = SafeString(value, "branchPrefix");
+    account.quickMode = SafeString(value, "quickMode", "safe") == "fast" ? "fast" : "safe";
     return account;
 }
 
@@ -398,10 +404,15 @@ json Config::ToJson() const {
     for (const auto& account : accounts) accountsJson.push_back(account.ToJson());
     json rootsJson = json::array();
     for (const auto& root : scanRoots) rootsJson.push_back(root);
+    json bindingsJson = json::object();
+    for (const auto& [repoKey, accountId] : repoAccountBindings) {
+        if (!repoKey.empty() && !accountId.empty()) bindingsJson[repoKey] = accountId;
+    }
     return json{
         {"version", version},
         {"scanRoots", rootsJson},
         {"accounts", accountsJson},
+        {"repoAccountBindings", bindingsJson},
         {"settings", settings.ToJson()},
         {"updatedAt", IsoNow()},
     };
@@ -421,6 +432,16 @@ Config Config::FromJson(const json& value) {
     if (value.is_object() && value.contains("accounts") && value["accounts"].is_array()) {
         for (const auto& item : value["accounts"]) {
             if (item.is_object()) config.accounts.push_back(Account::FromJson(item));
+        }
+    }
+    if (value.is_object() && value.contains("repoAccountBindings") &&
+        value["repoAccountBindings"].is_object()) {
+        for (const auto& [k, v] : value["repoAccountBindings"].items()) {
+            if (v.is_string()) {
+                std::string key = NormalizeRepoKey(k);
+                std::string acct = Trim(v.get<std::string>());
+                if (!key.empty() && !acct.empty()) config.repoAccountBindings[key] = acct;
+            }
         }
     }
     if (value.is_object() && value.contains("settings") && value["settings"].is_object()) {

@@ -17,6 +17,9 @@ struct Account {
     std::string note;
     std::string authType = "https";
     bool isDefault = false;
+    std::string worktreeRoot;
+    std::string branchPrefix;
+    std::string quickMode = "safe";
 
     json ToJson() const;
     static Account FromJson(const json& value);
@@ -103,6 +106,7 @@ struct Config {
     int version = 2;
     std::vector<std::string> scanRoots;
     std::vector<Account> accounts;
+    std::unordered_map<std::string, std::string> repoAccountBindings;
     Settings settings;
 
     json ToJson() const;

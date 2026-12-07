@@ -35,6 +35,8 @@ GitResult RunGitRead(const std::string& repoPath, const std::vector<std::string>
 GitResult RunGitGlobal(const std::vector<std::string>& args, int timeoutMs = 30000);
 std::string ReadHeadBranch(const std::string& path, bool* detached = nullptr);
 bool IsIndexLockError(const std::string& output);
+bool IsLinkedWorktree(const std::string& path);
+fs::path GitDirForRepo(const std::string& repoPath);
 json RepoLockStatusJson(const std::string& path);
 json ClearRepoLockJson(const std::string& path, bool force);
 std::vector<std::string> SplitLines(const std::string& text);
@@ -51,6 +53,12 @@ json RepoConflictInspectJson(const std::string& path, const std::string& file);
 json SaveConflictResolutionJson(const std::string& path, const std::string& file, const std::string& content);
 json ApplyPatchJson(const std::string& path, const std::string& patch, bool cached, bool reverse);
 json RepoBranchesJson(const std::string& path);
+json RepoWorktreesJson(const std::string& path);
+json WorktreeAddJson(const std::string& path, const json& params, const Config& config);
+json WorktreeRemoveJson(const std::string& path, const std::string& targetPath, bool force,
+                        bool deleteBranch, const std::string& branchName);
+json WorktreePruneJson(const std::string& path);
+json SplitPatchToWorktreeJson(const std::string& path, const json& params, const Config& config);
 json RepoStashesJson(const std::string& path);
 json RepoStashDiffJson(const std::string& path, int index);
 json RepoHistoryJson(const std::string& path, const std::string& filter, int limit);
