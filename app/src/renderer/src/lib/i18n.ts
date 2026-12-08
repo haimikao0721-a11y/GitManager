@@ -1135,7 +1135,15 @@ const zhCN = {
   workspaceAgentAskCommit: '用 Agent 询问此提交',
   terminalAgentDispatched: '已派发 @{alias} 后台任务（复用扩展登录态）',
   terminalAgentNeedPrompt: '请写成 @{alias} 后面跟指令，例如：@{alias} 帮我改 README',
+  terminalAgentDisabled: '@{alias} 尚未启用：请先在「扩展设置」启用并登录，再回来输入',
+  terminalAgentUnknown: '以 @ 开头的行由 Agent 调度接管，不会送给 PowerShell（避免 splat 报错）',
   terminalAgentHint: '行首输入 @别名 + 指令可直接调度已启用 Agent（不必先启动 CLI）',
+  terminalCopyFailed: '终端复制失败：无法写入剪切板',
+  terminalPasteFailed: '终端粘贴失败：无法读取剪切板',
+  terminalCopySelection: '复制选中文本',
+  terminalPasteFromClipboard: '粘贴',
+  terminalCopyNoSelection: '请先在终端中选中要复制的文本',
+  terminalCopied: '已复制选中文本',
   agentFollowUpHint: '继续追问会带着上次结果开启新回合',
   agentFollowUpThreadHint: '继续追问这个任务（同一线程）'
 } as const
@@ -2246,7 +2254,15 @@ const en: Messages = {
   workspaceAgentAskCommit: 'Ask Agent about this commit',
   terminalAgentDispatched: 'Dispatched @{alias} in the background (reuses extension login)',
   terminalAgentNeedPrompt: 'Write @{alias} plus an instruction, e.g. @{alias} update the README',
-  terminalAgentHint: 'At line start, @alias + instruction dispatches an enabled Agent without launching its CLI first'
+  terminalAgentDisabled: '@{alias} is not enabled — turn it on (and log in) under Setup, then retry',
+  terminalAgentUnknown: 'Lines starting with @ are handled by Agent dispatch, not PowerShell (avoids splat errors)',
+  terminalAgentHint: 'At line start, @alias + instruction dispatches an enabled Agent without launching its CLI first',
+  terminalCopyFailed: 'Terminal copy failed: clipboard unavailable',
+  terminalPasteFailed: 'Terminal paste failed: clipboard unavailable',
+  terminalCopySelection: 'Copy selection',
+  terminalPasteFromClipboard: 'Paste',
+  terminalCopyNoSelection: 'Select text in the terminal first',
+  terminalCopied: 'Selection copied'
 }
 
 const dictionaries: Record<Language, Messages> = {

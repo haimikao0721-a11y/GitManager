@@ -531,6 +531,13 @@ json Dispatch(const std::string& method, const json& params) {
             {"git", CheckGitVersion(false)},
         };
     }
+    if (method == "system.clipboard.get") {
+        return json{{"text", ClipboardReadText()}};
+    }
+    if (method == "system.clipboard.set") {
+        ClipboardWriteText(S(params, "text"));
+        return json{{"ok", true}};
+    }
     if (method == "system.git") return CheckGitVersion(B(params, "refresh", false));
     if (method == "env.status") return EnvStatusJson(B(params, "refresh", false));
     if (method == "env.setupGit") return EnvSetupGit(params);

@@ -38,6 +38,11 @@ json GitHubListRepos(const std::string& token);
 json GitHubCreateRepo(const std::string& token, const std::string& name, bool isPrivate,
                       const std::string& description, bool autoInit);
 
+// System clipboard (Win32) — used by the WebView terminal when the browser
+// Clipboard API is unavailable.
+std::string ClipboardReadText();
+void ClipboardWriteText(const std::string& text);
+
 // Environment diagnostics helpers
 std::string ExpandHome(const std::string& path);
 bool RefreshProcessPathFromRegistry();

@@ -5,6 +5,7 @@
 #include <winhttp.h>
 
 #include <cctype>
+#include <cstring>
 #include <cstdio>
 #include <stdexcept>
 #include <system_error>
@@ -1258,6 +1259,50 @@ std::vector<std::string> CheckInstalledFontFamilies(const std::vector<std::strin
     }
     ReleaseDC(nullptr, hdc);
     return installed;
+}
+
+std::string ClipboardReadText() {
+    if (!OpenClipboard(nullptr)) {
+        throw std::runtime_error(UiText("无法打开剪切板。", "Failed to open clipboard."));
+    }
+    std::string out;
+    HANDLE handle = GetClipboardData(CF_UNICODETEXT);
+    if (handle) {
+        if (const wchar_t* text = static_cast<const wchar_t*>(GlobalLock(handle))) {
+            out = WideToUtf8(text);
+            GlobalUnlock(handle);
+        }
+    }
+    CloseClipboard();
+    return out;
+}
+
+void ClipboardWriteText(const std::string& text) {
+    std::wstring wide = Utf8ToWide(text);
+    const SIZE_T bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!handle) {
+        throw std::runtime_error(UiText("无法分配剪切板内存。", "Failed to allocate clipboard memory."));
+    }
+    void* locked = GlobalLock(handle);
+    if (!locked) {
+        GlobalFree(handle);
+        throw std::runtime_error(UiText("无法锁定剪切板内存。", "Failed to lock clipboard memory."));
+    }
+    std::memcpy(locked, wide.c_str(), bytes);
+    GlobalUnlock(handle);
+
+    if (!OpenClipboard(nullptr)) {
+        GlobalFree(handle);
+        throw std::runtime_error(UiText("无法打开剪切板。", "Failed to open clipboard."));
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(CF_UNICODETEXT, handle)) {
+        CloseClipboard();
+        GlobalFree(handle);
+        throw std::runtime_error(UiText("写入剪切板失败。", "Failed to write clipboard."));
+    }
+    CloseClipboard();
 }
 
 }  // namespace gs

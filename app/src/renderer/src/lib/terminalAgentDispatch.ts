@@ -1,26 +1,37 @@
 /** Match `@alias rest…` only at the start of a shell line. */
 const AT_LINE = /^@([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/
 
-export function parseAgentAtCommand(
-  line: string,
-  enabledAliases: Iterable<string>
+export function matchAgentAtLine(
+  line: string
 ): { alias: string; prompt: string } | null {
   const trimmed = line.replace(/\r/g, '').trimEnd()
   const match = trimmed.match(AT_LINE)
   if (!match) return null
-  const alias = match[1].toLowerCase()
+  return {
+    alias: match[1].toLowerCase(),
+    prompt: (match[2] ?? '').trim()
+  }
+}
+
+export function parseAgentAtCommand(
+  line: string,
+  enabledAliases: Iterable<string>
+): { alias: string; prompt: string } | null {
+  const matched = matchAgentAtLine(line)
+  if (!matched) return null
   const allowed = new Set(
     [...enabledAliases].map((item) => item.toLowerCase()).filter(Boolean)
   )
-  if (!allowed.has(alias)) return null
-  const prompt = (match[2] ?? '').trim()
-  if (!prompt) return null
-  return { alias, prompt }
+  if (!allowed.has(matched.alias)) return null
+  if (!matched.prompt) return null
+  return matched
 }
 
 /**
- * Soft-intercept shell input that starts with `@enabledAlias …`.
+ * Soft-intercept shell input that starts with `@alias …`.
  * Non-@ lines pass through to the PTY immediately so vim/REPL stay intact.
+ * Matched `@alias` lines are NEVER forwarded to the shell (PowerShell would
+ * treat `@` as splat and throw ParserError).
  */
 export function createTerminalAtRouter(options: {
   getEnabledAliases: () => string[]
@@ -28,6 +39,7 @@ export function createTerminalAtRouter(options: {
   echoLocal: (data: string) => void
   onDispatch: (alias: string, prompt: string) => void
   onEmptyAlias: (alias: string) => void
+  onDisabledAlias: (alias: string) => void
   onUnknownHint?: (line: string) => void
 }) {
   let lineStart = true
@@ -66,22 +78,28 @@ export function createTerminalAtRouter(options: {
       // Enter
       if (ch === '\r' || ch === '\n') {
         if (capturing) {
-          const parsed = parseAgentAtCommand(buffer, options.getEnabledAliases())
+          const matched = matchAgentAtLine(buffer)
+          const enabled = new Set(
+            options.getEnabledAliases().map((item) => item.toLowerCase()).filter(Boolean)
+          )
           eraseCaptureVisual()
-          if (parsed) {
-            options.echoLocal(
-              `\r\n\x1b[38;2;120;180;120m→ @${parsed.alias}\x1b[0m ${parsed.prompt}\r\n`
-            )
-            options.onDispatch(parsed.alias, parsed.prompt)
-          } else {
-            const bare = buffer.match(/^@([a-zA-Z0-9_-]+)\s*$/)
-            if (bare) {
+          if (matched) {
+            if (!enabled.has(matched.alias)) {
               options.echoLocal(`\r\n`)
-              options.onEmptyAlias(bare[1].toLowerCase())
+              options.onDisabledAlias(matched.alias)
+            } else if (!matched.prompt) {
+              options.echoLocal(`\r\n`)
+              options.onEmptyAlias(matched.alias)
             } else {
-              // Unknown @… — fall through to the real shell.
-              options.writePty(`${buffer}\r`)
+              options.echoLocal(
+                `\r\n\x1b[38;2;120;180;120m→ @${matched.alias}\x1b[0m ${matched.prompt}\r\n`
+              )
+              options.onDispatch(matched.alias, matched.prompt)
             }
+          } else {
+            // `@` alone / incomplete — never feed splat syntax to PowerShell.
+            options.echoLocal(`\r\n`)
+            options.onUnknownHint?.(buffer)
           }
           resetLine()
           continue
@@ -141,6 +159,7 @@ export function createTerminalAtRouter(options: {
     handleChunk,
     reset: resetLine,
     /** For paste: feed as a single chunk through the same rules. */
-    handlePaste: (text: string) => handleChunk(text)
+    handlePaste: (text: string) =>
+      handleChunk(text.replace(/\r\n/g, '\n').replace(/\r/g, '\n'))
   }
 }

@@ -11,15 +11,24 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
+import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
 
 export const TERMINAL_RECOVER_EVENT = 'gitmgr:terminal-recover'
+export const TERMINAL_CLIPBOARD_EVENT = 'gitmgr:terminal-clipboard'
 
 export interface TerminalRecoverDetail {
   repoPath?: string
   tabId?: string
   action: 'refresh' | 'reset'
+}
+
+export interface TerminalClipboardDetail {
+  repoPath?: string
+  tabId?: string
+  action: 'copy' | 'paste'
+  notify?: boolean
 }
 
 interface AppliedTerminalOptions {
@@ -330,6 +339,21 @@ export function TerminalPane({
         if (openedRef.current) term.write(note)
         else pendingOutputRef.current.push(note)
         toast('info', t('terminalAgentNeedPrompt', { alias }))
+      },
+      onDisabledAlias: (alias) => {
+        const note = `\x1b[33m[${t('terminalAgentDisabled', { alias })}]\x1b[0m\r\n`
+        if (openedRef.current) term.write(note)
+        else pendingOutputRef.current.push(note)
+        toast('info', t('terminalAgentDisabled', { alias }))
+        const state = useAppStore.getState()
+        state.setAgentHubTab('setup')
+        state.setActivePage('agent')
+      },
+      onUnknownHint: (line) => {
+        const note = `\x1b[33m[${t('terminalAgentUnknown')}]\x1b[0m\r\n`
+        if (openedRef.current) term.write(note)
+        else pendingOutputRef.current.push(note)
+        toast('info', t('terminalAgentUnknown'), line.slice(0, 80))
       }
     })
 
@@ -362,26 +386,93 @@ export function TerminalPane({
       }
     })
 
-    term.attachCustomKeyEventHandler((event) => {
-      if (event.type !== 'keydown') return true
-      if (event.ctrlKey && event.shiftKey && event.code === 'KeyC') {
-        const selection = term.getSelection()
-        if (selection) {
-          void navigator.clipboard.writeText(selection).catch(() => {})
-          return false
-        }
-      }
-      if (event.ctrlKey && event.shiftKey && event.code === 'KeyV') {
-        void navigator.clipboard
-          .readText()
-          .then((text) => {
-            if (text) atRouter.handlePaste(text)
-          })
-          .catch(() => {})
+    const copySelection = async (notify = false) => {
+      const selection = term.getSelection()
+      if (!selection) {
+        if (notify) toast('info', t('terminalCopyNoSelection'))
         return false
       }
+      try {
+        await writeClipboardText(selection)
+        if (notify) toast('success', t('terminalCopied'))
+        return true
+      } catch {
+        toast('error', t('terminalCopyFailed'))
+        return false
+      } finally {
+        term.focus()
+      }
+    }
+
+    const pasteFromClipboard = async () => {
+      try {
+        const text = await readClipboardText()
+        if (text) {
+          atRouter.handlePaste(text)
+          term.focus()
+        }
+      } catch {
+        toast('error', t('terminalPasteFailed'))
+      }
+    }
+
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== 'keydown') return true
+      if (event.altKey) return true
+
+      // Shift+Insert / Ctrl+Insert are classic terminal paste/copy shortcuts.
+      if (event.shiftKey && event.code === 'Insert') {
+        event.preventDefault()
+        void pasteFromClipboard()
+        return false
+      }
+      if (event.ctrlKey && event.code === 'Insert') {
+        event.preventDefault()
+        void copySelection()
+        return false
+      }
+
+      const modifier = event.ctrlKey || event.metaKey
+      if (!modifier) return true
+
+      if (event.code === 'KeyC') {
+        // Ctrl+C with a selection copies; without a selection it stays SIGINT.
+        if (term.hasSelection()) {
+          event.preventDefault()
+          void copySelection()
+          return false
+        }
+        return true
+      }
+
+      if (event.code === 'KeyV') {
+        event.preventDefault()
+        void pasteFromClipboard()
+        return false
+      }
+
       return true
     })
+
+    // DOM fallbacks also cover context-menu paste / browser-driven copy, where
+    // navigator.clipboard may be blocked inside WebView2.
+    const handleCopyEvent = (event: ClipboardEvent) => {
+      const selection = term.getSelection()
+      if (!selection) return
+      event.clipboardData?.setData('text/plain', selection)
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    const handlePasteEvent = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData('text/plain')
+      if (!text) return
+      event.preventDefault()
+      event.stopPropagation()
+      atRouter.handlePaste(text)
+      term.focus()
+    }
+    container.addEventListener('copy', handleCopyEvent, true)
+    container.addEventListener('paste', handlePasteEvent, true)
 
     const observer = new ResizeObserver(() => {
       ensureOpened()
@@ -412,9 +503,18 @@ export function TerminalPane({
       if (detail.repoPath && detail.repoPath !== tab.repoPath) return
       recoverTerminal(detail.action)
     }
+    const handleClipboardEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalClipboardDetail>).detail
+      if (!detail) return
+      if (detail.tabId && detail.tabId !== tab.id) return
+      if (detail.repoPath && detail.repoPath !== tab.repoPath) return
+      if (detail.action === 'copy') void copySelection(detail.notify ?? true)
+      else void pasteFromClipboard()
+    }
     window.addEventListener('focus', refreshOnFocus)
     window.addEventListener('resize', handleWindowResize)
     window.addEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
+    window.addEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
@@ -424,7 +524,10 @@ export function TerminalPane({
       window.removeEventListener('focus', refreshOnFocus)
       window.removeEventListener('resize', handleWindowResize)
       window.removeEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
+      window.removeEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
+      container.removeEventListener('copy', handleCopyEvent, true)
+      container.removeEventListener('paste', handlePasteEvent, true)
       window.cancelAnimationFrame(frame)
       cancelStream()
       observer.disconnect()

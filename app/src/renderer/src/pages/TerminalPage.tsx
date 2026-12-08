@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  ClipboardCopy,
+  ClipboardPaste,
   Columns2,
   ExternalLink,
   GripVertical,
@@ -18,8 +20,10 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { RepoBar } from '@/components/RepoBar'
 import {
+  TERMINAL_CLIPBOARD_EVENT,
   TERMINAL_RECOVER_EVENT,
   TerminalPane,
+  type TerminalClipboardDetail,
   type TerminalRecoverDetail
 } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
@@ -334,6 +338,20 @@ export function TerminalPage({ active }: { active: boolean }) {
     }
   }
 
+  const requestClipboard = (action: 'copy' | 'paste') => {
+    if (!activeTab) return
+    window.dispatchEvent(
+      new CustomEvent<TerminalClipboardDetail>(TERMINAL_CLIPBOARD_EVENT, {
+        detail: {
+          repoPath: workspacePath,
+          tabId: activeTab.id,
+          action,
+          notify: true
+        }
+      })
+    )
+  }
+
   const moveTerminalPane = (
     sourceId: string,
     targetId: string,
@@ -569,6 +587,28 @@ export function TerminalPage({ active }: { active: boolean }) {
               </option>
             ))}
           </Select>
+          <Tooltip content={t('terminalCopySelection')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalCopySelection')}
+              disabled={!activeTab}
+              onClick={() => requestClipboard('copy')}
+            >
+              <ClipboardCopy className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('terminalPasteFromClipboard')}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('terminalPasteFromClipboard')}
+              disabled={!activeTab}
+              onClick={() => requestClipboard('paste')}
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
           <Tooltip content={t('terminalSplitRight')}>
             <Button
               size="icon"
