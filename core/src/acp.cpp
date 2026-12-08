@@ -87,9 +87,14 @@ ResolvedExe ResolveCommandTarget(const std::string& commandUtf8) {
     std::vector<std::wstring> searchDirs{
         ExpandEnvVars(L"%APPDATA%\\npm"),
         ExpandEnvVars(L"%USERPROFILE%\\.local\\bin"),
+        ExpandEnvVars(L"%LOCALAPPDATA%\\cursor-agent"),
+        ExpandEnvVars(L"%LOCALAPPDATA%\\Programs\\cursor"),
+        ExpandEnvVars(L"%LOCALAPPDATA%\\Programs\\Cursor"),
+        ExpandEnvVars(L"%USERPROFILE%\\.cursor\\bin"),
         ExpandEnvVars(L"%LOCALAPPDATA%\\Programs"),
         ExpandEnvVars(L"%LOCALAPPDATA%\\agy\\bin"),
         ExpandEnvVars(L"%USERPROFILE%\\.grok\\bin"),
+        ExpandEnvVars(L"%USERPROFILE%\\.local\\bin\\grok"),
         ExpandEnvVars(L"%USERPROFILE%\\.devin\\bin"),
         ExpandEnvVars(L"%LOCALAPPDATA%\\devin\\bin"),
         ExpandEnvVars(L"%LOCALAPPDATA%\\devin\\cli\\bin"),
@@ -107,6 +112,68 @@ ResolvedExe ResolveCommandTarget(const std::string& commandUtf8) {
         }
     }
     return {};
+}
+
+// Prefer reusable local login / API-key methods; never pick interactive "terminal" auth
+// for headless ACP task workers.
+std::string PickAuthMethodId(const json& authMethods) {
+    if (!authMethods.is_array() || authMethods.empty()) return {};
+
+    auto hasEnv = [](const char* name) { return !GetEnvUtf8(name).empty(); };
+    const bool hasCursorKey = hasEnv("CURSOR_API_KEY") || hasEnv("CURSOR_AUTH_TOKEN");
+    const bool hasXaiKey = hasEnv("XAI_API_KEY");
+    const bool hasOpenAiKey = hasEnv("OPENAI_API_KEY");
+
+    auto matchesId = [](const json& method, const std::string& want) {
+        return IEquals(method.value("id", ""), want);
+    };
+    auto isTerminal = [](const json& method) {
+        return IEquals(method.value("type", "agent"), "terminal");
+    };
+
+    const std::vector<std::string> preferred{
+        "cached_token",
+        "cursor_login",
+        "xai.api_key",
+        "openai-api-key",
+        "chatgpt",
+        "agent-login",
+        "api_key",
+        "api-key",
+    };
+    for (const auto& want : preferred) {
+        for (const auto& method : authMethods) {
+            if (!method.is_object() || isTerminal(method) || !matchesId(method, want)) continue;
+            if (IEquals(want, "xai.api_key") && !hasXaiKey && !hasCursorKey) continue;
+            if ((IEquals(want, "openai-api-key") || IEquals(want, "api_key") ||
+                 IEquals(want, "api-key")) &&
+                !hasOpenAiKey && !hasCursorKey) {
+                continue;
+            }
+            return method.value("id", "");
+        }
+    }
+
+    for (const auto& method : authMethods) {
+        if (!method.is_object() || isTerminal(method)) continue;
+        std::string id = method.value("id", "");
+        if (!id.empty()) return id;
+    }
+    return {};
+}
+
+json AuthMetaForMethod(const std::string& methodId) {
+    json meta{{"headless", true}};
+    if (IEquals(methodId, "xai.api_key") && !GetEnvUtf8("XAI_API_KEY").empty()) {
+        meta["apiKey"] = GetEnvUtf8("XAI_API_KEY");
+    } else if (!GetEnvUtf8("CURSOR_API_KEY").empty()) {
+        meta["apiKey"] = GetEnvUtf8("CURSOR_API_KEY");
+    } else if (!GetEnvUtf8("CURSOR_AUTH_TOKEN").empty()) {
+        meta["authToken"] = GetEnvUtf8("CURSOR_AUTH_TOKEN");
+    } else if (!GetEnvUtf8("OPENAI_API_KEY").empty()) {
+        meta["apiKey"] = GetEnvUtf8("OPENAI_API_KEY");
+    }
+    return meta;
 }
 
 std::wstring BuildWrappedCommandLine(const ResolvedExe& target, const std::vector<std::wstring>& args) {
@@ -453,6 +520,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
         {"params", {
             {"protocolVersion", 1},
             {"clientCapabilities", {
+                {"auth", {{"terminal", true}}},
                 {"fs", {{"readTextFile", true}, {"writeTextFile", true}}},
                 {"terminal", true}
             }},
@@ -491,11 +559,76 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                     {"agentCapabilities", res.value("agentCapabilities", json::object())},
                     {"authMethods", res.value("authMethods", json::array())},
                 };
+
+                // Negotiate protocol-driven auth before session/new so Cursor /
+                // Codex / Grok ACP adapters accept follow-up calls.
+                std::string methodId = PickAuthMethodId(out["authMethods"]);
+                out["selectedAuthMethod"] = methodId;
+                int nextId = 1;
+                if (!methodId.empty()) {
+                    json authReq{
+                        {"jsonrpc", "2.0"},
+                        {"id", nextId},
+                        {"method", "authenticate"},
+                        {"params", {
+                            {"methodId", methodId},
+                            {"_meta", AuthMetaForMethod(methodId)},
+                        }},
+                    };
+                    if (!proc.WriteJsonLine(authReq)) {
+                        out["authError"] = UiText("发送 ACP authenticate 失败。",
+                                                  "Failed to send ACP authenticate.");
+                        return out;
+                    }
+                    auto authDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+                    bool authDone = false;
+                    while (std::chrono::steady_clock::now() < authDeadline) {
+                        std::string authLine;
+                        bool authEof = false;
+                        if (!proc.NextLine(authLine, authEof, 300)) {
+                            if (authEof) break;
+                            continue;
+                        }
+                        try {
+                            json authMsg = json::parse(authLine);
+                            if (authMsg.is_object() && authMsg.contains("id") &&
+                                authMsg["id"] == nextId) {
+                                authDone = true;
+                                if (authMsg.contains("error")) {
+                                    out["authError"] = authMsg["error"].value(
+                                        "message", "ACP authenticate error");
+                                    std::string loginHint = ext.loginCommand.empty()
+                                                                ? ""
+                                                                : ("\n" + UiText("请先在扩展页终端登录：",
+                                                                                 "Log in from Extensions first: ") +
+                                                                   ext.loginCommand);
+                                    out["authError"] = out["authError"].get<std::string>() + loginHint;
+                                    return out;
+                                }
+                                out["authenticated"] = true;
+                                break;
+                            }
+                        } catch (...) {
+                        }
+                    }
+                    if (!authDone) {
+                        out["authError"] = UiText("ACP authenticate 超时。",
+                                                  "ACP authenticate timed out.");
+                        return out;
+                    }
+                    ++nextId;
+                } else if (out["authMethods"].is_array() && !out["authMethods"].empty()) {
+                    out["authError"] = UiText(
+                        "该 ACP 仅支持交互式终端登录。请先在扩展页点击“终端登录”。",
+                        "This ACP only supports interactive terminal login. Use Extensions → Terminal login first.");
+                    if (!loadModels) return out;
+                }
+
                 if (!loadModels) return out;
 
                 json sessReq{
                     {"jsonrpc", "2.0"},
-                    {"id", 1},
+                    {"id", nextId},
                     {"method", "session/new"},
                     {"params", {
                         {"cwd", cwd.empty() ? fs::current_path().string() : cwd},
@@ -518,7 +651,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                     try {
                         json sessMsg = json::parse(sessLine);
                         if (sessMsg.is_object() && sessMsg.contains("id") &&
-                            sessMsg["id"] == 1) {
+                            sessMsg["id"] == nextId) {
                             if (sessMsg.contains("error")) {
                                 out["configError"] =
                                     sessMsg["error"].value("message", "ACP session/new error");
@@ -883,8 +1016,9 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         {"params", {
             {"protocolVersion", 1},
             {"clientCapabilities", {
+                {"auth", {{"terminal", true}}},
                 {"fs", {{"readTextFile", true}, {"writeTextFile", true}}},
-                {"terminal", false}
+                {"terminal", true}
             }},
             {"clientInfo", {{"name", "git-manager"}, {"title", "Git管理器"}, {"version", "0.1.1"}}}
         }}
@@ -906,11 +1040,59 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
 
+    int nextRequestId = 2;
+    std::string methodId = PickAuthMethodId(initRes.value("authMethods", json::array()));
+    if (!methodId.empty()) {
+        int authReqId = nextRequestId++;
+        json authReq{
+            {"jsonrpc", "2.0"},
+            {"id", authReqId},
+            {"method", "authenticate"},
+            {"params", {
+                {"methodId", methodId},
+                {"_meta", AuthMetaForMethod(methodId)},
+            }},
+        };
+        if (!proc.WriteJsonLine(authReq)) {
+            updateAndEmit("failed", [&]() {
+                task->status = "failed";
+                task->error = UiText("发送 ACP authenticate 失败。", "Failed to send ACP authenticate.");
+            });
+            return;
+        }
+        json authRes;
+        if (!waitResponse(authReqId, stepErr, authRes, 60)) {
+            std::string loginHint = task->extension.loginCommand.empty()
+                                        ? ""
+                                        : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：",
+                                                         "Try logging in via: ") +
+                                           task->extension.loginCommand);
+            updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
+                task->status = task->cancelRequested.load() ? "cancelled" : "failed";
+                task->error = stepErr + loginHint;
+            });
+            return;
+        }
+    } else if (initRes.contains("authMethods") && initRes["authMethods"].is_array() &&
+               !initRes["authMethods"].empty()) {
+        std::string loginHint = task->extension.loginCommand.empty()
+                                    ? ""
+                                    : ("\n" + UiText("请先执行：", "Run: ") + task->extension.loginCommand);
+        updateAndEmit("failed", [&]() {
+            task->status = "failed";
+            task->error = UiText("该 ACP 需要交互式终端登录后才能调度。",
+                                 "This ACP requires interactive terminal login before dispatch.") +
+                          loginHint;
+        });
+        return;
+    }
+
     // 2. session/new
     std::string cwd = task->repoPath.empty() ? fs::current_path().string() : task->repoPath;
+    int sessionReqId = nextRequestId++;
     json sessReq{
         {"jsonrpc", "2.0"},
-        {"id", 2},
+        {"id", sessionReqId},
         {"method", "session/new"},
         {"params", {
             {"cwd", cwd},
@@ -925,7 +1107,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
     json sessRes;
-    if (!waitResponse(2, stepErr, sessRes, 45)) {
+    if (!waitResponse(sessionReqId, stepErr, sessRes, 45)) {
         std::string loginHint = task->extension.loginCommand.empty()
                                     ? ""
                                     : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：", "Try logging in via: ") +
@@ -946,7 +1128,6 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     }
 
     // Apply selected model / mode / reasoning effort before the first prompt.
-    int nextRequestId = 3;
     for (const auto& [configId, configValue] : task->extension.configValues) {
         if (configId.empty() || configValue.empty()) continue;
         int configReqId = nextRequestId++;

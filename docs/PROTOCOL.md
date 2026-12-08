@@ -167,6 +167,27 @@ Content-Type: application/json
 | `credentials.clearGithub` | – |
 | `credentials.store` | `{target, userName, secret, localMachine?}` |
 
+## Agent 扩展与 ACP 调度
+
+扩展配置保存在 `config.agentExtensions`。内置入口含 `@cursor`（`agent acp`）、`@grok`（`grok agent stdio`）、`@codex`（`codex-acp`）等。握手顺序为 `initialize` → `authenticate`（如有）→ `session/new` → `session/prompt`。编排说明见 [AGENT_ORCHESTRATION.md](./AGENT_ORCHESTRATION.md)。
+
+| 方法 | 参数 | 返回 |
+| --- | --- | --- |
+| `extensions.list` | – | 当前扩展列表（含启用状态） |
+| `extensions.detect` | `{id?}` | `{statuses}` 本机可执行文件与版本探测 |
+| `extensions.save` | `{extension}` | 保存后的扩展与配置 |
+| `extensions.delete` | `{id}` | 删除自定义扩展 |
+| `extensions.probeAcp` | `{id\|alias, cwd?}` | ACP `initialize`/`authenticate` 探测 |
+| `extensions.models` | `{id\|alias, cwd?}` | 拉取 `session/new` 的 `configOptions`（模型等） |
+| `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, configValues?}` | 新建后台 ACP 任务 |
+| `agent.task.followUp` | `{parentId, prompt}` | 在同线程追问 |
+| `agent.task.list` | – | `{tasks}` |
+| `agent.task.get` | `{id}` | 单个任务快照 |
+| `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission` |
+| `agent.task.cancel` | `{id}` | 取消任务 |
+
+任务状态：`queued` / `running` / `waiting_permission` / `completed` / `failed` / `cancelled`。桌面 GUI（Cursor Desktop 等）请用 `POST /app/openEditor`，不要当作 ACP 会话。
+
 ## SSH
 
 | 方法 | 参数 |

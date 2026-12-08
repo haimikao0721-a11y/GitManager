@@ -133,18 +133,35 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     AgentExtension cursor;
     cursor.id = "cursor";
     cursor.alias = "cursor";
-    cursor.name = "Cursor / Grok CLI";
+    cursor.name = "Cursor CLI (ACP)";
     cursor.protocol = "acp";
-    cursor.command = "grok";
-    cursor.acpArgs = {"agent", "stdio"};
-    cursor.installCommand = "irm https://x.ai/cli/unified/install.ps1 | iex";
-    cursor.loginCommand = "grok login";
+    cursor.command = "agent";
+    cursor.acpArgs = {"acp"};
+    cursor.installCommand =
+        "irm 'https://cursor.com/install?win32=true' | iex;  # or: npm i -g @cursor/cli";
+    cursor.loginCommand = "agent login";
     cursor.versionArgs = "--version";
     cursor.description =
-        "Cursor / Grok Build 官方 CLI，使用 grok agent stdio 标准 ACP；复用本机官方 CLI 登录态，不读取编辑器凭据。";
+        "Cursor 官方 CLI 的 ACP 入口（agent acp）。桌面 GUI 请用设置里的编辑器命令 cursor 打开仓库；后台调度走本 ACP stdio。";
     cursor.builtin = true;
     cursor.allowAutoTest = true;
     out.push_back(cursor);
+
+    AgentExtension grok;
+    grok.id = "grok";
+    grok.alias = "grok";
+    grok.name = "Grok CLI (ACP)";
+    grok.protocol = "acp";
+    grok.command = "grok";
+    grok.acpArgs = {"agent", "stdio"};
+    grok.installCommand = "irm https://x.ai/cli/unified/install.ps1 | iex";
+    grok.loginCommand = "grok login";
+    grok.versionArgs = "--version";
+    grok.description =
+        "xAI Grok / Cursor Cloud 官方 CLI，使用 grok agent stdio 标准 ACP；复用本机 CLI 登录态或 XAI_API_KEY。";
+    grok.builtin = true;
+    grok.allowAutoTest = true;
+    out.push_back(grok);
 
     AgentExtension devin;
     devin.id = "devin";
@@ -184,10 +201,11 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     codex.protocol = "acp";
     codex.command = "codex-acp";
     codex.acpArgs = {};
-    codex.installCommand = "npm install -g @zed-industries/codex-acp";
+    codex.installCommand = "npm install -g @zed-industries/codex-acp @agentclientprotocol/codex-acp";
     codex.loginCommand = "codex login";
     codex.versionArgs = "--version";
-    codex.description = "标准 Codex ACP 桥接适配器，通过用户本机已授权会话或官方 API Key 在独立进程执行。";
+    codex.description =
+        "Codex ACP 桥接（stdio JSON-RPC）。先 codex login 或配置 OPENAI_API_KEY；桌面 Codex/VS Code 扩展不走此通道，后台调度用本适配器。";
     codex.builtin = true;
     codex.allowAutoTest = true;
     out.push_back(codex);
@@ -848,10 +866,10 @@ void Config::Normalize() {
         auto it = std::find_if(agentExtensions.begin(), agentExtensions.end(),
                                [&](const AgentExtension& saved) { return saved.id == def.id; });
         if (it != agentExtensions.end()) {
+            // Keep user prefs (enabled / permission / models) but always refresh the
+            // builtin launch recipe so ACP command upgrades (Cursor agent acp, etc.) ship.
             AgentExtension merged = def;
             if (!it->alias.empty()) merged.alias = it->alias;
-            if (!it->command.empty()) merged.command = it->command;
-            if (!it->acpArgs.empty()) merged.acpArgs = it->acpArgs;
             merged.enabled = it->enabled;
             merged.acpConfigured = it->acpConfigured;
             merged.autoListen = it->autoListen;

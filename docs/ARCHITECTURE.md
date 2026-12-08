@@ -37,6 +37,10 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/platform.hpp/cpp` | Windows 凭据、Git/系统代理、SSH、GitHub API |
 | `core/src/terminal.hpp/cpp` | ConPTY 会话、Shell 白名单、输入输出队列、Job Object 进程树清理 |
 | `core/src/main.cpp` | RPC 分发、stdio 模式、HTTP 服务、终端接口、浏览器拉起、单实例与心跳退出 |
+| `core/src/acp.hpp/cpp` | ACP stdio 子进程、authenticate 握手、后台任务调度与权限回调 |
+| `core/src/mcp_bridge.hpp/cpp` | 命名管道 MCP 桥，供「大脑」ACP 再调度其它 ACP |
+| `app/.../SchedulerPage.tsx` | 任务看板、方案串行编排、大脑调度、智能路由 |
+| `docs/AGENT_ORCHESTRATION.md` | CLI ACP / 桌面 GUI / 调度分层说明 |
 | `core/src/launcher.cpp` | Win32 GUI 启动器（打包为 `dist/Git管理器.exe`） |
 | `core/src/app.rc` | 内嵌 `assets/app.ico` 应用图标资源 |
 | `core/src/httplib.h` | cpp-httplib 单头文件 HTTP 服务器 |
