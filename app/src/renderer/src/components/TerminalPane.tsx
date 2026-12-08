@@ -12,6 +12,7 @@ import {
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
 import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
+import { sanitizeTerminalText } from '@/lib/terminalMarkdown'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -376,6 +377,181 @@ export function TerminalPane({
       writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m `)
     }
 
+    interface TerminalSession {
+      threadId: string
+      alias: string
+      tasks: AgentTask[]
+      latest: AgentTask
+    }
+
+    const sessionStatusLabel = (status: AgentTask['status']): string => {
+      if (status === 'completed') return t('terminalAgentStatusCompleted')
+      if (status === 'failed') return t('terminalAgentStatusFailed')
+      if (status === 'cancelled') return t('terminalAgentStatusCancelled')
+      if (status === 'waiting_permission') return t('terminalAgentStatusWaiting')
+      return t('terminalAgentStatusRunning')
+    }
+
+    const collectSessions = (aliasFilter?: string): TerminalSession[] => {
+      const wanted = aliasFilter?.replace(/^@/, '').toLowerCase()
+      const map = new Map<string, AgentTask[]>()
+      for (const task of useAppStore.getState().agentTasks) {
+        if (wanted && task.alias.toLowerCase() !== wanted) continue
+        const key = task.threadId || task.id
+        const current = map.get(key) ?? []
+        current.push(task)
+        map.set(key, current)
+      }
+      return Array.from(map.entries())
+        .map(([threadId, tasks]) => {
+          const sorted = [...tasks].sort(
+            (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+          )
+          return {
+            threadId,
+            alias: sorted[0]?.alias ?? '',
+            tasks: sorted,
+            latest: sorted[0]
+          }
+        })
+        .filter((session) => Boolean(session.latest))
+        .sort(
+          (a, b) =>
+            (Date.parse(b.latest.updatedAt) || 0) -
+            (Date.parse(a.latest.updatedAt) || 0)
+        )
+    }
+
+    const reprintAgentPrompt = () => {
+      if (pendingAlias) printAliasPrompt(pendingAlias, false)
+      else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+    }
+
+    const renderSessions = (aliasFilter?: string) => {
+      const sessions = collectSessions(aliasFilter).slice(0, 9)
+      writeLocal(`\r\n\x1b[36m── ${t('terminalAgentSessionTitle')} ──\x1b[0m\r\n`)
+      if (sessions.length === 0) {
+        writeLocal(`\x1b[2m${t('terminalAgentSessionEmpty')}\x1b[0m\r\n`)
+      } else {
+        const currentKey = followUpTask
+          ? followUpTask.threadId || followUpTask.id
+          : ''
+        sessions.forEach((session, index) => {
+          const current = session.threadId === currentKey
+          const time = new Date(session.latest.updatedAt)
+          const timeLabel = Number.isNaN(time.getTime())
+            ? '--:--'
+            : time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          const preview = sanitizeTerminalText(session.latest.prompt)
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 80)
+          writeLocal(
+            `${current ? '\x1b[32m' : '\x1b[2m'}${index + 1}. ${
+              current ? '●' : '○'
+            } @${session.alias} #${session.threadId
+              .replace(/^task_/i, '')
+              .slice(-6)} · ${t('terminalAgentSessionTurns', {
+              turns: String(session.tasks.length)
+            })} · ${sessionStatusLabel(session.latest.status)} · ${timeLabel}\x1b[0m\r\n`
+          )
+          writeLocal(`\x1b[2m   ${preview}\x1b[0m\r\n`)
+        })
+      }
+      writeLocal(`\x1b[2m${t('terminalAgentSessionHint')}\x1b[0m\r\n`)
+      reprintAgentPrompt()
+    }
+
+    const selectSession = (target: string) => {
+      const sessions = collectSessions()
+      const numeric = /^\d+$/.test(target) ? Number(target) : 0
+      const clean = target.replace(/^task_/i, '')
+      const session =
+        numeric > 0
+          ? sessions[numeric - 1]
+          : sessions.find((item) =>
+              item.threadId.replace(/^task_/i, '').startsWith(clean)
+            )
+      if (!session) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalAgentSessionNotFound', {
+            target
+          })}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      followUpTask = session.latest
+      pendingAlias = null
+      followUpReady = true
+      atRouter?.reset()
+      writeLocal(
+        `\r\n\x1b[32m[${t('terminalAgentSessionSelected', {
+          alias: session.alias,
+          turns: String(session.tasks.length),
+          status: sessionStatusLabel(session.latest.status)
+        })}]\x1b[0m\r\n`
+      )
+      const tail = sanitizeTerminalText(session.latest.outputText ?? '')
+        .trim()
+        .slice(-360)
+      if (tail) {
+        writeLocal(
+          `\x1b[2m${tail.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`
+        )
+      }
+      printFollowUpPrompt(session.latest, false)
+    }
+
+    const startNewSession = (aliasArg?: string) => {
+      const state = useAppStore.getState()
+      const enabled = (state.config?.agentExtensions ?? []).filter((ext) => ext.enabled)
+      const requested = (aliasArg || pendingAlias || followUpTask?.alias || '')
+        .replace(/^@/, '')
+        .toLowerCase()
+      const alias = requested || enabled[0]?.alias || ''
+      if (!alias || !enabled.some((ext) => ext.alias.toLowerCase() === alias)) {
+        if (!alias) {
+          writeLocal(
+            `\r\n\x1b[33m[${t('agentNoEnabledExt')}]\x1b[0m\r\n`
+          )
+        } else {
+          writeLocal(
+            `\r\n\x1b[33m[${t('terminalAgentSessionInvalidAlias', {
+              alias
+            })}]\x1b[0m\r\n`
+          )
+        }
+        reprintAgentPrompt()
+        return
+      }
+      followUpTask = null
+      printAliasPrompt(alias, false)
+    }
+
+    const handleSessionCommand = (argText: string) => {
+      const text = argText.trim()
+      if (!text || text.toLowerCase() === 'list' || text.toLowerCase() === 'all') {
+        renderSessions()
+        return
+      }
+      const parts = text.split(/\s+/)
+      const sub = parts[0].toLowerCase()
+      if (sub === 'new') {
+        startNewSession(parts.slice(1).join(' '))
+        return
+      }
+      if (sub === 'list' || sub === 'all') {
+        renderSessions(parts.slice(1).join(' ').trim() || undefined)
+        return
+      }
+      if (text.startsWith('@')) {
+        renderSessions(text)
+        return
+      }
+      selectSession(text)
+    }
+
     const attachTaskStream = (task: AgentTask) => {
       followUpReady = false
       pendingAlias = null
@@ -443,6 +619,11 @@ export function TerminalPane({
         exitFollowUp()
         return
       }
+      const sessionMatch = text.match(/^\/sessions?(?:\s+(.*))?$/i)
+      if (sessionMatch) {
+        handleSessionCommand(sessionMatch[1] ?? '')
+        return
+      }
       if (pendingAlias) {
         if (text === '/think' && followUpTask) {
           writeTerminalThought(followUpTask, writeLocal)
@@ -455,12 +636,12 @@ export function TerminalPane({
           return
         }
         if (text.startsWith('/')) {
-          writeLocal(
-            `\r\n\x1b[33m[${t('terminalAgentFollowUpUnknownCommand', {
-              command: text
-            })}]\x1b[0m\r\n`
-          )
-          printAliasPrompt(pendingAlias, false)
+          // Unknown terminal command: let the ACP agent handle its own
+          // slash commands (for example /compact) as a new prompt.
+          const alias = pendingAlias
+          pendingAlias = null
+          followUpReady = false
+          startTask(alias, text, false)
           return
         }
         const alias = pendingAlias
@@ -480,12 +661,19 @@ export function TerminalPane({
         return
       }
       if (text.startsWith('/')) {
+        // Pass unknown slash commands through to the agent; this preserves
+        // agent-native commands such as /compact or /model.
+        if (!followUpTask) {
+          writeLocal(
+            `\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`
+          )
+          return
+        }
+        const parent = followUpTask
         writeLocal(
-          `\r\n\x1b[33m[${t('terminalAgentFollowUpUnknownCommand', {
-            command: text
-          })}]\x1b[0m\r\n`
+          `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`
         )
-        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        startTask(parent.alias, text, true)
         return
       }
 
