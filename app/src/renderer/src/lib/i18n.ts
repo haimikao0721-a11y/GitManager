@@ -1109,7 +1109,7 @@ const zhCN = {
   agentNoEnabledExt: '暂无已启用的扩展，请先前往「扩展插件」检测、登录并开启至少一个工具。',
   agentGoExtensionsBtn: '前往扩展页配置',
   agentTasksDrawerTitle: '后台 Agent 任务中心',
-  agentTasksEmpty: '暂无后台 Agent 任务。按 Ctrl+J 打开工作台即可发起。',
+  agentTasksEmpty: '暂无后台 Agent 任务。工作区按 Ctrl+J 打开就地指挥，或到工作台发起。',
   agentTaskInterruptedNotice: '应用在任务完成前退出，任务已标记为中断。',
   agentTaskStartedToast: '后台任务已启动：@{alias}',
   agentTaskCompletedToast: '@{alias} 任务已完成',
@@ -1122,6 +1122,17 @@ const zhCN = {
   agentFollowUpBtn: '继续追问',
   agentFollowUpPlaceholder: '继续追问这个任务…',
   agentFollowUpSendBtn: '发送追问',
+  workspaceAgentFloatFab: 'Agent',
+  workspaceAgentFloatOpenHint: '打开就地 Agent 对话（Ctrl+J）',
+  workspaceAgentFloatTitle: '就地指挥',
+  workspaceAgentFloatDesc: '复用已登录 Agent，带着当前提交上下文直接派发',
+  workspaceAgentFloatPlaceholder: '例如：解释这次改动的风险，并建议如何回滚',
+  workspaceAgentAttachCommit: '附带当前选中提交',
+  workspaceAgentNoCommit: '请在提交图中点选一条记录',
+  workspaceAgentSendBtn: '派发',
+  workspaceAgentOpenBoard: '打开任务看板',
+  workspaceAgentFloatRunning: '{count} 个执行中',
+  workspaceAgentAskCommit: '用 Agent 询问此提交',
   agentFollowUpHint: '继续追问会带着上次结果开启新回合',
   agentFollowUpThreadHint: '继续追问这个任务（同一线程）'
 } as const
@@ -2204,7 +2215,7 @@ const en: Messages = {
   agentNoEnabledExt: 'No extensions enabled yet. Open Extensions to install, log in, and enable one first.',
   agentGoExtensionsBtn: 'Open Extensions',
   agentTasksDrawerTitle: 'Background Agent Tasks',
-  agentTasksEmpty: 'No background tasks yet. Press Ctrl+J to open the workbench and start one.',
+  agentTasksEmpty: 'No background tasks yet. Press Ctrl+J in Workspace for in-place chat, or open the workbench.',
   agentTaskInterruptedNotice: 'The app closed before the task finished, so it was marked as interrupted.',
   agentTaskStartedToast: 'Background task started: @{alias}',
   agentTaskCompletedToast: '@{alias} task completed',
@@ -2218,7 +2229,18 @@ const en: Messages = {
   agentFollowUpPlaceholder: 'Ask a follow-up about this task…',
   agentFollowUpSendBtn: 'Send follow-up',
   agentFollowUpHint: 'Follow-up starts a new turn with the previous result',
-  agentFollowUpThreadHint: 'Follow up in this thread'
+  agentFollowUpThreadHint: 'Follow up in this thread',
+  workspaceAgentFloatFab: 'Agent',
+  workspaceAgentFloatOpenHint: 'Open in-place Agent chat (Ctrl+J)',
+  workspaceAgentFloatTitle: 'In-place Agent',
+  workspaceAgentFloatDesc: 'Reuse logged-in agents with the selected commit as context',
+  workspaceAgentFloatPlaceholder: 'e.g. Explain the risk of this commit and how to revert it',
+  workspaceAgentAttachCommit: 'Include selected commit',
+  workspaceAgentNoCommit: 'Select a commit in the graph first',
+  workspaceAgentSendBtn: 'Dispatch',
+  workspaceAgentOpenBoard: 'Open task board',
+  workspaceAgentFloatRunning: '{count} running',
+  workspaceAgentAskCommit: 'Ask Agent about this commit'
 }
 
 const dictionaries: Record<Language, Messages> = {

@@ -423,6 +423,7 @@ interface AppState {
   agentDispatchOpen: boolean
   agentDispatchPrefill: string
   agentDrawerOpen: boolean
+  workspaceAgentFloatOpen: boolean
 
   setEnvSetupOpen: (open: boolean) => void
   dismissEnvBanner: () => void
@@ -435,6 +436,7 @@ interface AppState {
   loadExtensionModels: (id: string, silent?: boolean) => Promise<AgentAcpProbeResult | null>
   setAgentDispatchOpen: (open: boolean, prefill?: string) => void
   setAgentDrawerOpen: (open: boolean) => void
+  setWorkspaceAgentFloatOpen: (open: boolean) => void
   startAgentTask: (params: {
     aliasOrId: string
     prompt: string
@@ -845,6 +847,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     agentDispatchOpen: false,
     agentDispatchPrefill: '',
     agentDrawerOpen: false,
+    workspaceAgentFloatOpen: false,
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -2715,6 +2718,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       })),
 
     setAgentDrawerOpen: (open) => set({ agentDrawerOpen: open }),
+
+    setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
 
     startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, mcpServers, configValues }) => {
       try {

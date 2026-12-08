@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
+import { Bot, Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { HistoryRow } from '@/types/api'
@@ -41,6 +41,7 @@ export function HistoryView({
   const setInspectorFocus = useAppStore((state) => state.setInspectorFocus)
   const setInspectorOpen = useAppStore((state) => state.setInspectorOpen)
   const setInspectorTab = useAppStore((state) => state.setInspectorTab)
+  const setWorkspaceAgentFloatOpen = useAppStore((state) => state.setWorkspaceAgentFloatOpen)
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const rows = history?.rows ?? []
@@ -228,6 +229,17 @@ export function HistoryView({
                               setInspectorFocus('commit')
                               setInspectorTab('changes')
                               setInspectorOpen(true)
+                            }
+                          },
+                          {
+                            label: t('workspaceAgentAskCommit'),
+                            icon: <Bot className="h-3.5 w-3.5" />,
+                            onSelect: () => {
+                              setSelectedHash(row.hash)
+                              setWorkspaceAgentFloatOpen(true)
+                              window.setTimeout(() => {
+                                window.dispatchEvent(new Event('gitmanager:focus-workspace-agent'))
+                              }, 20)
                             }
                           },
                           {

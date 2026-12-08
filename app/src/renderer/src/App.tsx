@@ -34,6 +34,11 @@ const AgentDispatchPanel = lazy(() =>
     default: m.AgentDispatchPanel
   }))
 )
+const WorkspaceAgentFloat = lazy(() =>
+  import('@/components/WorkspaceAgentFloat').then((m) => ({
+    default: m.WorkspaceAgentFloat
+  }))
+)
 const Toasts = lazy(() => import('@/components/Toasts').then((m) => ({ default: m.Toasts })))
 const CommandPalette = lazy(() =>
   import('@/components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
@@ -141,6 +146,7 @@ export default function App() {
   const agentDrawerOpen = useAppStore((state) => state.agentDrawerOpen)
   const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
   const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
+  const setWorkspaceAgentFloatOpen = useAppStore((state) => state.setWorkspaceAgentFloatOpen)
   const handleAgentTaskEvent = useAppStore((state) => state.handleAgentTaskEvent)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const refreshAgentTasks = useAppStore((state) => state.refreshAgentTasks)
@@ -354,12 +360,19 @@ export default function App() {
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault()
-        setActivePage('agent')
-        setAgentHubTab('workbench')
         setAgentDispatchOpen(false)
-        window.setTimeout(() => {
-          window.dispatchEvent(new Event('gitmanager:focus-agent-composer'))
-        }, 40)
+        if (useAppStore.getState().activePage === 'workspace') {
+          setWorkspaceAgentFloatOpen(true)
+          window.setTimeout(() => {
+            window.dispatchEvent(new Event('gitmanager:focus-workspace-agent'))
+          }, 20)
+        } else {
+          setActivePage('agent')
+          setAgentHubTab('workbench')
+          window.setTimeout(() => {
+            window.dispatchEvent(new Event('gitmanager:focus-agent-composer'))
+          }, 40)
+        }
       }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
       if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
@@ -381,6 +394,7 @@ export default function App() {
     setActivePage,
     setAgentDispatchOpen,
     setAgentHubTab,
+    setWorkspaceAgentFloatOpen,
     setPaletteOpen,
     switchRepoTabByOffset,
     toggleSidebar
@@ -543,6 +557,11 @@ export default function App() {
       {agentDispatchOpen || agentDrawerOpen ? (
         <Suspense fallback={null}>
           <AgentDispatchPanel />
+        </Suspense>
+      ) : null}
+      {activePage === 'workspace' && selectedRepoPath ? (
+        <Suspense fallback={null}>
+          <WorkspaceAgentFloat />
         </Suspense>
       ) : null}
     </div>
