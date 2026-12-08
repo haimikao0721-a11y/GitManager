@@ -345,7 +345,7 @@ function AgentMonitorCard({
   )
 }
 
-function SchedulerTaskCard({ task }: { task: AgentTask }) {
+export function SchedulerTaskCard({ task }: { task: AgentTask }) {
   const { language } = useI18n()
   const en = language === 'en'
   const cancelAgentTask = useAppStore((state) => state.cancelAgentTask)
@@ -562,7 +562,13 @@ function SchedulerTaskCard({ task }: { task: AgentTask }) {
   )
 }
 
-export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
+export function SchedulerPage({
+  embedded = false,
+  advancedOnly = false
+}: {
+  embedded?: boolean
+  advancedOnly?: boolean
+}) {
   const { language } = useI18n()
   const en = language === 'en'
   const config = useAppStore((state) => state.config)
@@ -597,7 +603,9 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
   const [sending, setSending] = useState(false)
   const [filter, setFilter] = useState<'all' | 'running' | 'completed' | 'failed'>('all')
   const [aliasFilter, setAliasFilter] = useState('all')
-  const [tab, setTab] = useState<'tasks' | 'plans' | 'brain' | 'router'>('tasks')
+  const [tab, setTab] = useState<'tasks' | 'plans' | 'brain' | 'router'>(
+    advancedOnly ? 'plans' : 'tasks'
+  )
   const [planName, setPlanName] = useState('')
   const [planText, setPlanText] = useState('')
   const [passPrevious, setPassPrevious] = useState(true)
@@ -639,6 +647,10 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
     loadingModels,
     loadExtensionModels
   ])
+
+  useEffect(() => {
+    if (advancedOnly && tab === 'tasks') setTab('plans')
+  }, [advancedOnly, tab])
 
   useEffect(() => {
     if (!alias && extensions.length > 0) setAlias(extensions[0].alias)
@@ -942,8 +954,12 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
             </div>
             <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
               {en
-                ? 'One workspace for every ACP: dispatch, monitor, follow up, and run multi-step plans.'
-                : '一个独立的 ACP 调度工作区：发起任务、分别监控、继续追问，以及按方案串行编排多个 ACP。'}
+                ? advancedOnly
+                  ? 'Plans, brain coordination, and smart routing for multi-step ACP work.'
+                  : 'One workspace for every ACP: dispatch, monitor, follow up, and run multi-step plans.'
+                : advancedOnly
+                  ? '方案串行、大脑协调与智能路由，留给多步编排使用。'
+                  : '一个独立的 ACP 调度工作区：发起任务、分别监控、继续追问，以及按方案串行编排多个 ACP。'}
             </p>
           </div>
         ) : null}
@@ -951,11 +967,13 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
           <span className="text-[11px] text-[var(--faint)]">
             {selectedRepo?.name ?? (en ? 'No repository' : '未选择仓库')}
           </span>
-          <Button size="sm" variant="secondary" onClick={() => void refreshAgentTasks()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            {en ? 'Refresh' : '刷新任务'}
-          </Button>
-          {!embedded ? (
+          {!advancedOnly ? (
+            <Button size="sm" variant="secondary" onClick={() => void refreshAgentTasks()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+              {en ? 'Refresh' : '刷新任务'}
+            </Button>
+          ) : null}
+          {!embedded && !advancedOnly ? (
             <Button size="sm" variant="secondary" onClick={() => setAgentDispatchOpen(true)}>
               <Bot className="h-3.5 w-3.5" />
               @Agent
@@ -964,50 +982,75 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
         </div>
       </div>
 
-      <Card className="grid grid-cols-2 divide-y divide-[var(--border)] md:grid-cols-4 md:divide-x md:divide-y-0">
-        {[
-          { label: en ? 'Running' : '执行中', value: runningCount, tone: 'text-[var(--accent)]' },
-          { label: en ? 'Completed' : '已完成', value: completedCount, tone: 'text-[var(--success)]' },
-          { label: en ? 'Failed / cancelled' : '失败 / 取消', value: failedCount, tone: 'text-[var(--danger)]' },
-          { label: en ? 'Enabled ACPs' : '已启用 ACP', value: extensions.length, tone: 'text-[var(--text-strong)]' }
-        ].map((item) => (
-          <div key={item.label} className="min-w-0 px-3.5 py-2.5">
-            <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{item.label}</div>
-            <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', item.tone)}>{item.value}</div>
-          </div>
-        ))}
-      </Card>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
-              <Layers className="h-4 w-4 text-[var(--accent)]" />
-              {en ? 'Agents' : 'ACP 监控'}
+      {!advancedOnly ? (
+        <Card className="grid grid-cols-2 divide-y divide-[var(--border)] md:grid-cols-4 md:divide-x md:divide-y-0">
+          {[
+            { label: en ? 'Running' : '执行中', value: runningCount, tone: 'text-[var(--accent)]' },
+            {
+              label: en ? 'Completed' : '已完成',
+              value: completedCount,
+              tone: 'text-[var(--success)]'
+            },
+            {
+              label: en ? 'Failed / cancelled' : '失败 / 取消',
+              value: failedCount,
+              tone: 'text-[var(--danger)]'
+            },
+            {
+              label: en ? 'Enabled ACPs' : '已启用 ACP',
+              value: extensions.length,
+              tone: 'text-[var(--text-strong)]'
+            }
+          ].map((item) => (
+            <div key={item.label} className="min-w-0 px-3.5 py-2.5">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{item.label}</div>
+              <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', item.tone)}>
+                {item.value}
+              </div>
             </div>
-            <span className="text-[10px] text-[var(--faint)]">{extensions.length}</span>
+          ))}
+        </Card>
+      ) : null}
+
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-4',
+          advancedOnly ? '' : 'xl:grid-cols-[320px_minmax(0,1fr)]'
+        )}
+      >
+        {!advancedOnly ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
+                <Layers className="h-4 w-4 text-[var(--accent)]" />
+                {en ? 'Agents' : 'ACP 监控'}
+              </div>
+              <span className="text-[10px] text-[var(--faint)]">{extensions.length}</span>
+            </div>
+            {extensions.length === 0 ? (
+              <Card className="p-4 text-center text-xs text-[var(--muted)]">
+                {en
+                  ? 'Enable at least one ACP in Extensions first.'
+                  : '请先在「扩展插件」页启用至少一个 ACP。'}
+              </Card>
+            ) : (
+              <Card className="divide-y divide-[var(--border)] p-0">
+                {extensions.map((ext) => (
+                  <AgentMonitorCard
+                    key={ext.id}
+                    ext={ext}
+                    en={en}
+                    onUse={(nextAlias) => setAlias(nextAlias)}
+                    onLoadModels={(id) => void loadExtensionModels(id)}
+                  />
+                ))}
+              </Card>
+            )}
           </div>
-          {extensions.length === 0 ? (
-            <Card className="p-4 text-center text-xs text-[var(--muted)]">
-              {en ? 'Enable at least one ACP in Extensions first.' : '请先在「扩展插件」页启用至少一个 ACP。'}
-            </Card>
-          ) : (
-            <Card className="divide-y divide-[var(--border)] p-0">
-              {extensions.map((ext) => (
-                <AgentMonitorCard
-                  key={ext.id}
-                  ext={ext}
-                  en={en}
-                  onUse={(nextAlias) => setAlias(nextAlias)}
-                  onLoadModels={(id) => void loadExtensionModels(id)}
-                />
-              ))}
-            </Card>
-          )}
-        </div>
+        ) : null}
 
         <div className="min-w-0 space-y-3">
-          {tab === 'tasks' ? (
+          {tab === 'tasks' && !advancedOnly ? (
             <Card className="space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
@@ -1112,18 +1155,20 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
           ) : null}
 
           <div className="flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-[var(--border)] bg-[var(--panel-soft)] p-0.5">
-            <button
-              type="button"
-              onClick={() => setTab('tasks')}
-              className={cn(
-                'focus-ring rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
-                tab === 'tasks'
-                  ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
-                  : 'text-[var(--muted)] hover:text-[var(--text)]'
-              )}
-            >
-              {en ? 'Task board' : '任务看板'} ({filteredTasks.length})
-            </button>
+            {!advancedOnly ? (
+              <button
+                type="button"
+                onClick={() => setTab('tasks')}
+                className={cn(
+                  'focus-ring rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  tab === 'tasks'
+                    ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
+                    : 'text-[var(--muted)] hover:text-[var(--text)]'
+                )}
+              >
+                {en ? 'Task board' : '任务看板'} ({filteredTasks.length})
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => setTab('plans')}
@@ -1165,7 +1210,7 @@ export function SchedulerPage({ embedded = false }: { embedded?: boolean }) {
             </button>
           </div>
 
-          {tab === 'tasks' ? (
+          {tab === 'tasks' && !advancedOnly ? (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
                 {[

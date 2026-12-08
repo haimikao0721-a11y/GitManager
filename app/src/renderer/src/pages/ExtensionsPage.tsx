@@ -108,6 +108,8 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
   const runInTerminal = useAppStore((state) => state.runInTerminal)
   const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
   const setAgentDrawerOpen = useAppStore((state) => state.setAgentDrawerOpen)
+  const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
+  const setActivePage = useAppStore((state) => state.setActivePage)
   const agentTasksCount = useAppStore((state) => state.agentTasks.length)
 
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -561,7 +563,11 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                   <Button
                     size="sm"
                     variant="ghost"
-                    onClick={() => setAgentDispatchOpen(true, `@${ext.alias} `)}
+                    onClick={() => {
+                      setAgentDispatchOpen(false, `@${ext.alias} `)
+                      setAgentHubTab('workbench')
+                      setActivePage('agent')
+                    }}
                   >
                     <Play className="h-3.5 w-3.5 text-[var(--accent)]" />
                     {t('extDispatchNowBtn')}

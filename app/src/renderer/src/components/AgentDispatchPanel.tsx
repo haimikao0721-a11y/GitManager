@@ -172,7 +172,7 @@ export function AgentDispatchPanel() {
                 className="mt-3"
                 onClick={() => {
                   setAgentDispatchOpen(false)
-                  setAgentHubTab('extensions')
+                  setAgentHubTab('setup')
                   setActivePage('agent')
                 }}
               >
@@ -344,9 +344,13 @@ export function AgentDispatchPanel() {
               <Button
                 size="sm"
                 variant="ghost"
-                onClick={() => setAgentDispatchOpen(true)}
+                onClick={() => {
+                  setAgentDrawerOpen(false)
+                  setAgentHubTab('workbench')
+                  setActivePage('agent')
+                }}
               >
-                @Agent
+                {t('navWorkbench')}
               </Button>
               <button
                 type="button"

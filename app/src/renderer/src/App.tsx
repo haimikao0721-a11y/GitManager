@@ -140,6 +140,7 @@ export default function App() {
   const agentDispatchOpen = useAppStore((state) => state.agentDispatchOpen)
   const agentDrawerOpen = useAppStore((state) => state.agentDrawerOpen)
   const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
+  const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
   const handleAgentTaskEvent = useAppStore((state) => state.handleAgentTaskEvent)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const refreshAgentTasks = useAppStore((state) => state.refreshAgentTasks)
@@ -353,7 +354,12 @@ export default function App() {
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
         event.preventDefault()
-        setAgentDispatchOpen(true)
+        setActivePage('agent')
+        setAgentHubTab('workbench')
+        setAgentDispatchOpen(false)
+        window.setTimeout(() => {
+          window.dispatchEvent(new Event('gitmanager:focus-agent-composer'))
+        }, 40)
       }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
       if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
@@ -374,6 +380,7 @@ export default function App() {
     paletteOpen,
     setActivePage,
     setAgentDispatchOpen,
+    setAgentHubTab,
     setPaletteOpen,
     switchRepoTabByOffset,
     toggleSidebar

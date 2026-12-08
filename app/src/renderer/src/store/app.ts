@@ -790,7 +790,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     repoSnapshots: {},
     selectedRepoPath: persistedRepos.selectedRepoPath,
     activePage: 'workspace',
-    agentHubTab: 'scheduler',
+    agentHubTab: 'workbench',
     terminalFullscreen: false,
     sidebarCollapsed: false,
     workspaceTab: 'changes',
@@ -920,7 +920,13 @@ export const useAppStore = create<AppState>()((set, get) => {
         activePage: page,
         terminalFullscreen: page === 'terminal' ? state.terminalFullscreen : false
       })),
-    setAgentHubTab: (tab) => set({ agentHubTab: tab }),
+    setAgentHubTab: (tab) => {
+      const legacy: Record<string, AgentHubTab> = {
+        scheduler: 'workbench',
+        extensions: 'setup'
+      }
+      set({ agentHubTab: legacy[tab] ?? tab })
+    },
     setTerminalFullscreen: (fullscreen) => set({ terminalFullscreen: fullscreen }),
     toggleTerminalFullscreen: () =>
       set((state) => ({ terminalFullscreen: !state.terminalFullscreen })),

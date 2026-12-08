@@ -37,7 +37,7 @@ export type PageId =
   | 'theme'
   | 'terminal'
   | 'settings'
-export type AgentHubTab = 'extensions' | 'scheduler' | 'usage'
+export type AgentHubTab = 'workbench' | 'setup' | 'advanced' | 'usage'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
