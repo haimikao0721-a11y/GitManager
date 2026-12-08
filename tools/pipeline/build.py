@@ -73,6 +73,12 @@ def build_core() -> Path:
     native_exe = build_dir / "GitNative.exe"
     if not native_exe.exists():
         raise SystemExit(f"core build did not produce {native_exe}")
+    webview2_loader = CORE / "third_party" / "webview2" / "WebView2Loader.dll"
+    if not webview2_loader.exists():
+        raise SystemExit(
+            f"missing vendored WebView2 loader: {webview2_loader}\n"
+            "Restore core/third_party/webview2/WebView2Loader.dll from the repository."
+        )
     return core_exe
 
 

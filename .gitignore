@@ -5,6 +5,8 @@ dist/
 release/
 *.exe
 *.dll
+# Vendored WebView2 loader required by the native build; see core/third_party/webview2/README.md
+!core/third_party/webview2/WebView2Loader.dll
 *.obj
 *.o
 *.a
