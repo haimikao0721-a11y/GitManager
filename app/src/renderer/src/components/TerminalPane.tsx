@@ -351,6 +351,7 @@ export function TerminalPane({
     let followUpReady = false
     let followUpTask: AgentTask | null = null
     let pendingAlias: string | null = null
+    let handoffContext = ''
     let followUpHintShown = false
     let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
 
@@ -369,6 +370,7 @@ export function TerminalPane({
     const printFollowUpPrompt = (task: AgentTask, withHint = true) => {
       followUpTask = task
       pendingAlias = null
+      handoffContext = ''
       followUpReady = true
       atRouter?.reset()
       if (withHint && !followUpHintShown) {
@@ -477,7 +479,32 @@ export function TerminalPane({
       reprintAgentPrompt()
     }
 
-    const selectSession = (target: string) => {
+    const buildHandoffContext = (session: TerminalSession): string => {
+      const chunks: string[] = []
+      const recent = [...session.tasks].reverse().slice(-8)
+      for (const task of recent) {
+        const output = sanitizeTerminalText(task.outputText ?? '')
+          .trim()
+          .slice(-3000)
+        const prompt = sanitizeTerminalText(task.prompt)
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 800)
+        chunks.push(`User: ${prompt}\nAssistant: ${output || '(no text output)'}`)
+      }
+      let body = chunks.join('\n\n')
+      if (body.length > 14000) body = body.slice(-14000)
+      return `You are taking over an existing conversation from @${session.alias} in the same repository. Continue the work with your own capabilities and do not repeat this context verbatim.\n\nConversation context:\n${body}`
+    }
+
+    const printHandoffPrompt = (alias: string) => {
+      pendingAlias = alias
+      followUpReady = true
+      atRouter?.reset()
+      writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+    }
+
+    const selectSession = (target: string, handoffAlias?: string) => {
       const sessions = collectSessions()
       const numeric = /^\d+$/.test(target) ? Number(target) : 0
       const clean = target.replace(/^task_/i, '')
@@ -496,8 +523,43 @@ export function TerminalPane({
         reprintAgentPrompt()
         return
       }
+      if (handoffAlias) {
+        const wanted = handoffAlias.replace(/^@/, '').toLowerCase()
+        const enabled = (useAppStore.getState().config?.agentExtensions ?? []).filter(
+          (ext) => ext.enabled
+        )
+        if (!enabled.some((ext) => ext.alias.toLowerCase() === wanted)) {
+          writeLocal(
+            `\r\n\x1b[33m[${t('terminalAgentSessionInvalidAlias', {
+              alias: wanted
+            })}]\x1b[0m\r\n`
+          )
+          reprintAgentPrompt()
+          return
+        }
+        handoffContext = buildHandoffContext(session)
+        followUpTask = session.latest
+        pendingAlias = null
+        followUpReady = true
+        atRouter?.reset()
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalAgentSessionHandoff', {
+            from: session.alias,
+            to: wanted,
+            chars: String(handoffContext.length)
+          })}]\x1b[0m\r\n`
+        )
+        writeLocal(
+          `\x1b[2m${t('terminalAgentSessionHandoffHint', {
+            alias: wanted
+          })}\x1b[0m\r\n`
+        )
+        printHandoffPrompt(wanted)
+        return
+      }
       followUpTask = session.latest
       pendingAlias = null
+      handoffContext = ''
       followUpReady = true
       atRouter?.reset()
       writeLocal(
@@ -541,6 +603,7 @@ export function TerminalPane({
         return
       }
       followUpTask = null
+      handoffContext = ''
       printAliasPrompt(alias, false)
     }
 
@@ -558,6 +621,11 @@ export function TerminalPane({
       }
       if (sub === 'list' || sub === 'all') {
         renderSessions(parts.slice(1).join(' ').trim() || undefined)
+        return
+      }
+      const handoff = text.match(/^(\S+)\s+@([a-zA-Z0-9_-]+)$/)
+      if (handoff) {
+        selectSession(handoff[1], handoff[2])
         return
       }
       if (text.startsWith('@')) {
@@ -580,7 +648,12 @@ export function TerminalPane({
       )
     }
 
-    const startTask = (alias: string, prompt: string, fromFollowUp = false) => {
+    const startTask = (
+      alias: string,
+      prompt: string,
+      fromFollowUp = false,
+      displayPrompt?: string
+    ) => {
       const state = useAppStore.getState()
       followUpReady = false
       const parent = followUpTask
@@ -590,7 +663,8 @@ export function TerminalPane({
           : state.startAgentTask({
               aliasOrId: alias,
               prompt,
-              repoPath: tab.repoPath || state.selectedRepoPath
+              repoPath: tab.repoPath || state.selectedRepoPath,
+              displayPrompt
             })
       writeLocal(
         `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}]\x1b[0m\r\n`
@@ -615,6 +689,7 @@ export function TerminalPane({
       followUpReady = false
       followUpTask = null
       pendingAlias = null
+      handoffContext = ''
       atRouter?.reset()
       writeLocal(
         `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
@@ -660,9 +735,14 @@ export function TerminalPane({
           return
         }
         const alias = pendingAlias
+        const context = handoffContext
         pendingAlias = null
+        handoffContext = ''
         followUpReady = false
-        startTask(alias, text, false)
+        const prompt = context
+          ? `${context}\n\nNew user request:\n${text}`
+          : text
+        startTask(alias, prompt, false, text)
         return
       }
       if (text === '/think') {
@@ -721,13 +801,18 @@ export function TerminalPane({
       isFollowUpReady: () => followUpReady,
       onFollowUp: handleFollowUpLine,
       onFollowUpCancel: () => {
-        if (pendingAlias) printAliasPrompt(pendingAlias, false)
-        else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        if (pendingAlias) {
+          handoffContext = ''
+          printAliasPrompt(pendingAlias, false)
+        } else if (followUpTask) {
+          printFollowUpPrompt(followUpTask, false)
+        }
       },
       onDispatch: (alias, prompt) => {
         startTask(alias, prompt, false)
       },
       onEmptyAlias: (alias) => {
+        handoffContext = ''
         printAliasPrompt(alias)
       },
       onDisabledAlias: (alias) => {

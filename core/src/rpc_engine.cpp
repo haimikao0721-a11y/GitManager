@@ -1376,6 +1376,7 @@ json Dispatch(const std::string& method, const json& params) {
         std::string prompt = S(params, "prompt");
         std::string filePath = S(params, "filePath");
         std::string selectedText = S(params, "selectedText");
+        std::string displayPrompt = S(params, "displayPrompt");
         json mcpServers = params.contains("mcpServers") && params["mcpServers"].is_array()
                               ? params["mcpServers"]
                               : json::array();
@@ -1393,8 +1394,8 @@ json Dispatch(const std::string& method, const json& params) {
         for (const auto& ext : snapshot.agentExtensions) {
             if (IEquals(ext.id, idOrAlias) || IEquals(ext.alias, idOrAlias)) {
                 json task = AgentTaskManager::Instance().StartTask(
-                    ext, repoPath, prompt, filePath, selectedText, "", "", "", mcpServers,
-                    configValues);
+                    ext, repoPath, prompt, filePath, selectedText, "", "", displayPrompt,
+                    mcpServers, configValues);
                 return json{{"task", task}};
             }
         }

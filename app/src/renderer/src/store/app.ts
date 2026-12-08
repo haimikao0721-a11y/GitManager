@@ -445,6 +445,7 @@ interface AppState {
     selectedText?: string
     mcpServers?: unknown[]
     configValues?: Record<string, string>
+    displayPrompt?: string
   }) => Promise<AgentTask | null>
   followUpAgentTask: (parentId: string, prompt: string) => Promise<AgentTask | null>
   runAgentPlan: (params: {
@@ -2721,7 +2722,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
 
-    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, mcpServers, configValues }) => {
+    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, mcpServers, configValues, displayPrompt }) => {
       try {
         const res = await call<{ task: AgentTask }>('agent.task.start', {
           alias: aliasOrId,
@@ -2730,7 +2731,8 @@ export const useAppStore = create<AppState>()((set, get) => {
           filePath: filePath ?? '',
           selectedText: selectedText ?? '',
           mcpServers: mcpServers ?? [],
-          configValues: configValues ?? {}
+          configValues: configValues ?? {},
+          displayPrompt: displayPrompt ?? ''
         })
         set((state) => ({
           agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)],
