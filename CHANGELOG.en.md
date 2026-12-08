@@ -2,6 +2,60 @@
 
 [中文更新记录](CHANGELOG.md)
 
+## 0.1.5 - 2026-12-08
+
+Compared to the previous release (`v0.1.1`), **v0.1.5** is a systematic upgrade across the unified Agent Center, ACP multi-agent orchestration, in-terminal agent sessions, Fusion orchestration, and workspace diff/worktree capabilities. Agent work in the terminal is no longer one-shot output: it becomes a persistent session that streams, supports follow-ups, can be switched, and can be cleared.
+
+### New Features (vs. v0.1.1)
+
+- **Unified Agent Center & ACP Orchestration**
+  - The Extensions page can detect, install, log in to, and enable ACP CLIs such as Cursor / Grok / Codex / OpenCode / Claude, and load each ACP's models and config options.
+  - The Agent workbench combines a task board, per-task model and thinking-level selection, usage/model statistics, history, and serial plan orchestration.
+  - Added an MCP loopback bridge (`gitcore --mcp-bridge`) so a brain ACP can dispatch other ACPs; completed the `authenticate` handshake for Cursor / Codex.
+  - Added a `Ctrl+J` in-place command float on the workspace commit graph to dispatch a task with the selected commit.
+
+- **In-Terminal Agent Sessions (`@alias`)**
+  - `@cursor` / `@opencode` at the start of a line is intercepted as an ACP task instead of being sent to the shell; normal commands are unaffected.
+  - Task output, tool steps, permission requests, final status, duration, and token usage stream into the terminal, with Markdown-to-ANSI rendering (headings, lists, code blocks, emphasis).
+  - The reasoning chain is collapsed by default and toggled with `/think`; after a task ends, the `@alias ›` prompt stays, so you can keep asking follow-up questions in the same multi-turn session.
+
+- **Session Management (`/session`)**
+  - `/session` lists recent sessions for the current repository (turns grouped by thread); `/session <number|ID>` switches to and continues one.
+  - `/session <number> @alias` hands the current session context to another enabled ACP as text, enabling cross-ACP continuation.
+  - `/session new` starts a new session; `/session clear` / `/session clear all` removes finished history while keeping running tasks.
+  - Sessions are scoped to the current repository but shareable across enabled ACPs within it; Fusion runs appear as their own session entries, and brain/worker tasks no longer flood the normal session list.
+
+- **Fusion Multi-Agent Orchestration (`/fusion`)**
+  - Run `/fusion [lite|standard|heavy] <goal>` directly at the shell prompt or an agent prompt.
+  - Automatically selects one brain and multiple workers, matching models and thinking levels; lite / standard / heavy map to 1 / 2 / 3 coordination rounds.
+  - Applies each worker's model and thinking configuration through the JSON coordinator path; the terminal shows rounds, worker progress, and brain summaries live, and the next Fusion goal can follow immediately.
+
+- **Workspace & Diff**
+  - Added identity worktrees (isolated worktrees per Git identity), diff chunk staging/extraction, synchronized diff scrolling, and fullscreen diff.
+  - The commit-graph command float, history, and details are now linked for a more complete workspace workflow.
+
+### Optimizations (vs. v0.1.1)
+
+- **Fullscreen and view switches no longer wipe agent output**: PTY resize is frozen during Agent/Fusion mode, so F11, Ctrl+Shift+F, page switches, and repository switches only change the local xterm viewport and no longer trigger a ConPTY redraw/clear.
+- **Terminal pages stay mounted**: terminal tabs remain mounted across page and repository switches, background task and Fusion stream subscriptions stay alive, and returning to a repository restores its session and output.
+- **Input stability**: focus-report escape sequences are filtered; Esc and similar keys no longer break `@` dispatch or global shortcuts; local line buffering prevents shell-level `/fusion` and `/session` from being missed.
+- **Loading and rendering**: a cache-busting query parameter on the WebView2 startup URL avoids stale `index.html`; terminal output updates only the active task stream, with Markdown rendering and ANSI sanitization in one pipeline.
+- **Persistence**: task history, Fusion history (up to 20 runs with compacted rounds/summaries), model cache, routing, and usage data persist locally and remain readable after restart.
+
+### Fixes (vs. v0.1.1)
+
+- Fixed broken copy/paste in the embedded terminal by routing through the native Win32 clipboard bridge.
+- Fixed `@alias` dispatch and app shortcuts failing after the terminal gains focus.
+- Fixed `/fusion` and `/session` at the shell prompt being executed by PowerShell.
+- Fixed `/session` including other repositories, disabled ACPs, and Fusion-internal tasks.
+- Fixed Fusion records staying "running" after an abnormal app exit; they are now marked interrupted on restart.
+- Fixed active agent output disappearing after fullscreen or repository switches.
+
+### Version & Packaging
+
+- Version unified at **`v0.1.5`** (VERSION, package.json, Tauri, Cargo, core `--version`).
+- Release archive: `GitCore-v0.1.5-win-x64.zip`, containing the native launcher `Git管理器.exe`, `gitcore.exe`, Web UI, and docs.
+
 ## 0.1.1 - 2026-12-03
 
 Compared to `0.1.0-beta.3`, **v0.1.1** delivers major improvements across native startup & loading performance, real-time repository watching, one-click environment/account onboarding, and embedded terminal color schemes & font rendering stability.

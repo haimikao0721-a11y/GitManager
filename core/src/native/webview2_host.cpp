@@ -1,5 +1,6 @@
 #include "webview2_host.hpp"
 #include "../acp.hpp"
+#include "../version.hpp"
 
 #include <shellapi.h>
 #include <algorithm>
@@ -550,7 +551,7 @@ void WebView2Host::OnControllerCreated(HRESULT hr, wv2::ICoreWebView2Controller*
 
     // Inject native flag before document scripts execute
     webview_->lpVtbl->AddScriptToExecuteOnDocumentCreated(
-        webview_, L"window.__GIT_NATIVE_WEBVIEW2__ = true; window.__GIT_NATIVE_VERSION__ = '0.1.1';", nullptr);
+        webview_, L"window.__GIT_NATIVE_WEBVIEW2__ = true; window.__GIT_NATIVE_VERSION__ = '" GITMANAGER_VERSION_W L"';", nullptr);
 
     // Wire WebMessageReceived
     int64_t tok = 0;
@@ -748,7 +749,7 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
         return;
     }
     if (kind == "app.getVersion") {
-        replyOk(json{{"version", "0.1.1"}});
+        replyOk(json{{"version", GITMANAGER_VERSION}});
         return;
     }
     if (kind == "app.setTheme") {

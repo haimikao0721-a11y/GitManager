@@ -2,6 +2,7 @@
 
 #include "acp.hpp"
 #include "rpc_engine.hpp"
+#include "version.hpp"
 
 #include <chrono>
 #include <iostream>
@@ -377,7 +378,7 @@ int RunMcpBridgeClient(const std::string& pipeName, const std::string& token,
                     {"result", {
                         {"protocolVersion", kMcpProtocolVersion},
                         {"capabilities", {{"tools", json::object()}}},
-                        {"serverInfo", {{"name", "gitmanager-acp-bridge"}, {"version", "0.1.1"}}},
+                        {"serverInfo", {{"name", "gitmanager-acp-bridge"}, {"version", GITMANAGER_VERSION}}},
                     }},
                 });
                 continue;

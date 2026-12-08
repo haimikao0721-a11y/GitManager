@@ -1,5 +1,6 @@
 #include "acp.hpp"
 #include "git.hpp"
+#include "version.hpp"
 
 #include <deque>
 #include <future>
@@ -524,7 +525,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                 {"fs", {{"readTextFile", true}, {"writeTextFile", true}}},
                 {"terminal", true}
             }},
-            {"clientInfo", {{"name", "git-manager"}, {"title", "Git管理器"}, {"version", "0.1.1"}}}
+            {"clientInfo", {{"name", "git-manager"}, {"title", "Git管理器"}, {"version", GITMANAGER_VERSION}}}
         }}
     };
     if (!proc.WriteJsonLine(initReq)) {
@@ -1043,7 +1044,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                 {"fs", {{"readTextFile", true}, {"writeTextFile", true}}},
                 {"terminal", true}
             }},
-            {"clientInfo", {{"name", "git-manager"}, {"title", "Git管理器"}, {"version", "0.1.1"}}}
+            {"clientInfo", {{"name", "git-manager"}, {"title", "Git管理器"}, {"version", GITMANAGER_VERSION}}}
         }}
     };
     if (!proc.WriteJsonLine(initReq)) {

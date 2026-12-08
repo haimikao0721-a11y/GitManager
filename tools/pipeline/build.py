@@ -186,6 +186,12 @@ def package_release(dist_dir: Path = DIST, release_dir: Path = RELEASE) -> Path:
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0start.ps1\"\r\n"
         )
         zf.writestr(f"{archive_name}/GitManager.cmd", portable_entry)
+        for notes in (
+            RELEASE / f"RELEASE_NOTES_{version}.md",
+            RELEASE / f"RELEASE_NOTES_{version}.en.md",
+        ):
+            if notes.exists():
+                zf.write(notes, f"{archive_name}/{notes.name}")
 
     print(f"Release archive ready: {zip_path}")
     return zip_path

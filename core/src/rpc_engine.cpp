@@ -1,6 +1,7 @@
 #include "rpc_engine.hpp"
 #include "mcp_bridge.hpp"
 #include "acp.hpp"
+#include "version.hpp"
 
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -521,7 +522,7 @@ json Dispatch(const std::string& method, const json& params) {
     // system / config -------------------------------------------------
     if (method == "system.info") {
         return json{
-            {"version", "0.1.1"},
+            {"version", GITMANAGER_VERSION},
             {"configPath", g_configPath},
             {"dataDir", g_dataDir},
             {"platform", "windows"},

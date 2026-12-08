@@ -3,6 +3,7 @@
 
 #include "rpc_engine.hpp"
 #include "mcp_bridge.hpp"
+#include "version.hpp"
 #include "httplib.h"
 
 #include <shlobj.h>
@@ -853,7 +854,7 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
 
     server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
-        JsonReply(res, json{{"version", "0.1.1"}});
+        JsonReply(res, json{{"version", GITMANAGER_VERSION}});
     });
     server.Get("/api/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
@@ -1050,7 +1051,7 @@ int main(int argc, char** argv) {
             } catch (...) {
             }
         } else if (arg == "--version") {
-            std::cout << "0.1.1\n";
+            std::cout << GITMANAGER_VERSION << "\n";
             return 0;
         }
     }

@@ -2,6 +2,60 @@
 
 [English Changelog](CHANGELOG.en.md)
 
+## 0.1.5 - 2026-12-08
+
+对比上一版（`v0.1.1`），`v0.1.5` 围绕 **统一 Agent Center、ACP 多智能体调度、终端内 Agent 会话、Fusion 编排与工作区 Diff / Worktree 能力** 做了系统性升级。终端里的 Agent 任务从“一次性输出”变成可流式查看、可追问、可切换、可清理的持久会话。
+
+### 新增功能（对比 v0.1.1）
+
+- **统一 Agent Center 与 ACP 编排**
+  - 扩展页支持探测、安装、登录、启用 Cursor / Grok / Codex / OpenCode / Claude 等 ACP CLI，并读取各 ACP 的模型与配置项。
+  - Agent 工作台整合任务看板、按任务选择模型与思考等级、用量/模型统计、历史记录和方案串行编排。
+  - 支持 MCP 环回桥（`gitcore --mcp-bridge`），让大脑 ACP 继续调度其他 ACP；补齐 Cursor / Codex 的 `authenticate` 握手。
+  - 工作区提交图新增 `Ctrl+J` 就地指挥浮层，可带着当前 commit 直接派发任务。
+
+- **终端内 Agent 会话（`@别名`）**
+  - 行首 `@cursor` / `@opencode` 等不再发送给 Shell，而是拦截为 ACP 任务；普通命令不受影响。
+  - 任务输出、工具步骤、权限请求、最终状态、耗时与 Token 用量全量流式写入终端，支持 Markdown → ANSI 渲染（标题、列表、代码块、强调等）。
+  - 思考链默认折叠，`/think` 展开或收起；任务结束后保留 `@别名 ›` 提示符，可直接继续追问，形成多轮会话。
+
+- **会话管理（`/session`）**
+  - `/session` 列出当前仓库最近的会话（按线程合并轮次），`/session <序号|ID>` 切换并继续。
+  - `/session <序号> @别名` 把当前会话上下文以文本方式交给另一个已启用的 ACP，实现跨 ACP 续聊。
+  - `/session new` 新建会话；`/session clear` / `/session clear all` 清理已结束的历史会话，运行中的任务保留。
+  - 会话按当前仓库隔离，同一仓库内可在已启用 ACP 之间共享；Fusion 运行作为独立会话展示，不再把 brain/worker 任务刷进普通会话列表。
+
+- **Fusion 多智能体编排（`/fusion`）**
+  - 支持在 Shell 提示符或 Agent 提示符直接输入 `/fusion [lite|standard|heavy] <目标>`。
+  - 自动选择一个 brain 与多个 worker，自动匹配模型与思考等级；lite / standard / heavy 分别对应 1 / 2 / 3 轮协调。
+  - 通过 JSON 协调器路径下发每个 worker 的模型与思考配置；终端实时展示轮次、worker 进度与 brain 总结，结束后可直接继续下一轮 Fusion 目标。
+
+- **工作区与 Diff 能力**
+  - 新增身份 Worktree（按 Git 身份隔离工作树）、Diff 分块暂存/提取、Diff 同步滚动与全屏 Diff。
+  - 提交图就地 Agent 浮层、历史与详情联动，工作区操作更完整。
+
+### 优化（对比 v0.1.1）
+
+- **全屏/切换不再清空 Agent 输出**：Agent / Fusion 模式期间冻结 PTY resize，F11、Ctrl+Shift+F、切页面、切仓库只改变 xterm 本地显示，不再触发 ConPTY 重绘清屏。
+- **终端页面常驻**：终端标签在页面/仓库切换时保持挂载，后台任务与 Fusion 流订阅不中断，回到原仓库仍能看到原会话与输出。
+- **输入稳定性**：过滤焦点上报转义序列；Esc 等按键不再破坏 `@` 调度与全局快捷键；本地行缓冲让 Shell 行首的 `/fusion`、`/session` 不再漏判。
+- **加载与渲染**：WebView2 启动 URL 增加缓存击穿参数，避免旧 `index.html` 缓存；终端输出只更新当前任务流，Markdown 渲染与 ANSI 清洗走统一管线。
+- **持久化**：任务历史、Fusion 历史（最多 20 条，轮次/总结自动压缩）、模型缓存、路由与用量数据持久化到本地，重启后可恢复可读记录。
+
+### 修复（对比 v0.1.1）
+
+- 修复内置终端复制/粘贴失效：改走原生 Win32 剪贴板桥。
+- 修复终端获得焦点后 `@别名` 无法派发、快捷键失效的问题。
+- 修复 Shell 提示符下的 `/fusion`、`/session` 被 PowerShell 当作命令执行的问题。
+- 修复 `/session` 混入其他仓库、未启用 ACP 和 Fusion 内部任务的问题。
+- 修复应用异常退出后 Fusion 记录一直显示“运行中”的问题，重启后标记为中断。
+- 修复全屏、切换仓库导致正在运行的 Agent 任务输出丢失的问题。
+
+### 版本与打包
+
+- 版本号统一升级为 **`v0.1.5`**（VERSION、package.json、Tauri、Cargo、核心 `--version`）。
+- 发布包：`GitCore-v0.1.5-win-x64.zip`，包含原生启动器 `Git管理器.exe`、`gitcore.exe`、Web UI 与文档。
+
 ## 0.1.1 - 2026-12-03
 
 对比上个版本（`0.1.0-beta.3`），`v0.1.1` 重点围绕**启动与底层加载加速、工作区文件实时监听、一键环境安装与账号登录向导、终端多色与字体渲染稳定性**做了全面升级：

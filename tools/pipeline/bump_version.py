@@ -17,7 +17,7 @@ REQUIRED_FILES = [
     "app/package.json",
     "src-tauri/Cargo.toml",
     "src-tauri/tauri.conf.json",
-    "core/src/main.cpp",
+    "core/src/version.hpp",
     "app/src/renderer/src/store/app.ts",
     "tools/pipeline/test_core.py",
 ]
