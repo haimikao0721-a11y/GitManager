@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   ChevronDown,
@@ -56,8 +56,11 @@ function setCached<V>(cache: Map<string, V>, key: string, value: V, limit: numbe
     if (oldest !== undefined) cache.delete(oldest)
   }
 }
-import { DiffView } from '@/components/DiffView'
 import { cn, copyText, parseDecorations } from '@/lib/utils'
+
+const DiffView = lazy(() =>
+  import('@/components/DiffView').then((m) => ({ default: m.DiffView }))
+)
 
 interface TreeNode {
   name: string
@@ -980,12 +983,14 @@ function ChangesTab({
         </div>
 
         <div className="min-h-0 flex-1 overflow-hidden p-3">
-          <DiffView
-            repoPath={repoPath}
-            commit={row.hash}
-            commitFile={selectedCommitFile || undefined}
-            className="h-full min-h-0"
-          />
+          <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner /></div>}>
+            <DiffView
+              repoPath={repoPath}
+              commit={row.hash}
+              commitFile={selectedCommitFile || undefined}
+              className="h-full min-h-0"
+            />
+          </Suspense>
         </div>
       </div>
     )
@@ -1085,15 +1090,17 @@ function ChangesTab({
 
       <div className="min-h-0 flex-1 overflow-hidden p-3">
         {activeFileObj && activeWork ? (
-          <DiffView
-            repoPath={repoPath}
-            file={activeFileObj.path}
-            initialMode={activeWork.mode}
-            unstagedAvailable={activeFileObj.unstaged || activeFileObj.untracked}
-            stagedAvailable={activeFileObj.staged}
-            className="h-full min-h-0"
-            onChanged={onWorkChanged}
-          />
+          <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner /></div>}>
+            <DiffView
+              repoPath={repoPath}
+              file={activeFileObj.path}
+              initialMode={activeWork.mode}
+              unstagedAvailable={activeFileObj.unstaged || activeFileObj.untracked}
+              stagedAvailable={activeFileObj.staged}
+              className="h-full min-h-0"
+              onChanged={onWorkChanged}
+            />
+          </Suspense>
         ) : (
           <EmptyState
             icon={<Columns2 className="h-5 w-5" />}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Archive,
@@ -20,11 +20,13 @@ import {
   GitBranch,
   GitBranchPlus,
   GitCommitHorizontal,
+  GitFork,
   GitMerge,
   Maximize2,
   Minimize2,
   PanelRight,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Terminal,
@@ -32,11 +34,12 @@ import {
   Undo2,
   Upload,
   UserRound,
+  Zap,
   X
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { formatStatusFileLabel, useI18n } from '@/lib/i18n'
-import type { Branch, HistoryResult, HistoryRow, StatusFile } from '@/types/api'
+import type { Branch, HistoryResult, HistoryRow, StatusFile, WorktreeInfo } from '@/types/api'
 import {
   Badge,
   Button,
@@ -54,11 +57,31 @@ import {
   type ContextMenuItem
 } from '@/components/ui'
 import { HistoryView } from '@/components/HistoryView'
-import { DiffView } from '@/components/DiffView'
 import { RepoBar } from '@/components/RepoBar'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
-import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
+
+const DiffView = lazy(() =>
+  import('@/components/DiffView').then((m) => ({ default: m.DiffView }))
+)
+const ConflictCompareDialog = lazy(() =>
+  import('@/components/ConflictCompareDialog').then((m) => ({
+    default: m.ConflictCompareDialog
+  }))
+)
+
+const BRANCH_GROUPS_STORAGE_KEY = 'gitmanager.branchGroupCollapsed.v1'
+
+function loadCollapsedBranchGroups(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(BRANCH_GROUPS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
 
 interface ConfirmState {
   title: string
@@ -76,6 +99,17 @@ export function WorkspacePage() {
   const status = useAppStore((state) => state.status)
   const branches = useAppStore((state) => state.branches)
   const stashes = useAppStore((state) => state.stashes)
+  const worktrees = useAppStore((state) => state.worktrees)
+  const splitChunkDraft = useAppStore((state) => state.splitChunkDraft)
+  const setSplitChunkDraft = useAppStore((state) => state.setSplitChunkDraft)
+  const worktreeDialogOpen = useAppStore((state) => state.worktreeDialogOpen)
+  const setWorktreeDialogOpen = useAppStore((state) => state.setWorktreeDialogOpen)
+  const addWorktree = useAppStore((state) => state.addWorktree)
+  const removeWorktree = useAppStore((state) => state.removeWorktree)
+  const pruneWorktrees = useAppStore((state) => state.pruneWorktrees)
+  const openWorktreeWorkspace = useAppStore((state) => state.openWorktreeWorkspace)
+  const openWorktreeTerminal = useAppStore((state) => state.openWorktreeTerminal)
+  const splitPatchToWorktree = useAppStore((state) => state.splitPatchToWorktree)
   const loading = useAppStore((state) => state.loading)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const setActivePage = useAppStore((state) => state.setActivePage)
@@ -118,7 +152,7 @@ export function WorkspacePage() {
   )
   const lastConflictUndo = repoConflictUndoStack[repoConflictUndoStack.length - 1]
   const canUndoConflict = Boolean(lastConflictUndo)
-  const [leftTab, setLeftTab] = useState<'branches' | 'stashes' | 'account'>('branches')
+  const [leftTab, setLeftTab] = useState<'branches' | 'worktrees' | 'stashes' | 'account'>('branches')
   const [changesOverride, setChangesOverride] = useState<boolean | null>(null)
   const [changesHeight, setChangesHeight] = useState(248)
   const changesDragRef = useRef<{ startY: number; startHeight: number } | null>(null)
@@ -144,6 +178,22 @@ export function WorkspacePage() {
   const [accountId, setAccountId] = useState('')
   const [protocol, setProtocol] = useState<'https' | 'ssh'>('https')
 
+  // Identity-aware Worktree & Split-Chunk dialog state
+  const [wtAccountId, setWtAccountId] = useState('')
+  const [wtBranch, setWtBranch] = useState('')
+  const [wtBaseRef, setWtBaseRef] = useState('')
+  const [wtTargetPath, setWtTargetPath] = useState('')
+  const [wtCreateBranch, setWtCreateBranch] = useState(true)
+  const [wtOpenAfter, setWtOpenAfter] = useState(true)
+  const [removeWtTarget, setRemoveWtTarget] = useState<WorktreeInfo | null>(null)
+  const [removeWtForce, setRemoveWtForce] = useState(false)
+  const [removeWtDeleteBranch, setRemoveWtDeleteBranch] = useState(false)
+  const [splitAccountId, setSplitAccountId] = useState('')
+  const [splitBranch, setSplitBranch] = useState('')
+  const [splitTargetPath, setSplitTargetPath] = useState('')
+  const [splitRemoveSource, setSplitRemoveSource] = useState(true)
+  const [splitOpenAfter, setSplitOpenAfter] = useState(true)
+
   const [inspectedBranch, setInspectedBranch] = useState<Branch | null>(null)
   const [branchNodes, setBranchNodes] = useState<HistoryRow[]>([])
   const [branchNodesLoading, setBranchNodesLoading] = useState(false)
@@ -165,6 +215,7 @@ export function WorkspacePage() {
     setChangesOverride(null)
     setSelectedUnstaged(new Set())
     setSelectedStaged(new Set())
+    setRemoveWtTarget(null)
   }, [selectedRepoPath])
 
   useEffect(() => {
@@ -259,8 +310,71 @@ export function WorkspacePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [contextMenu, inspectedBranch, toggleInspector])
 
+  const [collapsedBranchGroups, setCollapsedBranchGroups] = useState<Record<string, boolean>>(
+    loadCollapsedBranchGroups
+  )
+  const toggleBranchGroupCollapsed = useCallback((groupKey: string) => {
+    setCollapsedBranchGroups((prev) => {
+      const next = { ...prev, [groupKey]: !prev[groupKey] }
+      try {
+        window.localStorage.setItem(BRANCH_GROUPS_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors.
+      }
+      return next
+    })
+  }, [])
+
   const localBranches = useMemo(() => branches.filter((branch) => branch.type === 'local'), [branches])
   const remoteBranches = useMemo(() => branches.filter((branch) => branch.type === 'remote'), [branches])
+  const worktreeByBranch = useMemo(() => {
+    const map = new Map<string, WorktreeInfo>()
+    for (const wt of worktrees) {
+      if (wt.branch && !wt.isCurrent) {
+        map.set(wt.branch, wt)
+      }
+    }
+    return map
+  }, [worktrees])
+
+  const accountMapById = useMemo(() => {
+    const map = new Map<string, (typeof accounts)[number]>()
+    for (const acc of accounts) map.set(acc.id, acc)
+    return map
+  }, [accounts])
+
+  const resolveBoundAccount = useCallback(
+    (targetPath: string) => {
+      const normalized = targetPath.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+      const boundId = config?.repoAccountBindings?.[normalized]
+      if (boundId && accountMapById.has(boundId)) return accountMapById.get(boundId)
+      if (repo && normalized === repo.path.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()) {
+        return repo.accountId ? accountMapById.get(repo.accountId) : undefined
+      }
+      return undefined
+    },
+    [accountMapById, config?.repoAccountBindings, repo]
+  )
+
+  useEffect(() => {
+    if (!splitChunkDraft) return
+    const defaultId = repo?.accountId || accountId || accounts[0]?.id || ''
+    const acc = accountMapById.get(defaultId)
+    const prefix = acc?.branchPrefix?.trim() || 'split/'
+    const normalizedPrefix = prefix.endsWith('/') || prefix.endsWith('-') ? prefix : `${prefix}/`
+    const fileSlug =
+      splitChunkDraft.file
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .toLowerCase() || 'patch'
+    setSplitAccountId(defaultId)
+    setSplitBranch(`${normalizedPrefix}${fileSlug}`)
+    setSplitTargetPath('')
+    setSplitRemoveSource(true)
+    setSplitOpenAfter(true)
+  }, [splitChunkDraft, repo?.accountId, accountId, accounts, accountMapById])
   const previewAccount = accounts.find((account) => account.id === accountId)
   const previewOwner = repo?.owner ?? ''
   const previewRepo = repo?.repo ?? ''
@@ -336,6 +450,36 @@ export function WorkspacePage() {
     }
   }
 
+  const activeAccount =
+    accounts.find((account) => account.id === (repo.accountId || accountId)) ??
+    accounts.find((account) => account.isDefault)
+  const activeQuickMode = repo.quickMode ?? activeAccount?.quickMode ?? 'safe'
+
+  const startCreateWorktree = (accountOverride?: string) => {
+    const nextAcctId = accountOverride ?? (repo.accountId || accountId || activeAccount?.id || '')
+    const acc = accounts.find((item) => item.id === nextAcctId)
+    setWtAccountId(nextAcctId)
+    setWtBranch(acc?.branchPrefix ?? '')
+    setWtBaseRef(status?.branch || repo.branch || '')
+    setWtTargetPath('')
+    setWtCreateBranch(true)
+    setWtOpenAfter(true)
+    setWorktreeDialogOpen(true)
+  }
+
+  const handleQuickCommitPush = async () => {
+    if (files.length === 0) return
+    if (unstaged.length > 0 && staged.length === 0) {
+      await stageFiles()
+    }
+    const msg = commitMessage.trim() || `chore: sync ${branchLabel}`
+    const ok = await commit(msg)
+    if (!ok) return
+    setCommitMessage('')
+    await pushRepo()
+    if (inspectedBranch) loadBranchNodes(inspectedBranch)
+  }
+
   const submitCommit = async () => {
     const ok = await commit(commitMessage)
     if (!ok) return
@@ -350,6 +494,11 @@ export function WorkspacePage() {
   }
 
   const handleSwitchBranch = async (name: string) => {
+    const occupiedWt = worktreeByBranch.get(name)
+    if (occupiedWt) {
+      await openWorktreeWorkspace(occupiedWt.path)
+      return true
+    }
     const ok = await switchBranch(name)
     if (ok && inspectedBranch) loadBranchNodes(inspectedBranch)
     return ok
@@ -661,6 +810,24 @@ export function WorkspacePage() {
             <GitBranch className="h-3 w-3" />
             {branchLabel}
           </Badge>
+          {repo.isWorktree ? (
+            <Badge variant="accent">
+              <GitFork className="h-3 w-3" />
+              {t('worktreeBadgeLabel')}
+            </Badge>
+          ) : null}
+          {activeAccount ? (
+            <Badge variant={activeQuickMode === 'fast' ? 'accent' : 'muted'}>
+              {activeQuickMode === 'fast' ? (
+                <>
+                  <Zap className="h-3 w-3" />
+                  {t('quickModeFast')}
+                </>
+              ) : (
+                t('quickModeSafe')
+              )}
+            </Badge>
+          ) : null}
           {status?.upstream ? <Badge variant="muted">↑ {status.upstream}</Badge> : null}
           {status && status.ahead > 0 ? (
             <Badge variant="success">
@@ -677,7 +844,37 @@ export function WorkspacePage() {
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {repo.identityMismatch && repo.accountId ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="border-[var(--warning-border)] bg-[var(--warning-soft)] text-[var(--warning)]"
+              loading={loading.mutation}
+              onClick={() => switchAccount(repo.accountId, protocol)}
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              {t('quickSyncIdentityBtn', { account: repo.accountName || t('tabAccount') })}
+            </Button>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={loading.mutation}
+            onClick={() => startCreateWorktree()}
+          >
+            <GitFork className="h-3.5 w-3.5" /> {t('quickNewWtBtn')}
+          </Button>
+          {activeQuickMode === 'fast' && files.length > 0 && conflicted.length === 0 ? (
+            <Button
+              variant="primary"
+              size="sm"
+              loading={loading.mutation}
+              onClick={() => void handleQuickCommitPush()}
+            >
+              <Zap className="h-3.5 w-3.5" /> {t('quickCommitPushBtn')}
+            </Button>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"
@@ -843,15 +1040,15 @@ export function WorkspacePage() {
           </div>
         ) : null}
 
-        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[264px_minmax(0,1fr)]">
+        <div className="relative grid grid-cols-1 gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[286px_minmax(0,1fr)]">
           <Card className="flex min-h-[260px] flex-col xl:min-h-0">
-            <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border)] px-2">
+            <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-[var(--border)] px-2">
               <div className="inline-flex min-w-0 flex-1 items-center overflow-hidden rounded-md bg-[var(--panel-soft)] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setLeftTab('branches')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'branches'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -862,9 +1059,24 @@ export function WorkspacePage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setLeftTab('worktrees')}
+                  className={cn(
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1 font-medium transition-colors',
+                    leftTab === 'worktrees'
+                      ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
+                      : 'text-[var(--muted)] hover:text-[var(--text)]'
+                  )}
+                >
+                  <span className="truncate">{t('tabWorktrees')}</span>
+                  {worktrees.length > 1 ? (
+                    <span className="shrink-0 text-[10px] tabular-nums text-[var(--accent)]">{worktrees.length}</span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLeftTab('stashes')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'stashes'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -879,7 +1091,7 @@ export function WorkspacePage() {
                   type="button"
                   onClick={() => setLeftTab('account')}
                   className={cn(
-                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded px-1 font-medium transition-colors',
+                    'focus-ring inline-flex h-[26px] min-w-0 flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded px-1 font-medium transition-colors',
                     leftTab === 'account'
                       ? 'bg-[var(--panel)] text-[var(--text-strong)] shadow-sm'
                       : 'text-[var(--muted)] hover:text-[var(--text)]'
@@ -891,20 +1103,27 @@ export function WorkspacePage() {
                   ) : null}
                 </button>
               </div>
-              <Tooltip content={t('newBranch')}>
+              <Tooltip content={leftTab === 'worktrees' ? t('newWorktreeBtn') : t('newBranch')}>
                 <Button
                   variant="ghost"
                   size="icon"
-                  aria-label={t('newBranch')}
-                  tabIndex={leftTab === 'branches' ? 0 : -1}
-                  aria-hidden={leftTab !== 'branches'}
+                  aria-label={leftTab === 'worktrees' ? t('newWorktreeBtn') : t('newBranch')}
+                  tabIndex={leftTab === 'branches' || leftTab === 'worktrees' ? 0 : -1}
+                  aria-hidden={leftTab !== 'branches' && leftTab !== 'worktrees'}
                   className={cn(
                     'h-7 w-7 shrink-0',
-                    leftTab !== 'branches' && 'pointer-events-none invisible'
+                    leftTab !== 'branches' && leftTab !== 'worktrees' && 'pointer-events-none invisible'
                   )}
-                  onClick={() => startCreateBranch()}
+                  onClick={() => {
+                    if (leftTab === 'worktrees') startCreateWorktree()
+                    else startCreateBranch()
+                  }}
                 >
-                  <GitBranchPlus className="h-3.5 w-3.5" />
+                  {leftTab === 'worktrees' ? (
+                    <Plus className="h-3.5 w-3.5" />
+                  ) : (
+                    <GitBranchPlus className="h-3.5 w-3.5" />
+                  )}
                 </Button>
               </Tooltip>
             </div>
@@ -914,7 +1133,10 @@ export function WorkspacePage() {
                 <BranchGroup
                   title={t('localGroup')}
                   branches={localBranches}
+                  collapsed={Boolean(collapsedBranchGroups.local)}
+                  onToggleCollapse={() => toggleBranchGroupCollapsed('local')}
                   inspectedRef={inspectedBranch?.refName}
+                  worktreeByBranch={worktreeByBranch}
                   onInspect={inspectBranch}
                   onSwitch={handleSwitchBranch}
                   onContextMenu={openBranchContextMenu}
@@ -923,6 +1145,8 @@ export function WorkspacePage() {
                 <BranchGroup
                   title={t('remoteGroup')}
                   branches={remoteBranches}
+                  collapsed={Boolean(collapsedBranchGroups.remote)}
+                  onToggleCollapse={() => toggleBranchGroupCollapsed('remote')}
                   inspectedRef={inspectedBranch?.refName}
                   onInspect={inspectBranch}
                   onSwitch={handleSwitchBranch}
@@ -933,6 +1157,119 @@ export function WorkspacePage() {
                     <Spinner />
                   </div>
                 ) : null}
+              </div>
+            ) : leftTab === 'worktrees' ? (
+              <div className="flex min-h-0 flex-1 flex-col p-3">
+                <div className="mb-2.5 flex shrink-0 items-center gap-1.5">
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    className="flex-1"
+                    disabled={loading.mutation}
+                    onClick={() => startCreateWorktree()}
+                  >
+                    <GitFork className="h-3.5 w-3.5" />
+                    {t('newWorktreeBtn')}
+                  </Button>
+                  {worktrees.some((wt) => wt.prunable) ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={loading.mutation}
+                      onClick={() => void pruneWorktrees()}
+                    >
+                      {t('worktreePruneBtn')}
+                    </Button>
+                  ) : null}
+                </div>
+
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+                  {worktrees.map((wt) => {
+                    const boundAcc = resolveBoundAccount(wt.path)
+                    const wtBranchLabel = wt.branch || wt.head || t('detachedHead')
+                    return (
+                      <div
+                        key={wt.path}
+                        className={cn(
+                          'rounded-md border p-2.5 transition-colors',
+                          wt.isCurrent
+                            ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/50'
+                            : 'border-[var(--border)] bg-[var(--panel-soft)]'
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                          <span
+                            className="min-w-0 flex-1 truncate text-xs font-semibold text-[var(--text-strong)]"
+                            title={wtBranchLabel}
+                          >
+                            {wtBranchLabel}
+                          </span>
+                          {wt.isMain ? <Badge variant="outline">{t('worktreeMainBadge')}</Badge> : null}
+                          {wt.isCurrent ? <Badge variant="accent">{t('worktreeCurrentBadge')}</Badge> : null}
+                        </div>
+
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <Badge variant={boundAcc ? 'success' : 'muted'}>
+                            <UserRound className="h-2.5 w-2.5" />
+                            {boundAcc ? boundAcc.name : t('worktreeUnbound')}
+                          </Badge>
+                          {boundAcc?.quickMode === 'fast' ? (
+                            <Badge variant="accent">{t('quickModeFast')}</Badge>
+                          ) : null}
+                        </div>
+
+                        <div className="code-font mt-1.5 truncate text-[11px] text-[var(--faint)]" title={wt.path}>
+                          {shortPath(wt.path, 38)}
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                          {!wt.isCurrent ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-6 px-2 text-[11px]"
+                              onClick={() => void openWorktreeWorkspace(wt.path)}
+                            >
+                              <FolderOpen className="h-3 w-3" />
+                              {t('worktreeOpenBtn')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => void openWorktreeTerminal(wt.path)}
+                          >
+                            <Terminal className="h-3 w-3" />
+                            {t('worktreeTerminalBtn')}
+                          </Button>
+                          {!wt.isMain ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="ml-auto h-6 px-2 text-[11px] text-[var(--faint)] hover:text-[var(--danger)]"
+                              disabled={loading.mutation}
+                              onClick={() => {
+                                setRemoveWtForce(false)
+                                setRemoveWtDeleteBranch(false)
+                                setRemoveWtTarget(wt)
+                              }}
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              {t('worktreeRemoveBtn')}
+                            </Button>
+                          ) : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                  {worktrees.length <= 1 ? (
+                    <div className="rounded-md border border-dashed border-[var(--border)] px-3 py-3 text-center text-[11px] leading-4 text-[var(--faint)]">
+                      {t('worktreeEmpty')}
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ) : leftTab === 'stashes' ? (
               <div className="flex min-h-0 flex-1 flex-col p-3">
@@ -1348,7 +1685,11 @@ export function WorkspacePage() {
         description={t('stashDiffDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
-        {stashDiff !== null ? <DiffView repoPath={repo.path} stash={stashDiff} /> : null}
+        {stashDiff !== null ? (
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView repoPath={repo.path} stash={stashDiff} />
+          </Suspense>
+        ) : null}
       </Dialog>
 
       <Dialog
@@ -1361,16 +1702,18 @@ export function WorkspacePage() {
         width="max-w-[min(1240px,96vw)]"
       >
         {diffTarget ? (
-          <DiffView
-            repoPath={repo.path}
-            file={diffTarget.file.path}
-            initialMode={diffTarget.mode}
-            unstagedAvailable={diffTarget.file.unstaged || diffTarget.file.untracked}
-            stagedAvailable={diffTarget.file.staged}
-            onChanged={async () => {
-              await refreshRepo()
-            }}
-          />
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView
+              repoPath={repo.path}
+              file={diffTarget.file.path}
+              initialMode={diffTarget.mode}
+              unstagedAvailable={diffTarget.file.unstaged || diffTarget.file.untracked}
+              stagedAvailable={diffTarget.file.staged}
+              onChanged={async () => {
+                await refreshRepo()
+              }}
+            />
+          </Suspense>
         ) : null}
       </Dialog>
 
@@ -1457,25 +1800,268 @@ export function WorkspacePage() {
         </div>
       </Dialog>
 
-      <ConflictCompareDialog
-        open={conflictDialog}
-        onOpenChange={setConflictDialog}
-        repoPath={repo.path}
-        branchName={branchLabel}
-        operation={status?.operation}
-        operationMessage={status?.operationMessage}
-        statusFiles={files}
-        initialFile={conflictInitialFile}
-        busy={Boolean(loading.mutation)}
-        onSaveResolved={saveConflictResolution}
-        onResolveSide={resolveConflict}
-        onContinueOperation={continueOperation}
-        onAbortOperation={abortOperation}
-        canUndoResolve={(file) =>
-          conflictUndoStack.some((entry) => entry.path === repo.path && entry.file === file)
+      {conflictDialog ? (
+        <Suspense fallback={null}>
+          <ConflictCompareDialog
+            open={conflictDialog}
+            onOpenChange={setConflictDialog}
+            repoPath={repo.path}
+            branchName={branchLabel}
+            operation={status?.operation}
+            operationMessage={status?.operationMessage}
+            statusFiles={files}
+            initialFile={conflictInitialFile}
+            busy={Boolean(loading.mutation)}
+            onSaveResolved={saveConflictResolution}
+            onResolveSide={resolveConflict}
+            onContinueOperation={continueOperation}
+            onAbortOperation={abortOperation}
+            canUndoResolve={(file) =>
+              conflictUndoStack.some((entry) => entry.path === repo.path && entry.file === file)
+            }
+            onUndoResolve={(file) => undoConflictResolution(file)}
+          />
+        </Suspense>
+      ) : null}
+
+      <Dialog
+        open={worktreeDialogOpen}
+        onOpenChange={setWorktreeDialogOpen}
+        title={t('worktreeDialogTitle')}
+        description={t('worktreeDialogDesc')}
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setWorktreeDialogOpen(false)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={loading.mutation}
+              disabled={!wtBranch.trim()}
+              onClick={async () => {
+                const created = await addWorktree({
+                  branch: wtBranch.trim(),
+                  baseRef: wtBaseRef.trim(),
+                  targetPath: wtTargetPath.trim(),
+                  createBranch: wtCreateBranch,
+                  accountId: wtAccountId,
+                  openAfter: wtOpenAfter
+                })
+                if (created) setWorktreeDialogOpen(false)
+              }}
+            >
+              <GitFork className="h-3.5 w-3.5" />
+              {t('create')}
+            </Button>
+          </>
         }
-        onUndoResolve={(file) => undoConflictResolution(file)}
-      />
+      >
+        <div className="space-y-3">
+          {accounts.length > 0 ? (
+            <Field label={t('worktreeAccountLabel')}>
+              <Select
+                value={wtAccountId}
+                onChange={(event) => {
+                  const nextId = event.target.value
+                  const prevAcc = accountMapById.get(wtAccountId)
+                  const nextAcc = accountMapById.get(nextId)
+                  setWtAccountId(nextId)
+                  const prevPref = prevAcc?.branchPrefix ?? ''
+                  const nextPref = nextAcc?.branchPrefix ?? ''
+                  if (!wtBranch.trim() || wtBranch === prevPref) {
+                    setWtBranch(nextPref)
+                  }
+                }}
+              >
+                <option value="">{t('worktreeUnbound')}</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.authType.toUpperCase()} · {acc.quickMode === 'fast' ? t('quickModeFast') : t('quickModeSafe')})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          <Field label={t('worktreeBranchLabel')}>
+            <Input
+              value={wtBranch}
+              onChange={(event) => setWtBranch(event.target.value)}
+              placeholder={t('branchNamePlaceholder')}
+              className="code-font"
+              autoFocus
+            />
+          </Field>
+          {wtCreateBranch ? (
+            <Field label={t('worktreeBaseLabel')}>
+              <Input
+                value={wtBaseRef}
+                onChange={(event) => setWtBaseRef(event.target.value)}
+                placeholder={t('currentHeadPlaceholder')}
+                className="code-font"
+              />
+            </Field>
+          ) : null}
+          <Field label={t('worktreePathLabel')}>
+            <Input
+              value={wtTargetPath}
+              onChange={(event) => setWtTargetPath(event.target.value)}
+              placeholder={t('worktreePathAutoPlaceholder')}
+              className="code-font"
+            />
+          </Field>
+          <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--text)]">{t('worktreeCreateNewBranch')}</span>
+            <Switch checked={wtCreateBranch} onCheckedChange={setWtCreateBranch} />
+          </div>
+          <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--text)]">{t('worktreeOpenAfterCreate')}</span>
+            <Switch checked={wtOpenAfter} onCheckedChange={setWtOpenAfter} />
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(removeWtTarget)}
+        onOpenChange={(open) => !open && setRemoveWtTarget(null)}
+        title={t('worktreeRemoveConfirmTitle')}
+        description={
+          removeWtTarget ? t('worktreeRemoveConfirmDesc', { path: removeWtTarget.path }) : undefined
+        }
+        width="max-w-md"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRemoveWtTarget(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="danger"
+              loading={loading.mutation}
+              onClick={async () => {
+                if (!removeWtTarget) return
+                const ok = await removeWorktree(removeWtTarget.path, {
+                  force: removeWtForce,
+                  deleteBranch: removeWtDeleteBranch,
+                  branchName: removeWtTarget.branch
+                })
+                if (ok) setRemoveWtTarget(null)
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {t('worktreeRemoveBtn')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2.5">
+          {removeWtTarget?.branch ? (
+            <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+              <span className="text-xs font-medium text-[var(--text)]">
+                {t('worktreeDeleteBranchAfter', { branch: removeWtTarget.branch })}
+              </span>
+              <Switch checked={removeWtDeleteBranch} onCheckedChange={setRemoveWtDeleteBranch} />
+            </div>
+          ) : null}
+          <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--text)]">{t('worktreeForceRemove')}</span>
+            <Switch checked={removeWtForce} onCheckedChange={setRemoveWtForce} />
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(splitChunkDraft)}
+        onOpenChange={(open) => !open && setSplitChunkDraft(null)}
+        title={t('splitHunkDialogTitle')}
+        description={
+          splitChunkDraft
+            ? t('splitHunkDialogDesc', { hunk: `${splitChunkDraft.file} ${splitChunkDraft.hunkHeader}` })
+            : undefined
+        }
+        width="max-w-lg"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSplitChunkDraft(null)}>
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              loading={loading.mutation}
+              disabled={!splitBranch.trim() || !splitChunkDraft}
+              onClick={async () => {
+                if (!splitChunkDraft) return
+                await splitPatchToWorktree({
+                  patch: splitChunkDraft.patch,
+                  sourceStaged: splitChunkDraft.sourceStaged,
+                  removeFromSource: splitRemoveSource,
+                  branch: splitBranch.trim(),
+                  baseRef: status?.branch || repo.branch || '',
+                  targetPath: splitTargetPath.trim(),
+                  createBranch: true,
+                  accountId: splitAccountId,
+                  openAfter: splitOpenAfter
+                })
+              }}
+            >
+              <GitFork className="h-3.5 w-3.5" />
+              {t('splitHunkBtn')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          {accounts.length > 0 ? (
+            <Field label={t('worktreeAccountLabel')}>
+              <Select
+                value={splitAccountId}
+                onChange={(event) => {
+                  const nextId = event.target.value
+                  const nextAcc = accountMapById.get(nextId)
+                  setSplitAccountId(nextId)
+                  const nextPref = nextAcc?.branchPrefix?.trim()
+                  if (nextPref && splitChunkDraft) {
+                    const normalizedPref = nextPref.endsWith('/') || nextPref.endsWith('-') ? nextPref : `${nextPref}/`
+                    const tail = splitBranch.includes('/') ? splitBranch.split('/').slice(1).join('/') : splitBranch
+                    setSplitBranch(`${normalizedPref}${tail || 'patch'}`)
+                  }
+                }}
+              >
+                <option value="">{t('worktreeUnbound')}</option>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.authType.toUpperCase()} · {acc.quickMode === 'fast' ? t('quickModeFast') : t('quickModeSafe')})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          <Field label={t('worktreeBranchLabel')}>
+            <Input
+              value={splitBranch}
+              onChange={(event) => setSplitBranch(event.target.value)}
+              placeholder="split/my-fix"
+              className="code-font"
+              autoFocus
+            />
+          </Field>
+          <Field label={t('worktreePathLabel')}>
+            <Input
+              value={splitTargetPath}
+              onChange={(event) => setSplitTargetPath(event.target.value)}
+              placeholder={t('worktreePathAutoPlaceholder')}
+              className="code-font"
+            />
+          </Field>
+          <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--text)]">{t('splitHunkRemoveSource')}</span>
+            <Switch checked={splitRemoveSource} onCheckedChange={setSplitRemoveSource} />
+          </div>
+          <div className="flex items-center justify-between rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+            <span className="text-xs font-medium text-[var(--text)]">{t('worktreeOpenAfterCreate')}</span>
+            <Switch checked={splitOpenAfter} onCheckedChange={setSplitOpenAfter} />
+          </div>
+        </div>
+      </Dialog>
 
       <Dialog
         open={Boolean(confirm)}
@@ -1521,7 +2107,10 @@ export function WorkspacePage() {
 function BranchGroup({
   title,
   branches,
+  collapsed,
+  onToggleCollapse,
   inspectedRef,
+  worktreeByBranch,
   onInspect,
   onSwitch,
   onContextMenu,
@@ -1529,7 +2118,10 @@ function BranchGroup({
 }: {
   title: string
   branches: Branch[]
+  collapsed: boolean
+  onToggleCollapse: () => void
   inspectedRef?: string
+  worktreeByBranch?: Map<string, WorktreeInfo>
   onInspect: (branch: Branch) => void
   onSwitch: (name: string) => Promise<boolean>
   onContextMenu: (branch: Branch, event: React.MouseEvent) => void
@@ -1539,10 +2131,28 @@ function BranchGroup({
   if (branches.length === 0) return null
   return (
     <div className="mb-2">
-      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-[var(--faint)]">{title}</div>
-      <div className="space-y-0.5">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={onToggleCollapse}
+        className="focus-ring mb-0.5 flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight
+            className={cn(
+              'h-3 w-3 shrink-0 transition-transform duration-150',
+              !collapsed && 'rotate-90'
+            )}
+          />
+          <span className="truncate">{title}</span>
+        </span>
+        <span className="shrink-0 text-[10px] tabular-nums">{branches.length}</span>
+      </button>
+      {!collapsed ? (
+        <div className="space-y-0.5">
         {branches.map((branch) => {
           const inspected = inspectedRef === branch.refName
+          const occupiedWt = branch.type === 'local' ? worktreeByBranch?.get(branch.shortName) : undefined
           return (
             <div
               key={branch.refName}
@@ -1566,6 +2176,19 @@ function BranchGroup({
               <span className="min-w-0 flex-1 truncate" title={branch.shortName}>
                 {branch.shortName}
               </span>
+              {occupiedWt ? (
+                <button
+                  type="button"
+                  title={t('worktreeOccupiedTooltip')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void onSwitch(branch.shortName)
+                  }}
+                  className="shrink-0 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1 py-0.5 text-[9.5px] font-semibold leading-none text-[var(--accent)] hover:brightness-105"
+                >
+                  {t('worktreeOccupiedBadge')}
+                </button>
+              ) : null}
               {onDelete && !branch.isCurrent ? (
                 <button
                   className="rounded p-0.5 text-[var(--faint)] opacity-0 transition-opacity hover:text-[var(--danger)] group-hover:opacity-100"
@@ -1589,7 +2212,8 @@ function BranchGroup({
             </div>
           )
         })}
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -1613,7 +2237,7 @@ function BranchNodesPanel({
   return (
     <Card
       style={{ boxShadow: 'var(--shadow-lg)' }}
-      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[276px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
+      className="flex min-h-[320px] max-h-[460px] flex-col border-[var(--border-strong)] bg-[var(--panel-solid)] xl:absolute xl:bottom-0 xl:left-[298px] xl:top-0 xl:z-20 xl:max-h-none xl:w-[356px]"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">

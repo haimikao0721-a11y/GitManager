@@ -2,6 +2,8 @@
 
 #include "common.hpp"
 
+#include <map>
+
 namespace gs {
 
 struct Account {
@@ -17,6 +19,9 @@ struct Account {
     std::string note;
     std::string authType = "https";
     bool isDefault = false;
+    std::string worktreeRoot;
+    std::string branchPrefix;
+    std::string quickMode = "safe";
 
     json ToJson() const;
     static Account FromJson(const json& value);
@@ -84,6 +89,30 @@ struct TerminalAppearanceSettings {
     void Normalize();
 };
 
+struct AgentExtension {
+    std::string id;
+    std::string alias;
+    std::string name;
+    std::string protocol = "acp";
+    std::string command;
+    std::vector<std::string> acpArgs;
+    std::string installCommand;
+    std::string loginCommand;
+    std::string versionArgs = "--version";
+    std::string description;
+    bool enabled = false;
+    bool acpConfigured = false;
+    bool autoListen = false;
+    std::string permissionMode = "ask";
+    bool builtin = false;
+    bool allowAutoTest = true;
+    std::map<std::string, std::string> configValues;
+
+    json ToJson() const;
+    static AgentExtension FromJson(const json& value);
+    void Normalize();
+};
+
 struct Settings {
     std::string theme = "dark";
     std::string language = "zh-CN";
@@ -103,6 +132,8 @@ struct Config {
     int version = 2;
     std::vector<std::string> scanRoots;
     std::vector<Account> accounts;
+    std::unordered_map<std::string, std::string> repoAccountBindings;
+    std::vector<AgentExtension> agentExtensions;
     Settings settings;
 
     json ToJson() const;

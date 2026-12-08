@@ -81,7 +81,228 @@ std::string ResolveDataDir() {
     return PathToUtf8(ExecutableDir() / L"data");
 }
 
+std::vector<AgentExtension> BuiltinAgentExtensions() {
+    std::vector<AgentExtension> out;
+
+    AgentExtension opencode;
+    opencode.id = "opencode";
+    opencode.alias = "opencode";
+    opencode.name = "OpenCode";
+    opencode.protocol = "acp";
+    opencode.command = "opencode";
+    opencode.acpArgs = {"acp"};
+    opencode.installCommand = "npm install -g opencode-ai";
+    opencode.loginCommand = "opencode auth login";
+    opencode.versionArgs = "--version";
+    opencode.description = "开源终端与 IDE 编程代理，原生内置标准 ACP (stdio JSON-RPC) 服务。";
+    opencode.builtin = true;
+    opencode.allowAutoTest = true;
+    out.push_back(opencode);
+
+    AgentExtension dsh;
+    dsh.id = "dsh-harness";
+    dsh.alias = "dsh";
+    dsh.name = "DeepSeek Harness (dsh)";
+    dsh.protocol = "acp";
+    dsh.command = "dsh";
+    dsh.acpArgs = {"--profile", "acp"};
+    dsh.installCommand = "npm install -g @deepseek-ai/dsh";
+    dsh.loginCommand = "dsh";
+    dsh.versionArgs = "--version";
+    dsh.description = "DeepSeek Harness 开源代理框架，支持 --profile acp 标准 JSON-RPC 调度。";
+    dsh.builtin = true;
+    dsh.allowAutoTest = true;
+    out.push_back(dsh);
+
+    AgentExtension antigravity;
+    antigravity.id = "antigravity";
+    antigravity.alias = "agy";
+    antigravity.name = "Google Antigravity";
+    antigravity.protocol = "acp";
+    antigravity.command = "agy";
+    antigravity.acpArgs = {"acp"};
+    antigravity.installCommand = "irm https://antigravity.google/cli/install.ps1 | iex";
+    antigravity.loginCommand = "agy acp --login";
+    antigravity.versionArgs = "--version";
+    antigravity.description =
+        "Google Antigravity 官方 CLI，内置 agy acp 标准 ACP stdio 服务；安装与登录均走官方 CLI。";
+    antigravity.builtin = true;
+    antigravity.allowAutoTest = true;
+    out.push_back(antigravity);
+
+    AgentExtension cursor;
+    cursor.id = "cursor";
+    cursor.alias = "cursor";
+    cursor.name = "Cursor CLI (ACP)";
+    cursor.protocol = "acp";
+    cursor.command = "agent";
+    cursor.acpArgs = {"acp"};
+    cursor.installCommand =
+        "irm 'https://cursor.com/install?win32=true' | iex;  # or: npm i -g @cursor/cli";
+    cursor.loginCommand = "agent login";
+    cursor.versionArgs = "--version";
+    cursor.description =
+        "Cursor 官方 CLI 的 ACP 入口（agent acp）。桌面 GUI 请用设置里的编辑器命令 cursor 打开仓库；后台调度走本 ACP stdio。";
+    cursor.builtin = true;
+    cursor.allowAutoTest = true;
+    out.push_back(cursor);
+
+    AgentExtension grok;
+    grok.id = "grok";
+    grok.alias = "grok";
+    grok.name = "Grok CLI (ACP)";
+    grok.protocol = "acp";
+    grok.command = "grok";
+    grok.acpArgs = {"agent", "stdio"};
+    grok.installCommand = "irm https://x.ai/cli/unified/install.ps1 | iex";
+    grok.loginCommand = "grok login";
+    grok.versionArgs = "--version";
+    grok.description =
+        "xAI Grok / Cursor Cloud 官方 CLI，使用 grok agent stdio 标准 ACP；复用本机 CLI 登录态或 XAI_API_KEY。";
+    grok.builtin = true;
+    grok.allowAutoTest = true;
+    out.push_back(grok);
+
+    AgentExtension devin;
+    devin.id = "devin";
+    devin.alias = "devin";
+    devin.name = "Devin CLI";
+    devin.protocol = "acp";
+    devin.command = "devin";
+    devin.acpArgs = {"acp"};
+    devin.installCommand = "irm https://static.devin.ai/cli/setup.ps1 | iex";
+    devin.loginCommand = "devin auth login";
+    devin.versionArgs = "--version";
+    devin.description =
+        "Devin 官方 CLI，内置 devin acp 标准 ACP stdio 服务；通过 devin auth login 独立登录，不走私有 Token。";
+    devin.builtin = true;
+    devin.allowAutoTest = true;
+    out.push_back(devin);
+
+    AgentExtension claude;
+    claude.id = "claude-code";
+    claude.alias = "claude";
+    claude.name = "Claude Code (ACP Adapter)";
+    claude.protocol = "acp";
+    claude.command = "claude-agent-acp";
+    claude.acpArgs = {};
+    claude.installCommand = "npm install -g @zed-industries/claude-agent-acp";
+    claude.loginCommand = "claude";
+    claude.versionArgs = "--version";
+    claude.description = "仅提供标准 ACP 适配配置与独立终端登录引导，不触碰或转发账户凭据，需手动启用后使用。";
+    claude.builtin = true;
+    claude.allowAutoTest = false;
+    out.push_back(claude);
+
+    AgentExtension codex;
+    codex.id = "codex";
+    codex.alias = "codex";
+    codex.name = "OpenAI Codex (ACP Adapter)";
+    codex.protocol = "acp";
+    codex.command = "codex-acp";
+    codex.acpArgs = {};
+    codex.installCommand = "npm install -g @zed-industries/codex-acp @agentclientprotocol/codex-acp";
+    codex.loginCommand = "codex login";
+    codex.versionArgs = "--version";
+    codex.description =
+        "Codex ACP 桥接（stdio JSON-RPC）。先 codex login 或配置 OPENAI_API_KEY；桌面 Codex/VS Code 扩展不走此通道，后台调度用本适配器。";
+    codex.builtin = true;
+    codex.allowAutoTest = true;
+    out.push_back(codex);
+
+    return out;
+}
+
+std::string NormalizeExtensionAlias(const std::string& raw) {
+    std::string out;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == '-' || ch == '_') {
+            out.push_back(static_cast<char>(std::tolower(ch)));
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+json AgentExtension::ToJson() const {
+    return json{
+        {"id", id},
+        {"alias", alias},
+        {"name", name},
+        {"protocol", protocol},
+        {"command", command},
+        {"acpArgs", acpArgs},
+        {"installCommand", installCommand},
+        {"loginCommand", loginCommand},
+        {"versionArgs", versionArgs},
+        {"description", description},
+        {"enabled", enabled},
+        {"acpConfigured", acpConfigured},
+        {"autoListen", autoListen},
+        {"permissionMode", permissionMode},
+        {"builtin", builtin},
+        {"allowAutoTest", allowAutoTest},
+        {"configValues", configValues},
+    };
+}
+
+AgentExtension AgentExtension::FromJson(const json& value) {
+    AgentExtension ext;
+    if (!value.is_object()) return ext;
+    ext.id = SafeString(value, "id", "");
+    ext.alias = SafeString(value, "alias", "");
+    ext.name = SafeString(value, "name", "");
+    ext.protocol = SafeString(value, "protocol", "acp");
+    ext.command = SafeString(value, "command", "");
+    if (value.contains("acpArgs") && value["acpArgs"].is_array()) {
+        for (const auto& item : value["acpArgs"]) {
+            if (item.is_string()) ext.acpArgs.push_back(item.get<std::string>());
+        }
+    }
+    ext.installCommand = SafeString(value, "installCommand", "");
+    ext.loginCommand = SafeString(value, "loginCommand", "");
+    ext.versionArgs = SafeString(value, "versionArgs", "--version");
+    ext.description = SafeString(value, "description", "");
+    ext.enabled = SafeBool(value, "enabled", false);
+    ext.acpConfigured = SafeBool(value, "acpConfigured", false);
+    ext.autoListen = SafeBool(value, "autoListen", false);
+    ext.permissionMode = SafeString(value, "permissionMode", "ask");
+    ext.builtin = SafeBool(value, "builtin", false);
+    ext.allowAutoTest = SafeBool(value, "allowAutoTest", true);
+    if (value.contains("configValues") && value["configValues"].is_object()) {
+        for (auto it = value["configValues"].begin(); it != value["configValues"].end(); ++it) {
+            if (it.value().is_string()) {
+                ext.configValues[it.key()] = it.value().get<std::string>();
+            }
+        }
+    }
+    ext.Normalize();
+    return ext;
+}
+
+void AgentExtension::Normalize() {
+    id = Trim(id);
+    alias = NormalizeExtensionAlias(Trim(alias));
+    name = Trim(name);
+    if (protocol != "acp") protocol = "acp";
+    command = Trim(command);
+    if (permissionMode != "ask" && permissionMode != "auto") permissionMode = "ask";
+    if (versionArgs.empty()) versionArgs = "--version";
+    if (id.empty() && !alias.empty()) id = alias;
+    if (id.empty()) id = RandomId();
+    if (alias.empty()) alias = NormalizeExtensionAlias(id);
+    if (name.empty()) name = alias;
+    std::map<std::string, std::string> normalizedConfigValues;
+    for (const auto& [rawKey, rawValue] : configValues) {
+        std::string key = Trim(rawKey);
+        std::string value = Trim(rawValue);
+        if (key.empty() || key.size() > 64 || value.size() > 4096) continue;
+        normalizedConfigValues[key] = value;
+        if (normalizedConfigValues.size() >= 16) break;
+    }
+    configValues = std::move(normalizedConfigValues);
+}
 
 json Account::ToJson() const {
     return json{
@@ -97,6 +318,9 @@ json Account::ToJson() const {
         {"note", note},
         {"authType", authType},
         {"isDefault", isDefault},
+        {"worktreeRoot", worktreeRoot},
+        {"branchPrefix", branchPrefix},
+        {"quickMode", quickMode == "fast" ? "fast" : "safe"},
     };
 }
 
@@ -114,6 +338,9 @@ Account Account::FromJson(const json& value) {
     account.note = SafeString(value, "note");
     account.authType = NormalizeAuthType(SafeString(value, "authType", "https"));
     account.isDefault = SafeBool(value, "isDefault", false);
+    account.worktreeRoot = SafeString(value, "worktreeRoot");
+    account.branchPrefix = SafeString(value, "branchPrefix");
+    account.quickMode = SafeString(value, "quickMode", "safe") == "fast" ? "fast" : "safe";
     return account;
 }
 
@@ -398,10 +625,18 @@ json Config::ToJson() const {
     for (const auto& account : accounts) accountsJson.push_back(account.ToJson());
     json rootsJson = json::array();
     for (const auto& root : scanRoots) rootsJson.push_back(root);
+    json bindingsJson = json::object();
+    for (const auto& [repoKey, accountId] : repoAccountBindings) {
+        if (!repoKey.empty() && !accountId.empty()) bindingsJson[repoKey] = accountId;
+    }
+    json extensionsJson = json::array();
+    for (const auto& ext : agentExtensions) extensionsJson.push_back(ext.ToJson());
     return json{
         {"version", version},
         {"scanRoots", rootsJson},
         {"accounts", accountsJson},
+        {"repoAccountBindings", bindingsJson},
+        {"agentExtensions", extensionsJson},
         {"settings", settings.ToJson()},
         {"updatedAt", IsoNow()},
     };
@@ -421,6 +656,22 @@ Config Config::FromJson(const json& value) {
     if (value.is_object() && value.contains("accounts") && value["accounts"].is_array()) {
         for (const auto& item : value["accounts"]) {
             if (item.is_object()) config.accounts.push_back(Account::FromJson(item));
+        }
+    }
+    if (value.is_object() && value.contains("repoAccountBindings") &&
+        value["repoAccountBindings"].is_object()) {
+        for (const auto& [k, v] : value["repoAccountBindings"].items()) {
+            if (v.is_string()) {
+                std::string key = NormalizeRepoKey(k);
+                std::string acct = Trim(v.get<std::string>());
+                if (!key.empty() && !acct.empty()) config.repoAccountBindings[key] = acct;
+            }
+        }
+    }
+    if (value.is_object() && value.contains("agentExtensions") &&
+        value["agentExtensions"].is_array()) {
+        for (const auto& item : value["agentExtensions"]) {
+            if (item.is_object()) config.agentExtensions.push_back(AgentExtension::FromJson(item));
         }
     }
     if (value.is_object() && value.contains("settings") && value["settings"].is_object()) {
@@ -608,6 +859,37 @@ void Config::Normalize() {
         if (normalizedCombos.size() >= 20) break;
     }
     settings.themeCombos = normalizedCombos;
+
+    auto builtins = BuiltinAgentExtensions();
+    std::vector<AgentExtension> mergedExtensions;
+    for (auto& def : builtins) {
+        auto it = std::find_if(agentExtensions.begin(), agentExtensions.end(),
+                               [&](const AgentExtension& saved) { return saved.id == def.id; });
+        if (it != agentExtensions.end()) {
+            // Keep user prefs (enabled / permission / models) but always refresh the
+            // builtin launch recipe so ACP command upgrades (Cursor agent acp, etc.) ship.
+            AgentExtension merged = def;
+            if (!it->alias.empty()) merged.alias = it->alias;
+            merged.enabled = it->enabled;
+            merged.acpConfigured = it->acpConfigured;
+            merged.autoListen = it->autoListen;
+            merged.permissionMode = it->permissionMode;
+            merged.configValues = it->configValues;
+            merged.Normalize();
+            mergedExtensions.push_back(std::move(merged));
+        } else {
+            mergedExtensions.push_back(def);
+        }
+    }
+    for (auto& custom : agentExtensions) {
+        if (custom.builtin) continue;
+        bool isBuiltinId = std::any_of(builtins.begin(), builtins.end(),
+                                       [&](const AgentExtension& b) { return b.id == custom.id; });
+        if (isBuiltinId) continue;
+        custom.Normalize();
+        mergedExtensions.push_back(custom);
+    }
+    agentExtensions = std::move(mergedExtensions);
 }
 
 }  // namespace gs

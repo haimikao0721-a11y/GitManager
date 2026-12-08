@@ -7,6 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(gitcore
     src/main.cpp
+    src/rpc_engine.cpp
+    src/acp.cpp
+    src/mcp_bridge.cpp
     src/config.cpp
     src/git.cpp
     src/platform.cpp
@@ -53,4 +56,46 @@ endif()
 set_target_properties(launcher PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     OUTPUT_NAME "launcher"
+)
+
+add_executable(gitnative WIN32
+    src/native/native_main.cpp
+    src/native/native_app.cpp
+    src/native/native_sidebar.cpp
+    src/native/native_workspace.cpp
+    src/native/native_pages.cpp
+    src/native/native_terminal.cpp
+    src/native/webview2_host.cpp
+    src/rpc_engine.cpp
+    src/acp.cpp
+    src/mcp_bridge.cpp
+    src/config.cpp
+    src/git.cpp
+    src/platform.cpp
+    src/terminal.cpp
+    src/watcher.cpp
+    src/app.rc
+)
+add_custom_command(TARGET gitnative POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/WebView2Loader.dll"
+        "$<TARGET_FILE_DIR:gitnative>/WebView2Loader.dll"
+)
+target_include_directories(gitnative PRIVATE src)
+target_compile_definitions(gitnative PRIVATE UNICODE _UNICODE)
+target_link_libraries(gitnative PRIVATE
+    d2d1 dwrite dwmapi imm32 windowscodecs
+    advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32
+)
+if(MINGW)
+    target_link_options(gitnative PRIVATE -mwindows -static -static-libgcc -static-libstdc++)
+endif()
+if(MSVC)
+    target_compile_options(gitnative PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(gitnative PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+set_target_properties(gitnative PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    OUTPUT_NAME "GitNative"
 )

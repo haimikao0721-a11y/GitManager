@@ -3,8 +3,40 @@
 #  Starts the C++ web server and opens the UI as a browser app.
 # ============================================================
 
+param(
+  [switch]$Web,
+  [string]$Repo = ''
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+$devNative = Join-Path $root 'core\build\GitNative.exe'
+$distNative = Join-Path $root 'GitNative.exe'
+if (-not $Web -and $env:GIT_SWITCHER_PREFER_WEB -ne '1') {
+  if (Test-Path $devNative) {
+    $data = Join-Path $root 'core\build\data'
+    New-Item -ItemType Directory -Path $data -Force | Out-Null
+    $env:GIT_SWITCHER_V2_DATA = $data
+    if ($Repo) {
+      Start-Process -FilePath $devNative -ArgumentList @('--repo', $Repo) -WorkingDirectory $root | Out-Null
+    } else {
+      Start-Process -FilePath $devNative -WorkingDirectory $root | Out-Null
+    }
+    exit 0
+  }
+  if (Test-Path $distNative) {
+    $data = Join-Path $root 'data'
+    New-Item -ItemType Directory -Path $data -Force | Out-Null
+    $env:GIT_SWITCHER_V2_DATA = $data
+    if ($Repo) {
+      Start-Process -FilePath $distNative -ArgumentList @('--repo', $Repo) -WorkingDirectory $root | Out-Null
+    } else {
+      Start-Process -FilePath $distNative -WorkingDirectory $root | Out-Null
+    }
+    exit 0
+  }
+}
 
 $devCore = Join-Path $root 'core\build\gitcore.exe'
 $devWeb = Join-Path $root 'app\out\renderer'

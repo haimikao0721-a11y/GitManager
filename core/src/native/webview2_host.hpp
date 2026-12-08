@@ -1,0 +1,122 @@
+#pragma once
+
+#include "../rpc_engine.hpp"
+#include "webview2_min.hpp"
+
+#include <d2d1.h>
+#include <dwrite.h>
+#include <dwmapi.h>
+#include <wincodec.h>
+
+#include <atomic>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+
+namespace gs::native {
+
+constexpr UINT WM_APP_WV_POST_JSON = WM_APP + 201;
+
+class WebView2Host {
+public:
+    WebView2Host();
+    ~WebView2Host();
+
+    static bool IsRuntimeAvailable();
+    bool InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::string& initialRepo = {});
+    int RunMessageLoop();
+    bool RenderSplashSmoke(const std::string& outPngPath);
+
+    // Called from COM handlers
+    void OnEnvironmentCreated(HRESULT hr, wv2::ICoreWebView2Environment* env);
+    void OnControllerCreated(HRESULT hr, wv2::ICoreWebView2Controller* ctrl);
+    void OnNavigationCompleted();
+    void OnWebMessageReceived(wv2::ICoreWebView2WebMessageReceivedEventArgs* args);
+    void OnNewWindowRequested(wv2::ICoreWebView2NewWindowRequestedEventArgs* args);
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    bool EnsureD2D();
+    void DiscardD2D();
+    void PaintSplash();
+    void UpdateDwmTheme();
+    void UpdateDpi(UINT dpi);
+    void SyncWebViewBounds();
+    void RevealWebView();
+
+    fs::path ResolveWebRoot() const;
+    HMODULE LoadWebView2Loader() const;
+    void StartWebView2Init();
+
+    void PostJsonToJs(const json& payload);
+    void FlushOutboundJson();
+    void HandleIncomingJson(const json& msg);
+
+    void SubscribeWatcher(const std::string& repoPath);
+    void UnsubscribeWatcher();
+    void StartTerminalStream(const std::string& id);
+    void StopAllTerminalStreams();
+
+    void ToggleFullscreen();
+    void ApplyThemeHeader(const std::string& theme);
+
+    HINSTANCE hInstance_ = nullptr;
+    HWND hwnd_ = nullptr;
+    float dpiScale_ = 1.0f;
+    float widthDip_ = 1440.0f;
+    float heightDip_ = 900.0f;
+    bool fullscreen_ = false;
+    WINDOWPLACEMENT savedPlacement_{};
+    std::string theme_ = "dark";
+    std::string accentHex_;
+    std::string initialRepo_;
+
+    // Direct2D 60fps Animated Splash resources
+    ID2D1Factory* d2dFactory_ = nullptr;
+    IDWriteFactory* dwriteFactory_ = nullptr;
+    ID2D1HwndRenderTarget* hwndTarget_ = nullptr;
+    ID2D1RenderTarget* activeTarget_ = nullptr;
+    ID2D1SolidColorBrush* solidBrush_ = nullptr;
+    IDWriteTextFormat* fmtTitle_ = nullptr;
+    IDWriteTextFormat* fmtSub_ = nullptr;
+    IDWriteTextFormat* fmtBadge_ = nullptr;
+
+    UINT_PTR splashTimerId_ = 1;
+    ULONGLONG splashStartTick_ = 0;
+    bool splashActive_ = true;
+    std::wstring splashStatusText_ = L"正在初始化原生工作区…";
+
+    // WebView2 COM objects
+    HMODULE loaderMod_ = nullptr;
+    wv2::ICoreWebView2Environment* env_ = nullptr;
+    wv2::ICoreWebView2Controller* controller_ = nullptr;
+    wv2::ICoreWebView2* webview_ = nullptr;
+    bool webReadySignaled_ = false;
+    bool navCompleted_ = false;
+
+    // Outbound message queue (worker threads -> UI thread -> PostWebMessageAsJson)
+    std::mutex outMutex_;
+    std::deque<std::string> outQueue_;
+
+    // Watcher stream
+    std::shared_ptr<RepoWatcher> watcher_;
+    std::string watchedRepoPath_;
+    std::thread watcherThread_;
+    std::atomic<bool> stopWatcher_{false};
+
+    // Terminal stream threads keyed by terminal id
+    struct TermReader {
+        std::atomic<bool> stop{false};
+        std::thread thread;
+    };
+    std::mutex termMutex_;
+    std::unordered_map<std::string, std::unique_ptr<TermReader>> termReaders_;
+};
+
+}  // namespace gs::native

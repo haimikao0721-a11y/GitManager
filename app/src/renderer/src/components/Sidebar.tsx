@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -71,7 +72,14 @@ export function Sidebar() {
   const scanRepos = useAppStore((state) => state.scanRepos)
   const setDefaultAccount = useAppStore((state) => state.setDefaultAccount)
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
+  const agentTasks = useAppStore((state) => state.agentTasks)
   const loading = useAppStore((state) => state.loading)
+  const runningTasksCount = agentTasks.filter(
+    (task) =>
+      task.status === 'starting' ||
+      task.status === 'running' ||
+      task.status === 'waiting_permission'
+  ).length
 
   const [driveFilter, setDriveFilter] = useState<string>('all')
   const [collapsedDrives, setCollapsedDrives] = useState<Record<string, boolean>>({})
@@ -310,6 +318,33 @@ export function Sidebar() {
                     activePage === 'terminal' ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
                   )}
                 />
+              </button>
+            </Tooltip>
+
+            <Tooltip content={t('agentHubTitle')} side="right">
+              <button
+                type="button"
+                aria-label={t('agentHubTitle')}
+                onClick={() => setActivePage('agent')}
+                className={cn(
+                  'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
+                  activePage === 'agent'
+                    ? 'bg-[var(--accent-soft)] text-[var(--text-strong)]'
+                    : 'text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]'
+                )}
+              >
+                {activePage === 'agent' ? (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r bg-[var(--accent)]" />
+                ) : null}
+                <Bot
+                  className={cn(
+                    'h-4 w-4 shrink-0',
+                    activePage === 'agent' ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
+                  )}
+                />
+                {runningTasksCount > 0 ? (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+                ) : null}
               </button>
             </Tooltip>
 
@@ -643,6 +678,25 @@ export function Sidebar() {
           <div className="shrink-0 space-y-2 border-t border-[var(--border)] p-2.5">
             <button
               type="button"
+              onClick={() => setActivePage('agent')}
+              className={cn(
+                'focus-ring flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors',
+                activePage === 'agent'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--panel)] text-[var(--muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]'
+              )}
+              title={t('agentHubTitle')}
+            >
+              <Bot className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t('agentHubTitle')}</span>
+              {runningTasksCount > 0 ? (
+                <span className="rounded bg-[var(--accent-soft)] px-1 text-[10px] tabular-nums text-[var(--accent)]">
+                  {runningTasksCount}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
               onClick={() => setActivePage('terminal')}
               className={cn(
                 'focus-ring flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors',
@@ -877,6 +931,24 @@ export function Sidebar() {
                 </button>
 
                 <div className="my-1 border-t border-[var(--border)]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActivePage('agent')
+                    setMenuOpen(false)
+                  }}
+                  className={cn(
+                    'focus-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors',
+                    activePage === 'agent'
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--text-strong)]'
+                      : 'text-[var(--text)] hover:bg-[var(--panel-soft)]'
+                  )}
+                >
+                  <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                  <span className="min-w-0 flex-1">{t('agentHubTitle')}</span>
+                </button>
 
                 <button
                   type="button"

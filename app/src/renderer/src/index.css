@@ -198,6 +198,29 @@ pre,
   border-radius: 6px;
 }
 
+/* Agent Center is one continuous window: inner cards flatten into the surface. */
+.agent-surface {
+  background-color: var(--panel-solid);
+  background-image: linear-gradient(var(--panel-solid), var(--panel-solid));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.agent-surface .panel {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.agent-surface .panel.agent-tint {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 8px;
+}
+
 .glass-surface {
   backdrop-filter: var(--panel-blur, none);
   -webkit-backdrop-filter: var(--panel-blur, none);

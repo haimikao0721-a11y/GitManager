@@ -1,4 +1,4 @@
-import type { RepoChangeEvent } from '@/types/api'
+import type { AgentTask, RepoChangeEvent } from '@/types/api'
 
 export function getAuthToken(): string {
   if (typeof document === 'undefined') return ''
@@ -10,7 +10,23 @@ export function subscribeRepoEvents(
   onEvent: (event: RepoChangeEvent) => void,
   onError?: (error: Event) => void
 ): () => void {
-  if (!repoPath || typeof EventSource === 'undefined') {
+  if (!repoPath) return () => {}
+  if (typeof window !== 'undefined' && (window as any).__GIT_NATIVE_WEBVIEW2__ && (window as any).chrome?.webview) {
+    const wv = (window as any).chrome.webview
+    const handler = (event: MessageEvent) => {
+      const msg = event.data
+      if (msg && msg.type === 'repo-changed' && msg.event) {
+        onEvent(msg.event as RepoChangeEvent)
+      }
+    }
+    wv.addEventListener('message', handler)
+    wv.postMessage({ type: 'repo.subscribe', path: repoPath })
+    return () => {
+      wv.removeEventListener('message', handler)
+      wv.postMessage({ type: 'repo.unsubscribe' })
+    }
+  }
+  if (typeof EventSource === 'undefined') {
     return () => {}
   }
 
@@ -40,5 +56,21 @@ export function subscribeRepoEvents(
     source.removeEventListener('repo-changed', handleRepoChanged as EventListener)
     source.removeEventListener('error', handleError)
     source.close()
+  }
+}
+
+export function subscribeAgentTaskEvents(
+  onEvent: (payload: { event: string; task: AgentTask }) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<{ event?: string; task?: AgentTask }>).detail
+    if (detail?.task && detail.event) {
+      onEvent({ event: detail.event, task: detail.task })
+    }
+  }
+  window.addEventListener('native-agent-task-event', handler)
+  return () => {
+    window.removeEventListener('native-agent-task-event', handler)
   }
 }

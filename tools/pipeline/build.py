@@ -35,15 +35,16 @@ def pnpm(*args: str, cwd: Path = APP) -> None:
     run(["cmd.exe", "/c", exe, *args], cwd=cwd)
 
 
-def check_environment() -> None:
-    required = ["cmake", "g++", "git", "node", "pnpm", "python"]
+def check_environment(core_only: bool = False) -> None:
+    required = ["cmake", "g++", "git", "python"] if core_only else ["cmake", "g++", "git", "node", "pnpm", "python"]
     missing = [name for name in required if not which(name)]
     if missing:
         raise SystemExit(f"Missing required tools: {', '.join(missing)}")
     print("cmake :", subprocess.check_output(["cmake", "--version"], text=True).splitlines()[0])
     print("g++   :", subprocess.check_output(["g++", "--version"], text=True).splitlines()[0])
-    print("node  :", subprocess.check_output(["node", "--version"], text=True).strip())
-    print("pnpm  :", subprocess.check_output(["cmd.exe", "/c", which("pnpm") or "pnpm", "--version"], text=True).strip())
+    if not core_only:
+        print("node  :", subprocess.check_output(["node", "--version"], text=True).strip())
+        print("pnpm  :", subprocess.check_output(["cmd.exe", "/c", which("pnpm") or "pnpm", "--version"], text=True).strip())
 
 
 def build_core() -> Path:
@@ -69,6 +70,9 @@ def build_core() -> Path:
     launcher_exe = build_dir / "launcher.exe"
     if not launcher_exe.exists():
         raise SystemExit(f"core build did not produce {launcher_exe}")
+    native_exe = build_dir / "GitNative.exe"
+    if not native_exe.exists():
+        raise SystemExit(f"core build did not produce {native_exe}")
     return core_exe
 
 
@@ -110,7 +114,7 @@ def assemble(
         raise SystemExit(f"launcher not found: {source_launcher}")
 
     target_dist.mkdir(parents=True, exist_ok=True)
-    for name in ("gitcore.exe", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
+    for name in ("gitcore.exe", "GitNative.exe", "WebView2Loader.dll", "Git账户切换器.exe", "GitManager.exe", "Git管理器.exe", "web", "start.ps1", "启动.ps1", "README.md", "README.en.md", "CHANGELOG.md", "CHANGELOG.en.md", "VERSION", "docs", "assets", "app.lnk", "Git账户切换器.lnk"):
         target = target_dist / name
         if target.is_dir():
             shutil.rmtree(target)
@@ -118,6 +122,12 @@ def assemble(
             target.unlink()
     shutil.copy2(core_exe, target_dist / "gitcore.exe")
     shutil.copy2(source_launcher, target_dist / "Git管理器.exe")
+    source_native = core_exe.parent / "GitNative.exe"
+    if source_native.exists():
+        shutil.copy2(source_native, target_dist / "GitNative.exe")
+    source_wv2 = CORE / "third_party" / "webview2" / "WebView2Loader.dll"
+    if source_wv2.exists():
+        shutil.copy2(source_wv2, target_dist / "WebView2Loader.dll")
     shutil.copytree(source_web, target_dist / "web")
     shutil.copy2(ROOT / "start.ps1", target_dist / "start.ps1")
     for name in ("README.md", "README.en.md", "VERSION", "CHANGELOG.md", "CHANGELOG.en.md", "LICENSE"):
@@ -143,6 +153,8 @@ def package_release(dist_dir: Path = DIST, release_dir: Path = RELEASE) -> Path:
         zip_path.unlink()
 
     include_items = (
+        "GitNative.exe",
+        "WebView2Loader.dll",
         "gitcore.exe",
         "Git管理器.exe",
         "web",
@@ -188,7 +200,7 @@ def main() -> int:
     parser.add_argument("--package", action="store_true", help="also create release zip archive (excludes data/)")
     args = parser.parse_args()
 
-    check_environment()
+    check_environment(core_only=args.core_only)
     if not args.ui_only:
         core_exe = build_core()
         if not args.skip_tests:

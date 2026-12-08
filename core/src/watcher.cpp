@@ -1,4 +1,5 @@
 #include "watcher.hpp"
+#include "git.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -32,16 +33,6 @@ bool HasPathComponent(const std::string& normalizedLower, const std::string& com
 
 bool IsIndexLockPath(const std::string& normalizedLower) {
     return normalizedLower == ".git/index.lock";
-}
-
-std::string NormalizeRepoKey(const std::string& path) {
-    std::error_code ec;
-    fs::path p = PathFromUtf8(Trim(path));
-    fs::path canonical = fs::weakly_canonical(p, ec);
-    std::string key = PathToUtf8(ec ? p : canonical);
-    std::replace(key.begin(), key.end(), '/', '\\');
-    while (key.size() > 3 && key.back() == '\\') key.pop_back();
-    return ToLower(std::move(key));
 }
 
 std::string FormatWin32Error(const std::string& prefix, DWORD code) {
@@ -113,12 +104,38 @@ bool RepoWatcher::Start(std::string& error) {
     if (worker_.joinable()) return true;
 
     stopRequested_ = false;
+    watchExternalGitDir_ = false;
+    gitDirPath_.clear();
+    std::error_code ec;
+    fs::path resolvedGitDir = GitDirForRepo(repoPath_);
+    if (!resolvedGitDir.empty() && fs::is_directory(resolvedGitDir, ec)) {
+        gitDirPath_ = resolvedGitDir;
+        fs::path localDotGit = fs::path(repoPathWide_) / L".git";
+        if (NormalizeRepoKey(PathToUtf8(resolvedGitDir)) != NormalizeRepoKey(PathToUtf8(localDotGit))) {
+            watchExternalGitDir_ = true;
+        }
+    }
+
     stopEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     overlappedEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (watchExternalGitDir_) {
+        gitOverlappedEvent_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    }
     HANDLE armedEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    if (!stopEvent_ || !overlappedEvent_ || !armedEvent) {
-        error = FormatWin32Error("Failed to create watcher events", GetLastError());
+    auto cleanupHandles = [&]() {
         if (armedEvent) CloseHandle(armedEvent);
+        if (gitDirHandle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(gitDirHandle_);
+            gitDirHandle_ = INVALID_HANDLE_VALUE;
+        }
+        if (dirHandle_ != INVALID_HANDLE_VALUE) {
+            CloseHandle(dirHandle_);
+            dirHandle_ = INVALID_HANDLE_VALUE;
+        }
+        if (gitOverlappedEvent_) {
+            CloseHandle(gitOverlappedEvent_);
+            gitOverlappedEvent_ = nullptr;
+        }
         if (overlappedEvent_) {
             CloseHandle(overlappedEvent_);
             overlappedEvent_ = nullptr;
@@ -127,6 +144,11 @@ bool RepoWatcher::Start(std::string& error) {
             CloseHandle(stopEvent_);
             stopEvent_ = nullptr;
         }
+    };
+    if (!stopEvent_ || !overlappedEvent_ || !armedEvent ||
+        (watchExternalGitDir_ && !gitOverlappedEvent_)) {
+        error = FormatWin32Error("Failed to create watcher events", GetLastError());
+        cleanupHandles();
         return false;
     }
 
@@ -140,25 +162,32 @@ bool RepoWatcher::Start(std::string& error) {
         nullptr);
     if (dirHandle_ == INVALID_HANDLE_VALUE) {
         error = FormatWin32Error("Failed to open repository directory for watching", GetLastError());
-        CloseHandle(armedEvent);
-        CloseHandle(overlappedEvent_);
-        overlappedEvent_ = nullptr;
-        CloseHandle(stopEvent_);
-        stopEvent_ = nullptr;
+        cleanupHandles();
         return false;
+    }
+
+    if (watchExternalGitDir_) {
+        gitDirHandle_ = CreateFileW(
+            gitDirPath_.c_str(),
+            FILE_LIST_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+            nullptr);
+        if (gitDirHandle_ == INVALID_HANDLE_VALUE) {
+            // Non-fatal fallback: keep working tree watcher active even if gitdir cannot be opened.
+            watchExternalGitDir_ = false;
+            CloseHandle(gitOverlappedEvent_);
+            gitOverlappedEvent_ = nullptr;
+        }
     }
 
     try {
         worker_ = std::thread(&RepoWatcher::WorkerLoop, this, armedEvent);
     } catch (const std::exception& exc) {
         error = std::string("Failed to start watcher thread: ") + exc.what();
-        CloseHandle(armedEvent);
-        CloseHandle(dirHandle_);
-        dirHandle_ = INVALID_HANDLE_VALUE;
-        CloseHandle(overlappedEvent_);
-        overlappedEvent_ = nullptr;
-        CloseHandle(stopEvent_);
-        stopEvent_ = nullptr;
+        cleanupHandles();
         return false;
     }
 
@@ -184,9 +213,17 @@ void RepoWatcher::Stop() {
         CloseHandle(dirHandle_);
         dirHandle_ = INVALID_HANDLE_VALUE;
     }
+    if (gitDirHandle_ != INVALID_HANDLE_VALUE) {
+        CloseHandle(gitDirHandle_);
+        gitDirHandle_ = INVALID_HANDLE_VALUE;
+    }
     if (overlappedEvent_) {
         CloseHandle(overlappedEvent_);
         overlappedEvent_ = nullptr;
+    }
+    if (gitOverlappedEvent_) {
+        CloseHandle(gitOverlappedEvent_);
+        gitOverlappedEvent_ = nullptr;
     }
     if (stopEvent_) {
         CloseHandle(stopEvent_);
@@ -226,7 +263,8 @@ void RepoWatcher::WakeListeners() {
 }
 
 bool RepoWatcher::IsFreshIndexLockPresent() const {
-    fs::path lockPath = fs::path(repoPathWide_) / L".git" / L"index.lock";
+    fs::path gitBase = gitDirPath_.empty() ? (fs::path(repoPathWide_) / L".git") : gitDirPath_;
+    fs::path lockPath = gitBase / L"index.lock";
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (!GetFileAttributesExW(lockPath.c_str(), GetFileExInfoStandard, &data)) {
         return false;
@@ -267,20 +305,22 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
         FILE_NOTIFY_CHANGE_CREATION;
 
     std::vector<uint8_t> buffer(kWatchBufferBytes);
+    std::vector<uint8_t> gitBuffer(watchExternalGitDir_ ? kWatchBufferBytes : 0);
     OVERLAPPED ov{};
+    OVERLAPPED gitOv{};
 
-    auto postRead = [&]() -> bool {
-        ResetEvent(overlappedEvent_);
-        ZeroMemory(&ov, sizeof(ov));
-        ov.hEvent = overlappedEvent_;
+    auto postRead = [&](HANDLE handle, HANDLE ev, std::vector<uint8_t>& buf, OVERLAPPED& targetOv) -> bool {
+        ResetEvent(ev);
+        ZeroMemory(&targetOv, sizeof(targetOv));
+        targetOv.hEvent = ev;
         BOOL ok = ReadDirectoryChangesW(
-            dirHandle_,
-            buffer.data(),
-            static_cast<DWORD>(buffer.size()),
+            handle,
+            buf.data(),
+            static_cast<DWORD>(buf.size()),
             TRUE,
             kNotifyFilter,
             nullptr,
-            &ov,
+            &targetOv,
             nullptr);
         if (!ok && GetLastError() != ERROR_IO_PENDING) {
             return false;
@@ -288,7 +328,10 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
         return true;
     };
 
-    bool readActive = postRead();
+    bool readActive = postRead(dirHandle_, overlappedEvent_, buffer, ov);
+    bool gitReadActive = watchExternalGitDir_ && gitDirHandle_ != INVALID_HANDLE_VALUE
+                             ? postRead(gitDirHandle_, gitOverlappedEvent_, gitBuffer, gitOv)
+                             : false;
     SetEvent(armedEvent);
     if (!readActive) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -340,6 +383,32 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
         pendingHeadChanged = false;
     };
 
+    auto processBuffer = [&](const std::vector<uint8_t>& buf, DWORD bytes, const char* prefix) {
+        size_t offset = 0;
+        while (offset < bytes) {
+            const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buf.data() + offset);
+            std::wstring relWide(info->FileName, info->FileNameLength / sizeof(wchar_t));
+            std::string relUtf8 = WideToUtf8(relWide);
+            std::string relNorm = NormalizeRelativePath(prefix ? (std::string(prefix) + relUtf8) : relUtf8);
+
+            if (IsIndexLockPath(relNorm)) {
+                if (hasPending &&
+                    (info->Action == FILE_ACTION_REMOVED || info->Action == FILE_ACTION_RENAMED_OLD_NAME)) {
+                    auto settleAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
+                    if (settleAt < debounceDeadline) debounceDeadline = settleAt;
+                }
+            } else {
+                RepoWatchClassification cls = ClassifyWatchedRelativePath(relNorm);
+                if (!cls.ignore) {
+                    recordChange(cls.kind, cls.headChanged);
+                }
+            }
+
+            if (info->NextEntryOffset == 0) break;
+            offset += info->NextEntryOffset;
+        }
+    };
+
     for (;;) {
         DWORD timeoutMs = INFINITE;
         if (hasPending) {
@@ -352,13 +421,36 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
             }
         }
 
-        HANDLE handles[2] = {stopEvent_, overlappedEvent_};
-        DWORD wait = WaitForMultipleObjects(2, handles, FALSE, timeoutMs);
+        HANDLE handles[3] = {stopEvent_, overlappedEvent_, gitOverlappedEvent_};
+        DWORD handleCount = gitReadActive ? 3 : 2;
+        DWORD wait = WaitForMultipleObjects(handleCount, handles, FALSE, timeoutMs);
         if (wait == WAIT_OBJECT_0) {
             break;
         }
         if (wait == WAIT_TIMEOUT) {
             tryFlush(false);
+            continue;
+        }
+        if (wait == WAIT_OBJECT_0 + 2 && gitReadActive) {
+            DWORD bytes = 0;
+            BOOL ovOk = GetOverlappedResult(gitDirHandle_, &gitOv, &bytes, FALSE);
+            gitReadActive = false;
+            if (!ovOk) {
+                if (GetLastError() == ERROR_NOTIFY_ENUM_DIR) {
+                    recordChange(RepoEventKind::Head, true);
+                }
+            } else if (bytes == 0) {
+                recordChange(RepoEventKind::Head, true);
+            } else {
+                processBuffer(gitBuffer, bytes, ".git/");
+            }
+            gitReadActive = postRead(gitDirHandle_, gitOverlappedEvent_, gitBuffer, gitOv);
+            if (hasPending) {
+                auto now = std::chrono::steady_clock::now();
+                if (now >= firstPendingAt + kMaxCoalesceWindow) {
+                    tryFlush(true);
+                }
+            }
             continue;
         }
         if (wait != WAIT_OBJECT_0 + 1) {
@@ -380,32 +472,10 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
             // Buffer overflow: treat as a broad repository change.
             recordChange(RepoEventKind::Head, true);
         } else {
-            size_t offset = 0;
-            while (offset < bytes) {
-                const auto* info = reinterpret_cast<const FILE_NOTIFY_INFORMATION*>(buffer.data() + offset);
-                std::wstring relWide(info->FileName, info->FileNameLength / sizeof(wchar_t));
-                std::string relUtf8 = WideToUtf8(relWide);
-                std::string relNorm = NormalizeRelativePath(relUtf8);
-
-                if (IsIndexLockPath(relNorm)) {
-                    if (hasPending &&
-                        (info->Action == FILE_ACTION_REMOVED || info->Action == FILE_ACTION_RENAMED_OLD_NAME)) {
-                        auto settleAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(60);
-                        if (settleAt < debounceDeadline) debounceDeadline = settleAt;
-                    }
-                } else {
-                    RepoWatchClassification cls = ClassifyWatchedRelativePath(relNorm);
-                    if (!cls.ignore) {
-                        recordChange(cls.kind, cls.headChanged);
-                    }
-                }
-
-                if (info->NextEntryOffset == 0) break;
-                offset += info->NextEntryOffset;
-            }
+            processBuffer(buffer, bytes, nullptr);
         }
 
-        readActive = postRead();
+        readActive = postRead(dirHandle_, overlappedEvent_, buffer, ov);
         if (!readActive) {
             break;
         }
@@ -422,6 +492,11 @@ void RepoWatcher::WorkerLoop(HANDLE armedEvent) {
         CancelIoEx(dirHandle_, &ov);
         DWORD bytes = 0;
         GetOverlappedResult(dirHandle_, &ov, &bytes, TRUE);
+    }
+    if (gitReadActive) {
+        CancelIoEx(gitDirHandle_, &gitOv);
+        DWORD bytes = 0;
+        GetOverlappedResult(gitDirHandle_, &gitOv, &bytes, TRUE);
     }
 
     {

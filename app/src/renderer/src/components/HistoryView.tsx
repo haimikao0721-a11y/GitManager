@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { Bot, Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { HistoryRow } from '@/types/api'
@@ -10,10 +10,14 @@ import {
   EmptyState,
   Select,
   Skeleton,
+  Spinner,
   type ContextMenuItem
 } from '@/components/ui'
-import { DiffView } from '@/components/DiffView'
 import { cn, copyText, graphColor, parseDecorations } from '@/lib/utils'
+
+const DiffView = lazy(() =>
+  import('@/components/DiffView').then((m) => ({ default: m.DiffView }))
+)
 
 const ROW_HEIGHT = 44
 const LANE_WIDTH = 14
@@ -37,6 +41,7 @@ export function HistoryView({
   const setInspectorFocus = useAppStore((state) => state.setInspectorFocus)
   const setInspectorOpen = useAppStore((state) => state.setInspectorOpen)
   const setInspectorTab = useAppStore((state) => state.setInspectorTab)
+  const setWorkspaceAgentFloatOpen = useAppStore((state) => state.setWorkspaceAgentFloatOpen)
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const rows = history?.rows ?? []
@@ -49,9 +54,9 @@ export function HistoryView({
   const [containerWidth, setContainerWidth] = useState(520)
 
   useEffect(() => {
-    if (!selectedRepoPath) return
-    refreshHistory()
-  }, [refreshHistory, selectedRepoPath])
+    if (!selectedRepoPath || history !== null || loading.repo || loading.history) return
+    void refreshHistory()
+  }, [history, loading.history, loading.repo, refreshHistory, selectedRepoPath])
 
   useEffect(() => {
     if (rows.length === 0) {
@@ -101,6 +106,15 @@ export function HistoryView({
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 8)
   const end = Math.min(rows.length, start + Math.ceil(viewport / ROW_HEIGHT) + 16)
   const visibleRows = rows.slice(start, end)
+
+  useEffect(() => {
+    if (!history || history.count <= history.shown) return
+    const limit = useAppStore.getState().config?.settings.historyLimit ?? 2000
+    if (history.shown >= limit) return
+    if (end >= rows.length - 24) {
+      void refreshHistory(undefined, { full: true })
+    }
+  }, [end, history, refreshHistory, rows.length])
 
   const selectFilter = async (value: string) => {
     setScrollTop(0)
@@ -218,6 +232,17 @@ export function HistoryView({
                             }
                           },
                           {
+                            label: t('workspaceAgentAskCommit'),
+                            icon: <Bot className="h-3.5 w-3.5" />,
+                            onSelect: () => {
+                              setSelectedHash(row.hash)
+                              setWorkspaceAgentFloatOpen(true)
+                              window.setTimeout(() => {
+                                window.dispatchEvent(new Event('gitmanager:focus-workspace-agent'))
+                              }, 20)
+                            }
+                          },
+                          {
                             label: t('openFullDiff'),
                             icon: <FileDiff className="h-3.5 w-3.5" />,
                             onSelect: () => setDiffHash(row.hash)
@@ -304,7 +329,11 @@ export function HistoryView({
         description={t('commitChangesDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
-        {diffHash ? <DiffView repoPath={repo.path} commit={diffHash} /> : null}
+        {diffHash ? (
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView repoPath={repo.path} commit={diffHash} />
+          </Suspense>
+        ) : null}
       </Dialog>
       <ContextMenu state={menu} onClose={() => setMenu(null)} />
     </div>

@@ -4,23 +4,21 @@ import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
 import { TitleBar } from '@/components/TitleBar'
 import { Sidebar } from '@/components/Sidebar'
-import { Toasts } from '@/components/Toasts'
-import { CommandPalette } from '@/components/CommandPalette'
-import { EnvSetupDialog } from '@/components/EnvSetupDialog'
-import { BackgroundMedia } from '@/components/BackgroundMedia'
 import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
-import { subscribeRepoEvents } from '@/lib/api'
+import { subscribeAgentTaskEvents, subscribeRepoEvents } from '@/lib/api'
 import { toggleFullscreen } from '@/lib/fullscreen'
+
+const loadWorkspacePage = () =>
+  import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
+const loadReposPage = () => import('@/pages/ReposPage').then((m) => ({ default: m.ReposPage }))
 
 const AccountsPage = lazy(() =>
   import('@/pages/AccountsPage').then((m) => ({ default: m.AccountsPage }))
 )
-const ReposPage = lazy(() => import('@/pages/ReposPage').then((m) => ({ default: m.ReposPage })))
-const WorkspacePage = lazy(() =>
-  import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
-)
+const ReposPage = lazy(loadReposPage)
+const WorkspacePage = lazy(loadWorkspacePage)
 const ThemePage = lazy(() => import('@/pages/ThemePage').then((m) => ({ default: m.ThemePage })))
 const TerminalPage = lazy(() =>
   import('@/pages/TerminalPage').then((m) => ({ default: m.TerminalPage }))
@@ -28,6 +26,32 @@ const TerminalPage = lazy(() =>
 const SettingsPage = lazy(() =>
   import('@/pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 )
+const AgentHubPage = lazy(() =>
+  import('@/pages/AgentHubPage').then((m) => ({ default: m.AgentHubPage }))
+)
+const AgentDispatchPanel = lazy(() =>
+  import('@/components/AgentDispatchPanel').then((m) => ({
+    default: m.AgentDispatchPanel
+  }))
+)
+const WorkspaceAgentFloat = lazy(() =>
+  import('@/components/WorkspaceAgentFloat').then((m) => ({
+    default: m.WorkspaceAgentFloat
+  }))
+)
+const Toasts = lazy(() => import('@/components/Toasts').then((m) => ({ default: m.Toasts })))
+const CommandPalette = lazy(() =>
+  import('@/components/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+)
+const EnvSetupDialog = lazy(() =>
+  import('@/components/EnvSetupDialog').then((m) => ({ default: m.EnvSetupDialog }))
+)
+const BackgroundMedia = lazy(() =>
+  import('@/components/BackgroundMedia').then((m) => ({ default: m.BackgroundMedia }))
+)
+
+// Warm up the initial active route chunk in parallel with bootstrap().
+void loadWorkspacePage()
 
 function PageFallback() {
   return (
@@ -41,6 +65,7 @@ const pages = {
   accounts: AccountsPage,
   repos: ReposPage,
   workspace: WorkspacePage,
+  agent: AgentHubPage,
   theme: ThemePage,
   settings: SettingsPage
 }
@@ -112,11 +137,22 @@ export default function App() {
   const terminalTabsCount = useAppStore((state) => state.terminalTabs.length)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const envStatus = useAppStore((state) => state.envStatus)
+  const envSetupOpen = useAppStore((state) => state.envSetupOpen)
   const envBannerDismissed = useAppStore((state) => state.envBannerDismissed)
   const setEnvSetupOpen = useAppStore((state) => state.setEnvSetupOpen)
   const dismissEnvBanner = useAppStore((state) => state.dismissEnvBanner)
+  const hasToasts = useAppStore((state) => state.toasts.length > 0)
+  const agentDispatchOpen = useAppStore((state) => state.agentDispatchOpen)
+  const agentDrawerOpen = useAppStore((state) => state.agentDrawerOpen)
+  const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
+  const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
+  const setWorkspaceAgentFloatOpen = useAppStore((state) => state.setWorkspaceAgentFloatOpen)
+  const handleAgentTaskEvent = useAppStore((state) => state.handleAgentTaskEvent)
+  const agentTasks = useAppStore((state) => state.agentTasks)
+  const refreshAgentTasks = useAppStore((state) => state.refreshAgentTasks)
   const runInTerminal = useAppStore((state) => state.runInTerminal)
   const didAutoScan = useRef(false)
+  const readySignaled = useRef(false)
   const [pageVisible, setPageVisible] = useState(
     () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
   )
@@ -138,8 +174,65 @@ export default function App() {
   useEffect(() => {
     if (!config || didAutoScan.current) return
     didAutoScan.current = true
-    scanRepos()
+    const cachedCount = useAppStore.getState().repos.length
+    if (cachedCount === 0) {
+      void scanRepos()
+      return
+    }
+    // Cached repos are already available; defer full disk Git scan until idle.
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+    }
+    const timer = window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        win.requestIdleCallback(() => {
+          void scanRepos(undefined, { silent: true })
+        }, { timeout: 1500 })
+      } else {
+        void scanRepos(undefined, { silent: true })
+      }
+    }, 2200)
+    return () => window.clearTimeout(timer)
   }, [config, scanRepos])
+
+  useEffect(() => {
+    return subscribeAgentTaskEvents((payload) => {
+      handleAgentTaskEvent(payload)
+    })
+  }, [handleAgentTaskEvent])
+
+  useEffect(() => {
+    void refreshAgentTasks()
+  }, [refreshAgentTasks])
+
+  const hasRunningAgentTasks = agentTasks.some(
+    (task) =>
+      task.status === 'starting' ||
+      task.status === 'running' ||
+      task.status === 'waiting_permission'
+  )
+
+  useEffect(() => {
+    if (!hasRunningAgentTasks) return
+    if ((window as any).__GIT_NATIVE_WEBVIEW2__) return
+    const timer = window.setInterval(() => {
+      void refreshAgentTasks()
+    }, 1200)
+    return () => window.clearInterval(timer)
+  }, [hasRunningAgentTasks, refreshAgentTasks])
+
+  useEffect(() => {
+    if (readySignaled.current || loading.bootstrap) return
+    if (!config && !bootError) return
+    readySignaled.current = true
+    if ((window as any).chrome?.webview && (window as any).__GIT_NATIVE_WEBVIEW2__) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          ;(window as any).chrome.webview.postMessage({ type: 'app.ready' })
+        })
+      })
+    }
+  }, [bootError, config, loading.bootstrap])
 
   useEffect(() => {
     if (activePage === 'workspace' && selectedRepoPath) {
@@ -265,6 +358,22 @@ export default function App() {
         event.preventDefault()
         setPaletteOpen(true)
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
+        event.preventDefault()
+        setAgentDispatchOpen(false)
+        if (useAppStore.getState().activePage === 'workspace') {
+          setWorkspaceAgentFloatOpen(true)
+          window.setTimeout(() => {
+            window.dispatchEvent(new Event('gitmanager:focus-workspace-agent'))
+          }, 20)
+        } else {
+          setActivePage('agent')
+          setAgentHubTab('workbench')
+          window.setTimeout(() => {
+            window.dispatchEvent(new Event('gitmanager:focus-agent-composer'))
+          }, 40)
+        }
+      }
       if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
       if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
         event.preventDefault()
@@ -283,6 +392,9 @@ export default function App() {
   }, [
     paletteOpen,
     setActivePage,
+    setAgentDispatchOpen,
+    setAgentHubTab,
+    setWorkspaceAgentFloatOpen,
     setPaletteOpen,
     switchRepoTabByOffset,
     toggleSidebar
@@ -313,7 +425,10 @@ export default function App() {
   const immersiveTerminal =
     activePage === 'terminal' && terminalFullscreen && Boolean(selectedRepoPath)
   const selfScroll =
-    activePage === 'settings' || activePage === 'workspace' || activePage === 'theme'
+    activePage === 'settings' ||
+    activePage === 'workspace' ||
+    activePage === 'theme' ||
+    activePage === 'agent'
   const hasBackground = Boolean(
     config &&
       resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
@@ -424,9 +539,31 @@ export default function App() {
           </div>
         </main>
       </div>
-      <Toasts />
-      <CommandPalette />
-      <EnvSetupDialog />
+      {hasToasts ? (
+        <Suspense fallback={null}>
+          <Toasts />
+        </Suspense>
+      ) : null}
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette />
+        </Suspense>
+      ) : null}
+      {envSetupOpen ? (
+        <Suspense fallback={null}>
+          <EnvSetupDialog />
+        </Suspense>
+      ) : null}
+      {agentDispatchOpen || agentDrawerOpen ? (
+        <Suspense fallback={null}>
+          <AgentDispatchPanel />
+        </Suspense>
+      ) : null}
+      {activePage === 'workspace' && selectedRepoPath ? (
+        <Suspense fallback={null}>
+          <WorkspaceAgentFloat />
+        </Suspense>
+      ) : null}
     </div>
   )
 }
@@ -444,7 +581,9 @@ function BackgroundLayer() {
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[var(--bg)]"
     >
-      <BackgroundMedia theme={config.settings.theme} appearance={config.settings.appearance} />
+      <Suspense fallback={null}>
+        <BackgroundMedia theme={config.settings.theme} appearance={config.settings.appearance} />
+      </Suspense>
     </div>
   )
 }

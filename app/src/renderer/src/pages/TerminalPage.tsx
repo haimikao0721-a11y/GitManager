@@ -205,9 +205,11 @@ export function TerminalPage({ active }: { active: boolean }) {
     cleanupDone.current = true
     void window.api.terminal
       .list()
-      .then((terminals) =>
-        Promise.allSettled(terminals.map((terminal) => window.api.terminal.close(terminal.id)))
-      )
+      .then((terminals) => {
+        const activeIds = new Set(useAppStore.getState().terminalTabs.map((item) => item.id))
+        const orphaned = terminals.filter((terminal) => !activeIds.has(terminal.id))
+        return Promise.allSettled(orphaned.map((terminal) => window.api.terminal.close(terminal.id)))
+      })
       .catch(() => {})
   }, [])
 

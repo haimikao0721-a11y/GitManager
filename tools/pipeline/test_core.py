@@ -1334,6 +1334,105 @@ def main() -> int:
                 f"repo/events pushes head repo-changed on branch switch ({branch_ev})",
             )
 
+            # Worktree + identity workflow presets + split-patch-to-worktree integration checks
+            wt_root = work / "custom-worktrees"
+            saved_wt_acct = core.rpc(
+                "accounts.save",
+                {
+                    "account": {
+                        "id": "acc-wt-test",
+                        "name": "OSS Fast Profile",
+                        "githubUser": "oss-tester",
+                        "gitName": "OSS Tester",
+                        "email": "oss-tester@example.org",
+                        "httpsUser": "oss-tester",
+                        "sshHost": "github.com",
+                        "authType": "https",
+                        "worktreeRoot": str(wt_root),
+                        "branchPrefix": "wt/",
+                        "quickMode": "fast",
+                    },
+                    "makeDefault": False,
+                },
+            )
+            saved_acc = saved_wt_acct.get("account") or {}
+            check(
+                saved_acc.get("quickMode") == "fast"
+                and saved_acc.get("branchPrefix") == "wt/"
+                and saved_acc.get("worktreeRoot") == str(wt_root),
+                f"account workflow presets persisted ({saved_acc})",
+            )
+
+            wt_added = core.rpc(
+                "repo.worktreeAdd",
+                {
+                    "path": str(repo),
+                    "branch": "wt/isolated",
+                    "createBranch": True,
+                    "accountId": "acc-wt-test",
+                },
+            )
+            wt_path = Path(wt_added["path"])
+            check(wt_path.exists() and (wt_path / ".git").is_file(), f"worktreeAdd created linked worktree ({wt_path})")
+            check(wt_path.parent.resolve() == wt_root.resolve(), f"worktreeAdd honored identity worktreeRoot ({wt_path})")
+
+            wt_info = core.rpc("repo.info", {"path": str(wt_path), "includeStatus": False})
+            main_info = core.rpc("repo.info", {"path": str(repo), "includeStatus": False})
+            check(
+                wt_info.get("isWorktree") is True
+                and wt_info.get("accountId") == "acc-wt-test"
+                and wt_info.get("quickMode") == "fast"
+                and main_info.get("isWorktree") is False
+                and main_info.get("userEmail") != "oss-tester@example.org",
+                f"linked worktree isolates identity binding without overwriting main repo (wt={wt_info}, main={main_info})",
+            )
+
+            bundle_wt = core.rpc("repo.workspaceBundle", {"path": str(repo)})
+            check(
+                len(bundle_wt.get("worktrees") or []) == 2,
+                f"workspaceBundle returns both main and linked worktrees ({bundle_wt.get('worktrees')})",
+            )
+
+            # Split chunk to new worktree
+            split_file = repo / "split_demo.txt"
+            split_file.write_text("line1\nline2\nline3\n", encoding="utf-8")
+            core.rpc("repo.stage", {"path": str(repo), "paths": ["split_demo.txt"]})
+            core.rpc("repo.commit", {"path": str(repo), "message": "chore: add split_demo.txt"})
+            split_file.write_text("line1-changed\nline2\nline3\n", encoding="utf-8")
+            diff_out = core.rpc("repo.diff", {"path": str(repo), "staged": False, "file": "split_demo.txt"})
+            diff_text = diff_out.get("diff", "")
+            check("line1-changed" in diff_text, "repo.diff returned modified hunk for split_demo.txt")
+
+            split_res = core.rpc(
+                "repo.splitPatchToWorktree",
+                {
+                    "path": str(repo),
+                    "patch": diff_text,
+                    "sourceStaged": False,
+                    "removeFromSource": True,
+                    "branch": "wt/chunk-split",
+                    "createBranch": True,
+                    "accountId": "acc-wt-test",
+                },
+            )
+            split_wt_path = Path(split_res["path"])
+            check(
+                (split_wt_path / "split_demo.txt").read_text(encoding="utf-8").startswith("line1-changed")
+                and split_file.read_text(encoding="utf-8").startswith("line1\n"),
+                "splitPatchToWorktree applied chunk to new worktree and reverted source file cleanly",
+            )
+
+            core.rpc(
+                "repo.worktreeRemove",
+                {"path": str(repo), "targetPath": str(wt_path), "force": True, "deleteBranch": True, "branchName": "wt/isolated"},
+            )
+            core.rpc(
+                "repo.worktreeRemove",
+                {"path": str(repo), "targetPath": str(split_wt_path), "force": True, "deleteBranch": True, "branchName": "wt/chunk-split"},
+            )
+            pruned = core.rpc("repo.worktreePrune", {"path": str(repo)})
+            check(len(pruned.get("worktrees") or []) == 1, f"worktreeRemove & prune left only main worktree ({pruned})")
+
             # Verify app/quit completes promptly while /repo/events stream is still open.
             quit_started = time.time()
             core.stop()

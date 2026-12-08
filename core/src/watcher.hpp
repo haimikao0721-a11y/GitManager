@@ -59,6 +59,8 @@ private:
 
     std::string repoPath_;
     std::wstring repoPathWide_;
+    fs::path gitDirPath_;
+    bool watchExternalGitDir_ = false;
 
     mutable std::mutex mutex_;
     std::mutex stopMutex_;
@@ -68,8 +70,10 @@ private:
     RepoChangeEvent latestEvent_;
 
     HANDLE dirHandle_ = INVALID_HANDLE_VALUE;
+    HANDLE gitDirHandle_ = INVALID_HANDLE_VALUE;
     HANDLE stopEvent_ = nullptr;
     HANDLE overlappedEvent_ = nullptr;
+    HANDLE gitOverlappedEvent_ = nullptr;
     std::thread worker_;
 };
 

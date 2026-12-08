@@ -2,6 +2,15 @@ import { create } from 'zustand'
 import { applyLanguage, normalizeLanguage, tStatic } from '@/lib/i18n'
 import type {
   Account,
+  AgentAcpProbeResult,
+  AgentConfigOption,
+  AgentCoordinatorRun,
+  AgentExtension,
+  AgentExtensionDetectStatus,
+  AgentHubTab,
+  AgentPlan,
+  AgentTask,
+  AgentUsageRecord,
   AppConfig,
   AppearanceSettings,
   Branch,
@@ -30,6 +39,7 @@ import type {
   Theme,
   ThemeCombo,
   ToastItem,
+  WorktreeInfo,
   WorkspaceTab
 } from '@/types/api'
 import {
@@ -128,6 +138,14 @@ interface ConflictUndoEntry {
   file: string
 }
 
+interface SplitChunkDraft {
+  repoPath: string
+  file: string
+  patch: string
+  hunkHeader: string
+  sourceStaged: boolean
+}
+
 interface RepoWorkspaceSnapshot {
   historyFilter: string
   inspectorFocus: InspectorFocus
@@ -139,6 +157,7 @@ interface RepoWorkspaceSnapshot {
   branches: Branch[]
   history: HistoryResult | null
   stashes: Stash[]
+  worktrees: WorktreeInfo[]
 }
 
 const OPEN_REPOS_STORAGE_KEY = 'gitmanager.openRepos.v1'
@@ -186,6 +205,11 @@ function persistOpenRepos(
 }
 
 const REPOS_CACHE_KEY = 'gitmanager.repos.v1'
+const AGENT_USAGE_KEY = 'gitmanager.agentUsage.v1'
+const AGENT_TASK_HISTORY_KEY = 'gitmanager.agentTaskHistory.v1'
+const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v1'
+const cancelledAgentPlans = new Set<string>()
+const cancelledCoordinators = new Set<string>()
 
 function isCachedRepo(value: unknown): value is RepoInfo {
   if (!value || typeof value !== 'object') return false
@@ -212,6 +236,132 @@ function persistRepos(repos: RepoInfo[]): void {
   }
 }
 
+function loadAgentUsage(): AgentUsageRecord[] {
+  try {
+    const raw = window.localStorage.getItem(AGENT_USAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as AgentUsageRecord[]).slice(-2000) : []
+  } catch {
+    return []
+  }
+}
+
+function persistAgentUsage(records: AgentUsageRecord[]): void {
+  try {
+    window.localStorage.setItem(AGENT_USAGE_KEY, JSON.stringify(records.slice(-2000)))
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+const AGENT_TASK_HISTORY_LIMIT = 60
+const AGENT_TASK_TEXT_LIMIT = 16000
+
+function loadAgentTaskHistory(): AgentTask[] {
+  try {
+    const raw = window.localStorage.getItem(AGENT_TASK_HISTORY_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const tasks: AgentTask[] = []
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== 'object') continue
+      const task = entry as AgentTask
+      if (!task.id || !task.alias) continue
+      const interrupted =
+        task.status === 'starting' ||
+        task.status === 'running' ||
+        task.status === 'waiting_permission'
+      tasks.push(
+        interrupted
+          ? {
+              ...task,
+              status: 'failed',
+              error: task.error || tStatic('agentTaskInterruptedNotice'),
+              pendingPermission: null,
+              updatedAt: new Date().toISOString()
+            }
+          : task
+      )
+    }
+    return tasks
+      .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
+      .slice(0, AGENT_TASK_HISTORY_LIMIT)
+  } catch {
+    return []
+  }
+}
+
+let taskHistoryTimer: number | null = null
+
+function persistAgentTaskHistory(tasks: AgentTask[]): void {
+  if (taskHistoryTimer !== null) window.clearTimeout(taskHistoryTimer)
+  taskHistoryTimer = window.setTimeout(() => {
+    taskHistoryTimer = null
+    try {
+      const compact = tasks.slice(0, AGENT_TASK_HISTORY_LIMIT).map((task) => ({
+        ...task,
+        outputText: (task.outputText ?? '').slice(0, AGENT_TASK_TEXT_LIMIT),
+        thoughtText: (task.thoughtText ?? '').slice(0, AGENT_TASK_TEXT_LIMIT),
+        steps: (task.steps ?? []).slice(-80),
+        pendingPermission: null
+      }))
+      window.localStorage.setItem(AGENT_TASK_HISTORY_KEY, JSON.stringify(compact))
+    } catch {
+      // Ignore storage quota or sandbox restrictions.
+    }
+  }, 250)
+}
+
+interface AgentModelCacheEntry {
+  options: AgentConfigOption[]
+  updatedAt: number
+}
+
+function loadAgentModelCache(): Record<string, AgentModelCacheEntry> {
+  try {
+    const raw = window.localStorage.getItem(AGENT_MODEL_CACHE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, AgentModelCacheEntry> = {}
+    for (const [id, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object') continue
+      const value = entry as Partial<AgentModelCacheEntry>
+      if (!Array.isArray(value.options) || typeof value.updatedAt !== 'number') continue
+      out[id] = { options: value.options, updatedAt: value.updatedAt }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function persistAgentModelCache(cache: Record<string, AgentModelCacheEntry>): void {
+  try {
+    window.localStorage.setItem(AGENT_MODEL_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
+function cacheAgentModels(id: string, options: AgentConfigOption[], updatedAt: number): void {
+  const cache = loadAgentModelCache()
+  if (options.length === 0) delete cache[id]
+  else cache[id] = { options, updatedAt }
+  persistAgentModelCache(cache)
+}
+
+function removeAgentModelsCache(id: string): void {
+  const cache = loadAgentModelCache()
+  if (!(id in cache)) return
+  delete cache[id]
+  persistAgentModelCache(cache)
+}
+
+const initialAgentModelCache = loadAgentModelCache()
+
 interface AppState {
   config: AppConfig | null
   system: SystemInfo | null
@@ -221,6 +371,7 @@ interface AppState {
   repoSnapshots: Record<string, RepoWorkspaceSnapshot>
   selectedRepoPath: string
   activePage: PageId
+  agentHubTab: AgentHubTab
   terminalFullscreen: boolean
   sidebarCollapsed: boolean
   workspaceTab: WorkspaceTab
@@ -236,6 +387,9 @@ interface AppState {
   branches: Branch[]
   history: HistoryResult | null
   stashes: Stash[]
+  worktrees: WorktreeInfo[]
+  splitChunkDraft: SplitChunkDraft | null
+  worktreeDialogOpen: boolean
   lockIssue: RepoLockStatus | null
   pendingMutation: PendingMutation | null
   terminalTabs: TerminalTab[]
@@ -254,9 +408,66 @@ interface AppState {
   envSetupOpen: boolean
   envBannerDismissed: boolean
 
+  extensionStatuses: Record<string, AgentExtensionDetectStatus>
+  extensionProbes: Record<string, AgentAcpProbeResult>
+  extensionModels: Record<string, AgentConfigOption[]>
+  extensionModelsUpdatedAt: Record<string, number>
+  extensionModelsError: Record<string, string>
+  detectingExtensions: boolean
+  probingExtensionId: string
+  loadingModels: Record<string, boolean>
+  agentTasks: AgentTask[]
+  agentUsageHistory: AgentUsageRecord[]
+  agentPlans: AgentPlan[]
+  agentCoordinator: AgentCoordinatorRun | null
+  agentDispatchOpen: boolean
+  agentDispatchPrefill: string
+  agentDrawerOpen: boolean
+  workspaceAgentFloatOpen: boolean
+
   setEnvSetupOpen: (open: boolean) => void
   dismissEnvBanner: () => void
   loadEnvStatus: (refresh?: boolean) => Promise<EnvStatus | null>
+
+  detectExtensions: (id?: string) => Promise<void>
+  saveExtension: (ext: AgentExtension, silent?: boolean) => Promise<boolean>
+  deleteExtension: (id: string) => Promise<void>
+  probeExtensionAcp: (id: string, enableOnSuccess?: boolean) => Promise<AgentAcpProbeResult | null>
+  loadExtensionModels: (id: string, silent?: boolean) => Promise<AgentAcpProbeResult | null>
+  setAgentDispatchOpen: (open: boolean, prefill?: string) => void
+  setAgentDrawerOpen: (open: boolean) => void
+  setWorkspaceAgentFloatOpen: (open: boolean) => void
+  startAgentTask: (params: {
+    aliasOrId: string
+    prompt: string
+    repoPath?: string
+    filePath?: string
+    selectedText?: string
+    mcpServers?: unknown[]
+    configValues?: Record<string, string>
+  }) => Promise<AgentTask | null>
+  followUpAgentTask: (parentId: string, prompt: string) => Promise<AgentTask | null>
+  runAgentPlan: (params: {
+    name: string
+    steps: Array<{ alias: string; prompt: string }>
+    repoPath: string
+    passPrevious: boolean
+  }) => Promise<string | null>
+  cancelAgentPlan: (planId: string) => void
+  runAgentCoordinator: (params: {
+    brainAlias: string
+    workerAliases: string[]
+    goal: string
+    repoPath: string
+    maxRounds: number
+    useMcp?: boolean
+  }) => Promise<string | null>
+  cancelAgentCoordinator: () => void
+  refreshAgentTasks: () => Promise<void>
+  respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled', optionId?: string) => Promise<void>
+  cancelAgentTask: (id: string) => Promise<void>
+  handleAgentTaskEvent: (payload: { event: string; task: AgentTask }) => void
+  recordAgentUsage: (task: AgentTask) => void
   setupGitDefaults: (params?: {
     userName?: string
     userEmail?: string
@@ -271,6 +482,7 @@ interface AppState {
 
   bootstrap: () => Promise<void>
   setActivePage: (page: PageId) => void
+  setAgentHubTab: (tab: AgentHubTab) => void
   setTerminalFullscreen: (fullscreen: boolean) => void
   toggleTerminalFullscreen: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
@@ -317,12 +529,12 @@ interface AppState {
   resetAppearance: () => Promise<void>
   updateScanRoots: (roots: string[]) => Promise<void>
 
-  scanRepos: (roots?: string[]) => Promise<void>
+  scanRepos: (roots?: string[], options?: { silent?: boolean }) => Promise<void>
   selectRepo: (path: string) => Promise<void>
   closeRepoTab: (path: string) => Promise<void>
   switchRepoTabByOffset: (delta: -1 | 1) => Promise<void>
   refreshRepo: (options?: { history?: boolean | 'ifHeadChanged'; force?: boolean }) => Promise<void>
-  refreshHistory: (filter?: string) => Promise<void>
+  refreshHistory: (filter?: string, options?: { full?: boolean }) => Promise<void>
   refreshReposLight: () => Promise<void>
   clearLockAndRetry: () => Promise<void>
   dismissLock: () => void
@@ -350,6 +562,34 @@ interface AppState {
   abortOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
   continueOperation: (op: 'merge' | 'cherry-pick') => Promise<boolean>
   cherryPick: (hash: string) => Promise<'ok' | 'conflicted' | 'failed'>
+  addWorktree: (params: {
+    branch: string
+    baseRef?: string
+    targetPath?: string
+    createBranch?: boolean
+    accountId?: string
+    openAfter?: boolean
+  }) => Promise<string | null>
+  removeWorktree: (
+    targetPath: string,
+    opts?: { force?: boolean; deleteBranch?: boolean; branchName?: string }
+  ) => Promise<boolean>
+  pruneWorktrees: () => Promise<void>
+  openWorktreeWorkspace: (targetPath: string) => Promise<void>
+  openWorktreeTerminal: (targetPath: string) => Promise<void>
+  splitPatchToWorktree: (params: {
+    patch: string
+    sourceStaged?: boolean
+    removeFromSource?: boolean
+    branch: string
+    baseRef?: string
+    targetPath?: string
+    createBranch?: boolean
+    accountId?: string
+    openAfter?: boolean
+  }) => Promise<string | null>
+  setSplitChunkDraft: (draft: SplitChunkDraft | null) => void
+  setWorktreeDialogOpen: (open: boolean) => void
   resolveConflict: (file: string, side: 'ours' | 'theirs') => Promise<boolean>
   saveConflictResolution: (file: string, content: string) => Promise<boolean>
   undoConflictResolution: (file?: string) => Promise<boolean>
@@ -537,7 +777,8 @@ export const useAppStore = create<AppState>()((set, get) => {
         status: state.status,
         branches: state.branches,
         history: state.history,
-        stashes: state.stashes
+        stashes: state.stashes,
+        worktrees: state.worktrees
       }
     }
   }
@@ -551,6 +792,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     repoSnapshots: {},
     selectedRepoPath: persistedRepos.selectedRepoPath,
     activePage: 'workspace',
+    agentHubTab: 'workbench',
     terminalFullscreen: false,
     sidebarCollapsed: false,
     workspaceTab: 'changes',
@@ -566,6 +808,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     branches: [],
     history: null,
     stashes: [],
+    worktrees: [],
+    splitChunkDraft: null,
+    worktreeDialogOpen: false,
     lockIssue: null,
     pendingMutation: null,
     terminalTabs: [],
@@ -583,6 +828,26 @@ export const useAppStore = create<AppState>()((set, get) => {
     envStatus: null,
     envSetupOpen: false,
     envBannerDismissed: false,
+    extensionStatuses: {},
+    extensionProbes: {},
+    extensionModels: Object.fromEntries(
+      Object.entries(initialAgentModelCache).map(([id, entry]) => [id, entry.options])
+    ),
+    extensionModelsUpdatedAt: Object.fromEntries(
+      Object.entries(initialAgentModelCache).map(([id, entry]) => [id, entry.updatedAt])
+    ),
+    extensionModelsError: {},
+    detectingExtensions: false,
+    probingExtensionId: '',
+    loadingModels: {},
+    agentTasks: loadAgentTaskHistory(),
+    agentUsageHistory: loadAgentUsage(),
+    agentPlans: [],
+    agentCoordinator: null,
+    agentDispatchOpen: false,
+    agentDispatchPrefill: '',
+    agentDrawerOpen: false,
+    workspaceAgentFloatOpen: false,
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -629,7 +894,22 @@ export const useAppStore = create<AppState>()((set, get) => {
             persistOpenRepos(nextTabs, first.path, false)
           }
         }
-        void get().loadEnvStatus(false)
+        // Defer full environment probe (winget, gh, ssh, fonts) so initial paint stays responsive.
+        const win = window as Window & {
+          requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+        }
+        window.setTimeout(() => {
+          if (get().envStatus || get().loading.env) return
+          if (typeof win.requestIdleCallback === 'function') {
+            win.requestIdleCallback(() => {
+              if (!get().envStatus && !get().loading.env) {
+                void get().loadEnvStatus(false)
+              }
+            }, { timeout: 1200 })
+          } else {
+            void get().loadEnvStatus(false)
+          }
+        }, 1200)
       } catch (error) {
         set({ bootError: errorMessage(error) })
         fail(error, tStatic('initFailed'))
@@ -643,6 +923,13 @@ export const useAppStore = create<AppState>()((set, get) => {
         activePage: page,
         terminalFullscreen: page === 'terminal' ? state.terminalFullscreen : false
       })),
+    setAgentHubTab: (tab) => {
+      const legacy: Record<string, AgentHubTab> = {
+        scheduler: 'workbench',
+        extensions: 'setup'
+      }
+      set({ agentHubTab: legacy[tab] ?? tab })
+    },
     setTerminalFullscreen: (fullscreen) => set({ terminalFullscreen: fullscreen }),
     toggleTerminalFullscreen: () =>
       set((state) => ({ terminalFullscreen: !state.terminalFullscreen })),
@@ -1090,8 +1377,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       await get().scanRepos(roots)
     },
 
-    scanRepos: async (roots) => {
-      setLoading('scan', true)
+    scanRepos: async (roots, options) => {
+      const silent = Boolean(options?.silent)
+      if (!silent) setLoading('scan', true)
       try {
         const result = await call<{ repos: RepoInfo[]; count: number; roots: string[] }>(
           'repos.scan',
@@ -1119,11 +1407,13 @@ export const useAppStore = create<AppState>()((set, get) => {
             ...(keepClosed ? { activePage: 'repos' as const } : {})
           }
         })
-        get().toast('success', tStatic('scanDone', { count: result.count }))
+        if (!silent) {
+          get().toast('success', tStatic('scanDone', { count: result.count }))
+        }
       } catch (error) {
-        fail(error, tStatic('scanFailed'))
+        if (!silent) fail(error, tStatic('scanFailed'))
       } finally {
-        setLoading('scan', false)
+        if (!silent) setLoading('scan', false)
       }
     },
 
@@ -1159,6 +1449,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           status: cached.status,
           branches: cached.branches,
           stashes: cached.stashes,
+          worktrees: cached.worktrees ?? [],
           history: cached.history,
           lockIssue: null,
           pendingMutation: null
@@ -1180,6 +1471,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         status: null,
         branches: [],
         stashes: [],
+        worktrees: [],
         history: null,
         lockIssue: null,
         pendingMutation: null
@@ -1273,14 +1565,16 @@ export const useAppStore = create<AppState>()((set, get) => {
               status: RepoStatus
               branches: { branches: Branch[] }
               stashes: StashesResult
+              worktrees?: WorktreeInfo[]
             }>('repo.workspaceBundle', { path })
             if (get().selectedRepoPath !== path) return
 
-            const { status, branches: branchesResult, stashes: stashesResult } = bundle
+            const { status, branches: branchesResult, stashes: stashesResult, worktrees } = bundle
             set((state) => ({
               status,
               branches: branchesResult.branches,
               stashes: stashesResult.stashes,
+              worktrees: worktrees ?? [],
               conflictUndoStack: status.operation ? state.conflictUndoStack : []
             }))
 
@@ -1309,39 +1603,79 @@ export const useAppStore = create<AppState>()((set, get) => {
     })(),
 
     refreshHistory: (() => {
+      const INITIAL_HISTORY_BATCH = 150
       let inFlightKey = ''
       let inFlightPromise: Promise<void> | null = null
+      let backfillTimer: number | null = null
 
-      return async (filter) => {
+      return async (filter, options) => {
         const path = get().selectedRepoPath
         if (!path) return
         const nextFilter = filter ?? get().historyFilter
-        const key = `${path}|${nextFilter}`
+        const full = Boolean(options?.full)
+        const prevState = get()
+        const isColdLoad = prevState.history === null || prevState.historyFilter !== nextFilter
+        const configLimit = prevState.config?.settings.historyLimit ?? 2000
+        const useInitialSlice = !full && isColdLoad && configLimit > INITIAL_HISTORY_BATCH
+        const limit = useInitialSlice ? INITIAL_HISTORY_BATCH : configLimit
+
+        const key = `${path}|${nextFilter}|${limit}`
         if (inFlightPromise && inFlightKey === key) {
           return inFlightPromise
+        }
+        if (backfillTimer !== null) {
+          window.clearTimeout(backfillTimer)
+          backfillTimer = null
         }
 
         set({ historyFilter: nextFilter })
         inFlightKey = key
         const run = (async () => {
-          setLoading('history', true)
+          const backgroundUpgrade = full && prevState.history !== null && prevState.historyFilter === nextFilter
+          if (!backgroundUpgrade) setLoading('history', true)
           try {
-            const limit = get().config?.settings.historyLimit ?? 2000
             const history = await call<HistoryResult>('repo.history', {
               path,
               filter: nextFilter,
               limit
             })
             if (get().selectedRepoPath !== path) return
+            const resolvedFilter =
+              nextFilter === 'current' && !history.current ? 'all' : nextFilter
             set({
               history,
-              historyFilter:
-                nextFilter === 'current' && !history.current ? 'all' : nextFilter
+              historyFilter: resolvedFilter
             })
+            if (useInitialSlice && history.count > history.shown) {
+              const win = window as Window & {
+                requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+              }
+              backfillTimer = window.setTimeout(() => {
+                backfillTimer = null
+                const runFull = () => {
+                  const s = get()
+                  if (
+                    s.selectedRepoPath === path &&
+                    s.historyFilter === resolvedFilter &&
+                    s.history &&
+                    s.history.shown < Math.min(s.history.count, configLimit)
+                  ) {
+                    void s.refreshHistory(resolvedFilter, { full: true })
+                  }
+                }
+                if (typeof win.requestIdleCallback === 'function') {
+                  win.requestIdleCallback(runFull, { timeout: 1000 })
+                } else {
+                  runFull()
+                }
+              }, 850)
+            }
           } catch (error) {
-            if (get().selectedRepoPath === path) fail(error, tStatic('readHistoryFailed'))
+            if (get().selectedRepoPath === path && !backgroundUpgrade) {
+              fail(error, tStatic('readHistoryFailed'))
+            }
           } finally {
-            if (get().selectedRepoPath === path) setLoading('history', false)
+            if (get().selectedRepoPath === path && !backgroundUpgrade) setLoading('history', false)
             if (inFlightKey === key) {
               inFlightPromise = null
               inFlightKey = ''
@@ -1391,7 +1725,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       if (!path) return false
       setLoading('mutation', true)
       try {
-        await call('repo.switchAccount', { path, accountId, protocol })
+        const res = await call<{ config?: AppConfig }>('repo.switchAccount', { path, accountId, protocol })
+        if (res?.config) {
+          set({ config: res.config })
+        }
         get().toast('success', tStatic('accountSwitched'))
         await refreshSelectedInfo()
         await get().refreshRepo()
@@ -1519,6 +1856,146 @@ export const useAppStore = create<AppState>()((set, get) => {
         tStatic('checkedOutTarget', { target }),
         { history: get().activePage === 'workspace' }
       )
+    },
+
+    setSplitChunkDraft: (draft) => set({ splitChunkDraft: draft }),
+    setWorktreeDialogOpen: (open) => set({ worktreeDialogOpen: open }),
+
+    openWorktreeWorkspace: async (targetPath) => {
+      if (!targetPath) return
+      const exists = get().repos.some(
+        (item) => item.path.toLowerCase() === targetPath.toLowerCase()
+      )
+      if (!exists) {
+        try {
+          const info = await call<RepoInfo>('repo.info', { path: targetPath, includeStatus: false })
+          set((state) => ({
+            repos: [...state.repos.filter((r) => r.path.toLowerCase() !== info.path.toLowerCase()), info]
+          }))
+        } catch {
+          await get().refreshReposLight()
+        }
+      }
+      await get().selectRepo(targetPath)
+      set({ activePage: 'workspace' })
+    },
+
+    openWorktreeTerminal: async (targetPath) => {
+      if (!targetPath) return
+      await get().openWorktreeWorkspace(targetPath)
+      set({ activePage: 'terminal' })
+    },
+
+    addWorktree: async (params) => {
+      const path = requireRepo()
+      if (!path) return null
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          path: string
+          branch: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+        }>('repo.worktreeAdd', { path, ...params })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        get().toast('success', tStatic('worktreeCreatedSuccess', { branch: res.branch || params.branch }))
+        await get().refreshRepo({ history: false })
+        if (params.openAfter && res.path) {
+          await get().openWorktreeWorkspace(res.path)
+        }
+        return res.path || null
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('newWorktreeBtn') }))
+        return null
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    removeWorktree: async (targetPath, opts) => {
+      const path = requireRepo()
+      if (!path) return false
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          removedPath?: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+          branchWarning?: string
+        }>('repo.worktreeRemove', {
+          path,
+          targetPath,
+          force: opts?.force ?? false,
+          deleteBranch: opts?.deleteBranch ?? false,
+          branchName: opts?.branchName ?? ''
+        })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        if (get().openRepoPaths.some((p) => p.toLowerCase() === targetPath.toLowerCase())) {
+          await get().closeRepoTab(targetPath)
+        }
+        set((state) => ({
+          repos: state.repos.filter((r) => r.path.toLowerCase() !== targetPath.toLowerCase())
+        }))
+        get().toast('success', tStatic('worktreeRemovedSuccess'), res.branchWarning || undefined)
+        await get().refreshRepo({ history: false })
+        return true
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('worktreeRemoveBtn') }))
+        return false
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    pruneWorktrees: async () => {
+      const path = requireRepo()
+      if (!path) return
+      setLoading('mutation', true)
+      try {
+        const res = await call<{ worktrees?: WorktreeInfo[] }>('repo.worktreePrune', { path })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        get().toast('success', tStatic('worktreePruned'))
+        await get().refreshRepo({ history: false })
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('worktreePruneBtn') }))
+      } finally {
+        setLoading('mutation', false)
+      }
+    },
+
+    splitPatchToWorktree: async (params) => {
+      const path = requireRepo()
+      if (!path) return null
+      setLoading('mutation', true)
+      try {
+        const res = await call<{
+          path: string
+          branch: string
+          worktrees?: WorktreeInfo[]
+          config?: AppConfig
+          sourceWarning?: string
+        }>('repo.splitPatchToWorktree', { path, ...params })
+        if (res.config) set({ config: res.config })
+        if (res.worktrees) set({ worktrees: res.worktrees })
+        set({ splitChunkDraft: null })
+        if (res.sourceWarning) {
+          get().toast('info', tStatic('splitHunkSourceWarn', { msg: res.sourceWarning }))
+        } else {
+          get().toast('success', tStatic('splitHunkSuccess', { branch: res.branch || params.branch }))
+        }
+        await get().refreshRepo({ history: false })
+        if (params.openAfter && res.path) {
+          await get().openWorktreeWorkspace(res.path)
+        }
+        return res.path || null
+      } catch (error) {
+        fail(error, tStatic('opFailedSuffix', { title: tStatic('newWorktreeBtn') }))
+        return null
+      } finally {
+        setLoading('mutation', false)
+      }
     },
 
     mergeBranch: async (target, noFf = false) => {
@@ -2020,6 +2497,8 @@ export const useAppStore = create<AppState>()((set, get) => {
     runInTerminal: async (command) => {
       const cleaned = command.trim()
       if (!cleaned) return false
+      // Pick up CLIs installed after the app started (agy/grok/devin/npm -g).
+      await call('env.status', { refresh: true }).catch(() => {})
       const targetPath =
         get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
       if (!targetPath) {
@@ -2040,7 +2519,12 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
       if (!tabId) return false
       get().setActiveTerminal(targetPath, tabId)
-      set({ activePage: 'terminal', envSetupOpen: false })
+      set({
+        activePage: 'terminal',
+        envSetupOpen: false,
+        agentDrawerOpen: false,
+        agentDispatchOpen: false
+      })
       window.setTimeout(
         () => {
           void window.api.terminal.write(tabId, `${cleaned}\r`).catch(() => {})
@@ -2062,6 +2546,953 @@ export const useAppStore = create<AppState>()((set, get) => {
         return null
       } finally {
         setLoading('github', false)
+      }
+    },
+
+    detectExtensions: async (id) => {
+      set({ detectingExtensions: true })
+      try {
+        const res = await call<{ statuses: AgentExtensionDetectStatus[] }>('extensions.detect', id ? { id } : {})
+        set((state) => {
+          const next = { ...state.extensionStatuses }
+          for (const st of res.statuses ?? []) next[st.id] = st
+          return { extensionStatuses: next }
+        })
+      } catch (error) {
+        fail(error)
+      } finally {
+        set({ detectingExtensions: false })
+      }
+    },
+
+    saveExtension: async (ext, silent = false) => {
+      try {
+        const previous = get().config?.agentExtensions?.find((item) => item.id === ext.id)
+        const commandChanged =
+          Boolean(previous) &&
+          (previous!.command !== ext.command ||
+            JSON.stringify(previous!.acpArgs ?? []) !== JSON.stringify(ext.acpArgs ?? []))
+        const res = await call<{ config: AppConfig }>('extensions.save', { extension: ext })
+        set((state) => {
+          if (!commandChanged) return { config: res.config }
+          removeAgentModelsCache(ext.id)
+          const models = { ...state.extensionModels }
+          const updated = { ...state.extensionModelsUpdatedAt }
+          const errors = { ...state.extensionModelsError }
+          delete models[ext.id]
+          delete updated[ext.id]
+          delete errors[ext.id]
+          return {
+            config: res.config,
+            extensionModels: models,
+            extensionModelsUpdatedAt: updated,
+            extensionModelsError: errors
+          }
+        })
+        if (!silent) get().toast('success', tStatic('extSaveSuccess'))
+        return true
+      } catch (error) {
+        fail(error)
+        return false
+      }
+    },
+
+    deleteExtension: async (id) => {
+      try {
+        const res = await call<{ config: AppConfig }>('extensions.delete', { id })
+        removeAgentModelsCache(id)
+        set((state) => {
+          const models = { ...state.extensionModels }
+          const updated = { ...state.extensionModelsUpdatedAt }
+          const errors = { ...state.extensionModelsError }
+          delete models[id]
+          delete updated[id]
+          delete errors[id]
+          return {
+            config: res.config,
+            extensionModels: models,
+            extensionModelsUpdatedAt: updated,
+            extensionModelsError: errors
+          }
+        })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    probeExtensionAcp: async (id, enableOnSuccess = false) => {
+      set({ probingExtensionId: id })
+      try {
+        const cwd = get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
+        const res = await call<AgentAcpProbeResult>('extensions.probeAcp', { id, cwd })
+        set((state) => ({
+          extensionProbes: { ...state.extensionProbes, [id]: res }
+        }))
+        if (res.ok) {
+          const name = res.agentInfo?.title || res.agentInfo?.name || id
+          get().toast(
+            'success',
+            tStatic('extProbeSuccess', { name, proto: res.protocolVersion ?? 1 })
+          )
+          if (enableOnSuccess) {
+            const current = get().config?.agentExtensions?.find((item) => item.id === id)
+            if (current) {
+              await get().saveExtension(
+                { ...current, acpConfigured: true, enabled: true },
+                true
+              )
+            }
+          }
+        } else {
+          get().toast('error', tStatic('extProbeFailed'), res.error)
+        }
+        return res
+      } catch (error) {
+        fail(error, tStatic('extProbeFailed'))
+        return null
+      } finally {
+        set({ probingExtensionId: '' })
+      }
+    },
+
+    loadExtensionModels: async (id, silent = false) => {
+      if (get().loadingModels[id]) return null
+      set((state) => ({
+        loadingModels: { ...state.loadingModels, [id]: true },
+        extensionModelsError: { ...state.extensionModelsError, [id]: '' }
+      }))
+      try {
+        const cwd = get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
+        const res = await call<AgentAcpProbeResult>('extensions.models', { id, cwd })
+        const options = Array.isArray(res.configOptions) ? res.configOptions : []
+        const success = Boolean(res.ok) && options.length > 0
+        const failureText =
+          res.error || res.configError || tStatic('extModelsEmptyDesc')
+        const updatedAt = Date.now()
+        if (success) cacheAgentModels(id, options, updatedAt)
+        set((state) => ({
+          extensionProbes: { ...state.extensionProbes, [id]: res },
+          extensionModels: success
+            ? { ...state.extensionModels, [id]: options }
+            : state.extensionModels,
+          extensionModelsUpdatedAt: success
+            ? { ...state.extensionModelsUpdatedAt, [id]: updatedAt }
+            : state.extensionModelsUpdatedAt,
+          extensionModelsError: {
+            ...state.extensionModelsError,
+            [id]: success ? '' : failureText
+          }
+        }))
+        if (!res.ok) {
+          if (!silent) get().toast('error', tStatic('extModelsFailed'), res.error)
+        } else if (options.length === 0) {
+          if (!silent) {
+            get().toast(
+              'info',
+              tStatic('extModelsEmpty'),
+              res.configError || tStatic('extModelsEmptyDesc')
+            )
+          }
+        }
+        return res
+      } catch (error) {
+        const message = errorMessage(error)
+        set((state) => ({
+          extensionModelsError: { ...state.extensionModelsError, [id]: message }
+        }))
+        if (!silent) fail(error, tStatic('extModelsFailed'))
+        return null
+      } finally {
+        set((state) => {
+          const loadingModels = { ...state.loadingModels }
+          delete loadingModels[id]
+          return { loadingModels }
+        })
+      }
+    },
+
+    setAgentDispatchOpen: (open, prefill) =>
+      set((state) => ({
+        agentDispatchOpen: open,
+        agentDispatchPrefill: prefill !== undefined ? prefill : state.agentDispatchPrefill
+      })),
+
+    setAgentDrawerOpen: (open) => set({ agentDrawerOpen: open }),
+
+    setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
+
+    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, mcpServers, configValues }) => {
+      try {
+        const res = await call<{ task: AgentTask }>('agent.task.start', {
+          alias: aliasOrId,
+          prompt,
+          repoPath: repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? '',
+          filePath: filePath ?? '',
+          selectedText: selectedText ?? '',
+          mcpServers: mcpServers ?? [],
+          configValues: configValues ?? {}
+        })
+        set((state) => ({
+          agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)],
+          agentDispatchOpen: false
+        }))
+        persistAgentTaskHistory(get().agentTasks)
+        get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+        return res.task
+      } catch (error) {
+        fail(error)
+        return null
+      }
+    },
+
+    followUpAgentTask: async (parentId, prompt) => {
+      try {
+        const res = await call<{ task: AgentTask }>('agent.task.followUp', {
+          id: parentId,
+          prompt
+        })
+        set((state) => ({
+          agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)]
+        }))
+        persistAgentTaskHistory(get().agentTasks)
+        get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+        return res.task
+      } catch (error) {
+        fail(error)
+        return null
+      }
+    },
+
+    runAgentPlan: async ({ name, steps, repoPath, passPrevious }) => {
+      if (steps.length === 0) return null
+      const planId = `plan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      const plan: AgentPlan = {
+        id: planId,
+        name: name.trim() || `方案 ${new Date().toLocaleString()}`,
+        status: 'running',
+        repoPath,
+        passPrevious,
+        createdAt: Date.now(),
+        steps: steps.map((step, index) => ({
+          id: `${planId}_step_${index}`,
+          alias: step.alias,
+          prompt: step.prompt,
+          status: 'pending',
+          taskId: '',
+          output: '',
+          error: ''
+        }))
+      }
+      set((state) => ({ agentPlans: [plan, ...state.agentPlans].slice(0, 30) }))
+      cancelledAgentPlans.delete(planId)
+
+      const updatePlan = (updater: (current: AgentPlan) => AgentPlan) => {
+        set((state) => ({
+          agentPlans: state.agentPlans.map((item) =>
+            item.id === planId ? updater(item) : item
+          )
+        }))
+      }
+      const updateStep = (stepId: string, patch: Partial<AgentPlan['steps'][number]>) => {
+        updatePlan((current) => ({
+          ...current,
+          steps: current.steps.map((step) =>
+            step.id === stepId ? { ...step, ...patch } : step
+          )
+        }))
+      }
+
+      let previous = ''
+      try {
+        for (const step of plan.steps) {
+          if (cancelledAgentPlans.has(planId)) {
+            updatePlan((current) => ({ ...current, status: 'cancelled' }))
+            return planId
+          }
+          updateStep(step.id, { status: 'running' })
+          let prompt = step.prompt
+          if (passPrevious && previous) {
+            prompt = prompt.includes('{{previous}}')
+              ? prompt.split('{{previous}}').join(previous)
+              : `${prompt}\n\nPrevious step result:\n${previous}`
+          }
+          const task = await get().startAgentTask({
+            aliasOrId: step.alias,
+            prompt,
+            repoPath
+          })
+          if (!task) {
+            updateStep(step.id, { status: 'failed', error: '无法启动该步骤的 ACP 任务' })
+            updatePlan((current) => ({ ...current, status: 'failed' }))
+            return planId
+          }
+          updateStep(step.id, { taskId: task.id })
+          let finalTask = task
+          while (true) {
+            await new Promise((resolve) => window.setTimeout(resolve, 1200))
+            if (cancelledAgentPlans.has(planId)) {
+              await get().cancelAgentTask(finalTask.id)
+              updateStep(step.id, { status: 'cancelled' })
+              updatePlan((current) => ({ ...current, status: 'cancelled' }))
+              return planId
+            }
+            const res = await call<{ task: AgentTask }>('agent.task.get', {
+              id: finalTask.id
+            }).catch(() => null)
+            if (!res?.task) break
+            finalTask = res.task
+            get().handleAgentTaskEvent({ event: 'update', task: finalTask })
+            if (
+              finalTask.status === 'completed' ||
+              finalTask.status === 'failed' ||
+              finalTask.status === 'cancelled'
+            ) {
+              break
+            }
+          }
+          const stepStatus =
+            finalTask.status === 'completed'
+              ? 'completed'
+              : finalTask.status === 'cancelled'
+                ? 'cancelled'
+                : 'failed'
+          updateStep(step.id, {
+            status: stepStatus,
+            output: finalTask.outputText,
+            error: finalTask.error
+          })
+          if (stepStatus !== 'completed') {
+            updatePlan((current) => ({ ...current, status: stepStatus }))
+            return planId
+          }
+          previous = finalTask.outputText.slice(-8000)
+        }
+        updatePlan((current) => ({ ...current, status: 'completed' }))
+        get().toast('success', `调度方案「${plan.name}」已完成`)
+        return planId
+      } catch (error) {
+        updatePlan((current) => ({ ...current, status: 'failed' }))
+        get().toast('error', '调度方案执行失败', errorMessage(error))
+        return planId
+      } finally {
+        cancelledAgentPlans.delete(planId)
+      }
+    },
+
+    cancelAgentPlan: (planId) => {
+      cancelledAgentPlans.add(planId)
+      set((state) => ({
+        agentPlans: state.agentPlans.map((plan) =>
+          plan.id === planId && plan.status === 'running'
+            ? { ...plan, status: 'cancelled' }
+            : plan
+        )
+      }))
+    },
+
+    runAgentCoordinator: async ({
+      brainAlias,
+      workerAliases,
+      goal,
+      repoPath,
+      maxRounds,
+      useMcp = false
+    }) => {
+      if (!brainAlias || workerAliases.length === 0 || !goal.trim()) return null
+      const runId = `coord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+      const run: AgentCoordinatorRun = {
+        id: runId,
+        brainAlias,
+        workerAliases,
+        goal: goal.trim(),
+        repoPath,
+        maxRounds: Math.max(1, Math.min(10, Math.round(maxRounds))),
+        mode: useMcp ? 'mcp' : 'json',
+        status: 'running',
+        rounds: [],
+        summary: '',
+        createdAt: Date.now(),
+        currentTaskId: ''
+      }
+      set({ agentCoordinator: run })
+      cancelledCoordinators.delete(runId)
+
+      const updateRun = (updater: (current: AgentCoordinatorRun) => AgentCoordinatorRun) => {
+        set((state) => ({
+          agentCoordinator:
+            state.agentCoordinator?.id === runId
+              ? updater(state.agentCoordinator)
+              : state.agentCoordinator
+        }))
+      }
+
+      const waitForTask = async (taskId: string): Promise<AgentTask | null> => {
+        let task: AgentTask | null = null
+        while (true) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1200))
+          if (cancelledCoordinators.has(runId)) {
+            if (task) await get().cancelAgentTask(task.id)
+            return task
+          }
+          const res = await call<{ task: AgentTask }>('agent.task.get', {
+            id: taskId
+          }).catch(() => null)
+          if (!res?.task) return task
+          task = res.task
+          get().handleAgentTaskEvent({ event: 'update', task })
+          if (
+            task.status === 'completed' ||
+            task.status === 'failed' ||
+            task.status === 'cancelled'
+          ) {
+            return task
+          }
+        }
+      }
+
+      const extractJson = (text: string): any | null => {
+        const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i)
+        const raw = fenced ? fenced[1] : text
+        const start = raw.indexOf('{')
+        const end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        try {
+          return JSON.parse(raw.slice(start, end + 1))
+        } catch {
+          return null
+        }
+      }
+
+      let previousResults = ''
+      if (useMcp) {
+        try {
+          const server = await window.api.invoke<{
+            name: string
+            command: string
+            args: string[]
+            env?: unknown
+          }>('mcp.info', { coordinatorId: runId, repoPath })
+          const round = {
+            index: 1,
+            brainTaskId: '',
+            brainOutput: '',
+            status: 'running' as const,
+            summary: '',
+            error: '',
+            tasks: [] as AgentCoordinatorRun['rounds'][number]['tasks']
+          }
+          updateRun((current) => ({ ...current, rounds: [round] }))
+          const mcpPrompt = [
+            'You are the coordinator ("brain") for a multi-ACP workflow.',
+            `Worker ACPs available: ${workerAliases.map((alias) => `@${alias}`).join(', ')}.`,
+            `Goal: ${run.goal}`,
+            `Repository: ${repoPath || '(current workspace)'}`,
+            '',
+            'You have these MCP tools:',
+            '- acp_list_agents: list enabled worker ACPs',
+            '- acp_dispatch(alias, prompt, repoPath?): start a worker task and get a taskId',
+            '- acp_status(taskId): inspect a worker task',
+            '- acp_wait(taskId, timeoutSeconds?): wait until the worker finishes',
+            '- acp_cancel(taskId): cancel a worker task',
+            '',
+            'Use the tools to actually dispatch worker ACPs, wait for their results, and continue until the goal is complete. Do not just describe the plan. When finished, summarize what was done.'
+          ].join('\n')
+          const brainTask = await window.api
+            .invoke<{ task: AgentTask }>('agent.task.start', {
+              alias: brainAlias,
+              prompt: mcpPrompt,
+              repoPath,
+              mcpServers: [server]
+            })
+            .then((res) => res.task)
+            .catch(() => null)
+          if (!brainTask) {
+            updateRun((current) => ({
+              ...current,
+              status: 'failed',
+              summary: '无法启动 MCP 大脑任务'
+            }))
+            cancelledCoordinators.delete(runId)
+            return runId
+          }
+          updateRun((current) => ({
+            ...current,
+            currentTaskId: brainTask.id,
+            rounds: current.rounds.map((item) => ({
+              ...item,
+              brainTaskId: brainTask.id
+            }))
+          }))
+          const finalTask = await waitForTask(brainTask.id)
+          if (cancelledCoordinators.has(runId)) {
+            updateRun((current) => ({ ...current, status: 'cancelled' }))
+            cancelledCoordinators.delete(runId)
+            return runId
+          }
+          const output = finalTask?.outputText || finalTask?.thoughtText || ''
+          const finalStatus =
+            finalTask?.status === 'completed'
+              ? 'completed'
+              : finalTask?.status === 'cancelled'
+                ? 'cancelled'
+                : 'failed'
+          updateRun((current) => ({
+            ...current,
+            status: finalStatus,
+            summary: output.slice(0, 3000) || finalTask?.error || 'MCP 大脑任务已结束',
+            rounds: current.rounds.map((item) => ({
+              ...item,
+              brainOutput: output,
+              status: finalStatus,
+              error: finalTask?.error || ''
+            }))
+          }))
+          if (finalStatus === 'completed') {
+            get().toast('success', 'MCP 大脑调度完成')
+          } else {
+            get().toast('error', 'MCP 大脑调度失败', finalTask?.error || output)
+          }
+          cancelledCoordinators.delete(runId)
+          return runId
+        } catch (error) {
+          updateRun((current) => ({
+            ...current,
+            status: 'failed',
+            summary: errorMessage(error)
+          }))
+          get().toast('error', 'MCP 工具桥调用失败', errorMessage(error))
+          cancelledCoordinators.delete(runId)
+          return runId
+        }
+      }
+
+      try {
+        for (let roundIndex = 1; roundIndex <= run.maxRounds; roundIndex++) {
+          if (cancelledCoordinators.has(runId)) {
+            updateRun((current) => ({ ...current, status: 'cancelled' }))
+            return runId
+          }
+          const round = {
+            index: roundIndex,
+            brainTaskId: '',
+            brainOutput: '',
+            status: 'running' as const,
+            summary: '',
+            error: '',
+            tasks: [] as AgentCoordinatorRun['rounds'][number]['tasks']
+          }
+          updateRun((current) => ({ ...current, rounds: [...current.rounds, round] }))
+
+          const brainPrompt = [
+            'You are the coordinator ("brain") for a multi-ACP workflow.',
+            `Worker ACPs available: ${workerAliases.map((alias) => `@${alias}`).join(', ')}.`,
+            `Goal: ${run.goal}`,
+            `Repository: ${repoPath || '(current workspace)'}`,
+            `Round ${roundIndex} of ${run.maxRounds}.`,
+            previousResults
+              ? `Previous worker results:\n${previousResults}`
+              : 'No worker tasks have run yet.',
+            '',
+            'Respond with ONLY one JSON object, no markdown and no extra text:',
+            '{"done": false, "tasks": [{"alias": "opencode", "prompt": "..."}]}',
+            'or when the goal is complete:',
+            '{"done": true, "summary": "..."}',
+            'Do not execute tools yourself; only plan and dispatch worker tasks.'
+          ].join('\n')
+
+          const brainTask = await get().startAgentTask({
+            aliasOrId: brainAlias,
+            prompt: brainPrompt,
+            repoPath
+          })
+          if (!brainTask) {
+            updateRun((current) => ({
+              ...current,
+              status: 'failed',
+              summary: '无法启动大脑 ACP 任务'
+            }))
+            return runId
+          }
+          updateRun((current) => ({
+            ...current,
+            currentTaskId: brainTask.id,
+            rounds: current.rounds.map((item) =>
+              item.index === roundIndex ? { ...item, brainTaskId: brainTask.id } : item
+            )
+          }))
+          const brainFinal = await waitForTask(brainTask.id)
+          if (cancelledCoordinators.has(runId)) {
+            updateRun((current) => ({ ...current, status: 'cancelled' }))
+            return runId
+          }
+          const brainOutput = brainFinal?.outputText || brainFinal?.thoughtText || ''
+          updateRun((current) => ({
+            ...current,
+            rounds: current.rounds.map((item) =>
+              item.index === roundIndex
+                ? {
+                    ...item,
+                    brainOutput,
+                    status: brainFinal?.status === 'completed' ? 'running' : 'failed',
+                    error: brainFinal?.error || ''
+                  }
+                : item
+            )
+          }))
+          if (!brainFinal || brainFinal.status !== 'completed') {
+            updateRun((current) => ({
+              ...current,
+              status: 'failed',
+              summary: brainFinal?.error || '大脑任务失败'
+            }))
+            return runId
+          }
+
+          const decision = extractJson(brainOutput)
+          if (!decision || typeof decision.done !== 'boolean') {
+            updateRun((current) => ({
+              ...current,
+              status: 'failed',
+              summary: '大脑没有返回有效 JSON 指令',
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? { ...item, status: 'failed', error: 'Invalid coordinator JSON' }
+                  : item
+              )
+            }))
+            return runId
+          }
+
+          if (decision.done) {
+            const summary =
+              typeof decision.summary === 'string' ? decision.summary : '大脑标记任务完成'
+            updateRun((current) => ({
+              ...current,
+              status: 'completed',
+              summary,
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? { ...item, status: 'completed', summary }
+                  : item
+              )
+            }))
+            get().toast('success', '大脑调度已完成', summary)
+            return runId
+          }
+
+          const requestedTasks = Array.isArray(decision.tasks) ? decision.tasks : []
+          if (requestedTasks.length === 0) {
+            updateRun((current) => ({
+              ...current,
+              status: 'failed',
+              summary: '大脑没有派发任何 worker 任务',
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? { ...item, status: 'failed', error: 'No tasks requested' }
+                  : item
+              )
+            }))
+            return runId
+          }
+
+          const results: string[] = []
+          let roundFailed = false
+          for (let taskIndex = 0; taskIndex < requestedTasks.length; taskIndex++) {
+            if (cancelledCoordinators.has(runId)) {
+              updateRun((current) => ({ ...current, status: 'cancelled' }))
+              return runId
+            }
+            const requested = requestedTasks[taskIndex]
+            const alias = String(requested?.alias ?? '').toLowerCase()
+            const prompt = String(requested?.prompt ?? '').trim()
+            const workerId = `${runId}_r${roundIndex}_t${taskIndex}`
+            const workerEntry = {
+              id: workerId,
+              alias,
+              prompt,
+              status: 'running' as const,
+              taskId: '',
+              output: '',
+              error: ''
+            }
+            updateRun((current) => ({
+              ...current,
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? { ...item, tasks: [...item.tasks, workerEntry] }
+                  : item
+              )
+            }))
+
+            if (!workerAliases.includes(alias) || !prompt) {
+              roundFailed = true
+              const error = !workerAliases.includes(alias)
+                ? `未授权或未选择的 worker：@${alias || '(empty)'}`
+                : 'worker 任务为空'
+              updateRun((current) => ({
+                ...current,
+                rounds: current.rounds.map((item) =>
+                  item.index === roundIndex
+                    ? {
+                        ...item,
+                        tasks: item.tasks.map((task) =>
+                          task.id === workerId
+                            ? { ...task, status: 'failed', error }
+                            : task
+                        )
+                      }
+                    : item
+                )
+              }))
+              results.push(`@${alias || 'unknown'}: ${error}`)
+              continue
+            }
+
+            const workerTask = await get().startAgentTask({
+              aliasOrId: alias,
+              prompt,
+              repoPath
+            })
+            if (!workerTask) {
+              roundFailed = true
+              updateRun((current) => ({
+                ...current,
+                rounds: current.rounds.map((item) =>
+                  item.index === roundIndex
+                    ? {
+                        ...item,
+                        tasks: item.tasks.map((task) =>
+                          task.id === workerId
+                            ? { ...task, status: 'failed', error: '无法启动 worker 任务' }
+                            : task
+                        )
+                      }
+                    : item
+                )
+              }))
+              results.push(`@${alias}: 无法启动 worker 任务`)
+              continue
+            }
+            updateRun((current) => ({
+              ...current,
+              currentTaskId: workerTask.id,
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? {
+                      ...item,
+                      tasks: item.tasks.map((task) =>
+                        task.id === workerId
+                          ? { ...task, taskId: workerTask.id }
+                          : task
+                      )
+                    }
+                  : item
+              )
+            }))
+            const workerFinal = await waitForTask(workerTask.id)
+            if (cancelledCoordinators.has(runId)) {
+              updateRun((current) => ({ ...current, status: 'cancelled' }))
+              return runId
+            }
+            const workerStatus =
+              workerFinal?.status === 'completed'
+                ? 'completed'
+                : workerFinal?.status === 'cancelled'
+                  ? 'cancelled'
+                  : 'failed'
+            if (workerStatus !== 'completed') roundFailed = true
+            updateRun((current) => ({
+              ...current,
+              rounds: current.rounds.map((item) =>
+                item.index === roundIndex
+                  ? {
+                      ...item,
+                      tasks: item.tasks.map((task) =>
+                        task.id === workerId
+                          ? {
+                              ...task,
+                              status: workerStatus,
+                              output: workerFinal?.outputText || '',
+                              error: workerFinal?.error || ''
+                            }
+                          : task
+                      )
+                    }
+                  : item
+              )
+            }))
+            results.push(
+              `@${alias} (${workerStatus}):\n${
+                workerFinal?.outputText || workerFinal?.error || '(no output)'
+              }`
+            )
+          }
+
+          previousResults = results.join('\n\n').slice(-16000)
+          updateRun((current) => ({
+            ...current,
+            rounds: current.rounds.map((item) =>
+              item.index === roundIndex
+                ? { ...item, status: roundFailed ? 'failed' : 'completed' }
+                : item
+            )
+          }))
+        }
+
+        updateRun((current) => ({
+          ...current,
+          status: 'completed',
+          summary: `达到最大轮数（${run.maxRounds}），大脑未标记完成`
+        }))
+        get().toast('info', '大脑调度达到最大轮数')
+        return runId
+      } catch (error) {
+        updateRun((current) => ({
+          ...current,
+          status: 'failed',
+          summary: errorMessage(error)
+        }))
+        get().toast('error', '大脑调度失败', errorMessage(error))
+        return runId
+      } finally {
+        cancelledCoordinators.delete(runId)
+      }
+    },
+
+    cancelAgentCoordinator: () => {
+      const current = get().agentCoordinator
+      if (!current || current.status !== 'running') return
+      cancelledCoordinators.add(current.id)
+      if (current.currentTaskId) {
+        void get().cancelAgentTask(current.currentTaskId)
+      }
+      set((state) => ({
+        agentCoordinator:
+          state.agentCoordinator?.id === current.id
+            ? { ...state.agentCoordinator, status: 'cancelled' }
+            : state.agentCoordinator
+      }))
+    },
+
+    refreshAgentTasks: async () => {
+      try {
+        const previous = get().agentTasks
+        const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
+        const merged = new Map<string, AgentTask>()
+        for (const task of previous) merged.set(task.id, task)
+        for (const task of res.tasks ?? []) merged.set(task.id, task)
+        const next = Array.from(merged.values())
+          .sort(
+            (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+          )
+          .slice(0, AGENT_TASK_HISTORY_LIMIT)
+        set({ agentTasks: next })
+        persistAgentTaskHistory(next)
+        for (const task of res.tasks ?? []) {
+          const old = previous.find((item) => item.id === task.id)
+          if (!old || old.status === task.status) continue
+          if (
+            task.status === 'completed' ||
+            task.status === 'failed' ||
+            task.status === 'waiting_permission'
+          ) {
+            get().handleAgentTaskEvent({
+              event: task.status === 'waiting_permission' ? 'permission_required' : task.status,
+              task
+            })
+          }
+        }
+      } catch {
+        // Ignore background task list errors.
+      }
+    },
+
+    respondAgentPermission: async (taskId, outcome, optionId = '') => {
+      try {
+        await call('agent.task.permission', { taskId, outcome, optionId })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    cancelAgentTask: async (id) => {
+      try {
+        await call('agent.task.cancel', { id })
+      } catch (error) {
+        fail(error)
+      }
+    },
+
+    recordAgentUsage: (task) => {
+      if (
+        task.status !== 'completed' &&
+        task.status !== 'failed' &&
+        task.status !== 'cancelled'
+      ) {
+        return
+      }
+      const timestamp = Date.parse(task.updatedAt) || Date.now()
+      const record: AgentUsageRecord = {
+        id: task.id,
+        alias: task.alias,
+        extensionId: task.extensionId,
+        status: task.status,
+        timestamp,
+        durationMs: task.durationMs || 0,
+        used: Number(task.usage?.used ?? 0) || 0,
+        size: Number(task.usage?.size ?? 0) || 0,
+        costAmount: Number(task.usage?.cost?.amount ?? 0) || 0,
+        currency: String(task.usage?.cost?.currency ?? ''),
+        repoPath: task.repoPath,
+        model: task.configValues?.model || ''
+      }
+      set((state) => {
+        if (state.agentUsageHistory.some((item) => item.id === record.id)) return state
+        const next = [...state.agentUsageHistory, record].slice(-2000)
+        persistAgentUsage(next)
+        return { agentUsageHistory: next }
+      })
+    },
+
+    handleAgentTaskEvent: ({ event, task }) => {
+      set((state) => {
+        const exists = state.agentTasks.some((t) => t.id === task.id)
+        const nextTasks = exists
+          ? state.agentTasks.map((t) => (t.id === task.id ? task : t))
+          : [task, ...state.agentTasks]
+        return { agentTasks: nextTasks }
+      })
+      persistAgentTaskHistory(get().agentTasks)
+      if (
+        task.status === 'completed' ||
+        task.status === 'failed' ||
+        task.status === 'cancelled'
+      ) {
+        get().recordAgentUsage(task)
+      }
+      if (event === 'completed') {
+        const preview = task.outputText.trim().slice(0, 140)
+        get().toast(
+          'success',
+          tStatic('agentTaskCompletedToast', { alias: task.alias }),
+          preview || task.prompt
+        )
+        if (task.repoPath && task.repoPath === get().selectedRepoPath) {
+          void get().refreshRepo({ history: 'ifHeadChanged' })
+        }
+      } else if (event === 'failed') {
+        get().toast(
+          'error',
+          tStatic('agentTaskFailedToast', { alias: task.alias }),
+          task.error || task.prompt
+        )
+      } else if (event === 'permission_required') {
+        get().toast(
+          'info',
+          tStatic('agentTaskPermToast', { alias: task.alias }),
+          task.pendingPermission?.title || task.prompt
+        )
+        set({ agentDrawerOpen: true })
       }
     }
   }
