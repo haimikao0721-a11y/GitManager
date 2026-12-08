@@ -365,7 +365,11 @@ export function TerminalPane({
     })
 
     const dataDisposable = term.onData((data) => {
-      atRouter.handleChunk(data)
+      // Focus reporting (DECSET 1004) makes xterm emit ESC[I / ESC[O.
+      // Those are terminal control events, not user input; forwarding them
+      // leaves a literal "[I" at the PowerShell prompt on every focus.
+      const input = data.replace(/\x1b\[[IO]/g, '')
+      if (input) atRouter.handleChunk(input)
     })
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {
