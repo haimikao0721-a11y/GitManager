@@ -12,6 +12,14 @@ import {
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
 import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
+import { attachTerminalFusionStream } from '@/lib/terminalFusionStream'
+import {
+  estimateFusionLevel,
+  fusionAssignmentLabel,
+  normalizeFusionLevel,
+  planFusion,
+  type FusionLevel
+} from '@/lib/agentFusion'
 import { sanitizeTerminalText } from '@/lib/terminalMarkdown'
 import { formatModelLabel } from '@/lib/agentConfig'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
@@ -352,11 +360,14 @@ export function TerminalPane({
     let followUpTask: AgentTask | null = null
     let pendingAlias: string | null = null
     let handoffContext = ''
+    let fusionLevel: FusionLevel | null = null
+    let fusionCleanup: (() => void) | null = null
     let followUpHintShown = false
     let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
 
     const printAliasPrompt = (alias: string, withHint = true) => {
       pendingAlias = alias
+      fusionLevel = null
       followUpReady = true
       atRouter?.reset()
       if (withHint) {
@@ -371,6 +382,7 @@ export function TerminalPane({
       followUpTask = task
       pendingAlias = null
       handoffContext = ''
+      fusionLevel = null
       followUpReady = true
       atRouter?.reset()
       if (withHint && !followUpHintShown) {
@@ -437,6 +449,7 @@ export function TerminalPane({
     const reprintAgentPrompt = () => {
       if (pendingAlias) printAliasPrompt(pendingAlias, false)
       else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+      else if (fusionLevel) printFusionPrompt(fusionLevel)
     }
 
     const renderSessions = (aliasFilter?: string) => {
@@ -504,6 +517,139 @@ export function TerminalPane({
       writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
     }
 
+    let fusionHintShown = false
+    const printFusionPrompt = (level: FusionLevel) => {
+      fusionLevel = level
+      pendingAlias = null
+      followUpTask = null
+      handoffContext = ''
+      followUpReady = true
+      atRouter?.reset()
+      if (!fusionHintShown) {
+        fusionHintShown = true
+        writeLocal(`\r\n\x1b[2m${t('terminalFusionPromptHint')}\x1b[0m\r\n`)
+      }
+      writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m `)
+    }
+
+    const runFusion = async (level: FusionLevel, goal: string) => {
+      const text = goal.trim()
+      if (!text) {
+        printFusionPrompt(level)
+        return
+      }
+      fusionLevel = level
+      followUpReady = false
+      pendingAlias = null
+      followUpTask = null
+      handoffContext = ''
+      atRouter?.reset()
+      fusionCleanup?.()
+      fusionCleanup = null
+
+      let state = useAppStore.getState()
+      const enabled = (state.config?.agentExtensions ?? []).filter((ext) => ext.enabled)
+      if (enabled.length < 2) {
+        writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
+        printFusionPrompt(level)
+        return
+      }
+      const missing = enabled.filter((ext) => !state.extensionModels[ext.id])
+      if (missing.length > 0) {
+        writeLocal(`\r\n\x1b[2m[${t('terminalFusionPreparing')}]\x1b[0m\r\n`)
+        await Promise.allSettled(
+          missing.map((ext) => state.loadExtensionModels(ext.id, true))
+        )
+        if (disposed) return
+        state = useAppStore.getState()
+      }
+
+      const planned = planFusion({
+        level,
+        extensions: state.config?.agentExtensions ?? [],
+        models: state.extensionModels
+      })
+      if ('error' in planned) {
+        writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
+        printFusionPrompt(level)
+        return
+      }
+      const plan = planned.plan
+      const workerConfigValues: Record<string, Record<string, string>> = {}
+      for (const worker of plan.workers) {
+        workerConfigValues[worker.alias.toLowerCase()] = worker.configValues
+      }
+      const goalPreview = sanitizeTerminalText(text)
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 220)
+      writeLocal(
+        `\r\n\x1b[35m⚡ FUSION ${level.toUpperCase()} · ${plan.maxRounds} ${
+          level === 'light' ? 'round' : 'rounds'
+        }\x1b[0m\r\n`
+      )
+      writeLocal(
+        `\x1b[2m  brain: ${fusionAssignmentLabel(plan.brain)}\x1b[0m\r\n`
+      )
+      writeLocal(
+        `\x1b[2m  workers: ${plan.workers
+          .map((worker) => fusionAssignmentLabel(worker))
+          .join(' · ')}\x1b[0m\r\n`
+      )
+      writeLocal(`\x1b[2m  goal: ${goalPreview}\x1b[0m\r\n`)
+
+      const request = state.runAgentCoordinator({
+        brainAlias: plan.brain.alias,
+        workerAliases: plan.workers.map((worker) => worker.alias),
+        goal: text,
+        repoPath: tab.repoPath || state.selectedRepoPath,
+        maxRounds: plan.maxRounds,
+        useMcp: false,
+        difficulty: level,
+        brainConfigValues: plan.brain.configValues,
+        workerConfigValues
+      })
+      const runId = useAppStore.getState().agentCoordinator?.id
+      if (!runId) {
+        writeLocal(`\r\n\x1b[31m[${t('terminalFusionFailed')}]\x1b[0m\r\n`)
+        printFusionPrompt(level)
+        return
+      }
+      fusionCleanup = attachTerminalFusionStream(runId, writeLocal, () => {
+        fusionCleanup = null
+        if (!disposed) printFusionPrompt(level)
+      })
+      void request.then((id) => {
+        if (!id && !disposed) {
+          writeLocal(`\r\n\x1b[31m[${t('terminalFusionFailed')}]\x1b[0m\r\n`)
+          printFusionPrompt(level)
+        }
+      })
+    }
+
+    const handleFusionCommand = (argText: string) => {
+      const raw = argText.trim()
+      if (!raw) {
+        writeLocal(`\r\n\x1b[2m${t('terminalFusionUsage')}\x1b[0m\r\n`)
+        reprintAgentPrompt()
+        return
+      }
+      const parts = raw.split(/\s+/)
+      const explicit = normalizeFusionLevel(parts[0] ?? '')
+      const goal = (explicit ? parts.slice(1).join(' ') : raw).trim()
+      if (!goal) {
+        if (explicit) {
+          printFusionPrompt(explicit)
+        } else {
+          writeLocal(`\r\n\x1b[2m${t('terminalFusionUsage')}\x1b[0m\r\n`)
+          reprintAgentPrompt()
+        }
+        return
+      }
+      const level = explicit ?? estimateFusionLevel(goal)
+      void runFusion(level, goal)
+    }
+
     const selectSession = (target: string, handoffAlias?: string) => {
       const sessions = collectSessions()
       const numeric = /^\d+$/.test(target) ? Number(target) : 0
@@ -540,6 +686,7 @@ export function TerminalPane({
         handoffContext = buildHandoffContext(session)
         followUpTask = session.latest
         pendingAlias = null
+        fusionLevel = null
         followUpReady = true
         atRouter?.reset()
         writeLocal(
@@ -560,6 +707,7 @@ export function TerminalPane({
       followUpTask = session.latest
       pendingAlias = null
       handoffContext = ''
+      fusionLevel = null
       followUpReady = true
       atRouter?.reset()
       writeLocal(
@@ -604,6 +752,7 @@ export function TerminalPane({
       }
       followUpTask = null
       handoffContext = ''
+      fusionLevel = null
       printAliasPrompt(alias, false)
     }
 
@@ -690,6 +839,9 @@ export function TerminalPane({
       followUpTask = null
       pendingAlias = null
       handoffContext = ''
+      fusionLevel = null
+      fusionCleanup?.()
+      fusionCleanup = null
       atRouter?.reset()
       writeLocal(
         `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
@@ -703,10 +855,16 @@ export function TerminalPane({
       if (!text) {
         if (pendingAlias) printAliasPrompt(pendingAlias, false)
         else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        else if (fusionLevel) printFusionPrompt(fusionLevel)
         return
       }
       if (text === '/exit' || text === '/shell') {
         exitFollowUp()
+        return
+      }
+      const fusionMatch = text.match(/^\/fusion(?:\s+(.*))?$/i)
+      if (fusionMatch) {
+        handleFusionCommand(fusionMatch[1] ?? '')
         return
       }
       const sessionMatch = text.match(/^\/sessions?(?:\s+(.*))?$/i)
@@ -717,12 +875,12 @@ export function TerminalPane({
       if (pendingAlias) {
         if (text === '/think' && followUpTask) {
           writeTerminalThought(followUpTask, writeLocal)
-          printAliasPrompt(pendingAlias, false)
+          reprintAgentPrompt()
           return
         }
         if (text === '/help') {
           writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
-          printAliasPrompt(pendingAlias, false)
+          reprintAgentPrompt()
           return
         }
         if (text.startsWith('/')) {
@@ -747,12 +905,16 @@ export function TerminalPane({
       }
       if (text === '/think') {
         writeTerminalThought(followUpTask, writeLocal)
-        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        reprintAgentPrompt()
         return
       }
       if (text === '/help') {
         writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
-        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        reprintAgentPrompt()
+        return
+      }
+      if (fusionLevel) {
+        void runFusion(fusionLevel, text)
         return
       }
       if (text.startsWith('/')) {
@@ -806,6 +968,8 @@ export function TerminalPane({
           printAliasPrompt(pendingAlias, false)
         } else if (followUpTask) {
           printFollowUpPrompt(followUpTask, false)
+        } else if (fusionLevel) {
+          printFusionPrompt(fusionLevel)
         }
       },
       onDispatch: (alias, prompt) => {
@@ -1011,6 +1175,8 @@ export function TerminalPane({
       container.removeEventListener('copy', handleCopyEvent, true)
       container.removeEventListener('paste', handlePasteEvent, true)
       disposed = true
+      fusionCleanup?.()
+      fusionCleanup = null
       rendererCleanups.forEach((cleanup) => cleanup())
       window.cancelAnimationFrame(frame)
       cancelStream()

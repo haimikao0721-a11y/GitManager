@@ -462,6 +462,9 @@ interface AppState {
     repoPath: string
     maxRounds: number
     useMcp?: boolean
+    difficulty?: 'light' | 'standard' | 'heavy'
+    brainConfigValues?: Record<string, string>
+    workerConfigValues?: Record<string, Record<string, string>>
   }) => Promise<string | null>
   cancelAgentCoordinator: () => void
   refreshAgentTasks: () => Promise<void>
@@ -2898,7 +2901,10 @@ export const useAppStore = create<AppState>()((set, get) => {
       goal,
       repoPath,
       maxRounds,
-      useMcp = false
+      useMcp = false,
+      difficulty,
+      brainConfigValues,
+      workerConfigValues
     }) => {
       if (!brainAlias || workerAliases.length === 0 || !goal.trim()) return null
       const runId = `coord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -3004,7 +3010,8 @@ export const useAppStore = create<AppState>()((set, get) => {
               alias: brainAlias,
               prompt: mcpPrompt,
               repoPath,
-              mcpServers: [server]
+              mcpServers: [server],
+              configValues: brainConfigValues ?? {}
             })
             .then((res) => res.task)
             .catch(() => null)
@@ -3090,6 +3097,13 @@ export const useAppStore = create<AppState>()((set, get) => {
             `Worker ACPs available: ${workerAliases.map((alias) => `@${alias}`).join(', ')}.`,
             `Goal: ${run.goal}`,
             `Repository: ${repoPath || '(current workspace)'}`,
+            `Workload profile: ${difficulty ?? 'standard'}. ${
+              difficulty === 'light'
+                ? 'Keep the workflow short and cheap; one worker step is usually enough.'
+                : difficulty === 'heavy'
+                  ? 'Be thorough; split the work across multiple workers and verify before finishing.'
+                  : 'Balance speed and quality; split only when useful.'
+            }`,
             `Round ${roundIndex} of ${run.maxRounds}.`,
             previousResults
               ? `Previous worker results:\n${previousResults}`
@@ -3105,7 +3119,8 @@ export const useAppStore = create<AppState>()((set, get) => {
           const brainTask = await get().startAgentTask({
             aliasOrId: brainAlias,
             prompt: brainPrompt,
-            repoPath
+            repoPath,
+            configValues: brainConfigValues
           })
           if (!brainTask) {
             updateRun((current) => ({
@@ -3253,7 +3268,8 @@ export const useAppStore = create<AppState>()((set, get) => {
             const workerTask = await get().startAgentTask({
               aliasOrId: alias,
               prompt,
-              repoPath
+              repoPath,
+              configValues: workerConfigValues?.[alias] ?? {}
             })
             if (!workerTask) {
               roundFailed = true
