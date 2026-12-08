@@ -2,7 +2,7 @@
 
 # Git管理器
 
-> Windows 上的多仓库 Git 工作台：账号切换、提交与 Diff、分支图谱、内嵌终端和可定制外观。
+> Windows 上的多仓库 Git 工作台：账号切换、提交与 Diff、分支图谱、内嵌终端、Agent Center 与可定制外观。
 
 当前版本：**v0.1.5** · Windows 10/11 x64 · MIT License
 
@@ -10,14 +10,16 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 项目由 C++ 本地核心和 React/TypeScript 界面组成，默认只监听 `127.0.0.1`，不依赖云端服务。
 
-## v0.1.5 更新亮点（对比 v0.1.0-beta.3）
+## v0.1.5 更新亮点（对比 v0.1.1）
 
-- **环境体检与一键配置向导**：新增本机 `Git` / `winget` / `GitHub CLI (gh)` / `OpenSSH` / 字体状态检测，支持终端一键运行安装指令，并提供 HTTPS (PAT) 与 SSH (Ed25519) 新手一键登录配置与全局 Git 默认项设置。
-- **实时文件监听与 SSE 自动推送**：后端通过 `ReadDirectoryChangesW` + `/repo/events` SSE 实时监听工作区修改、提交与分支切换并自动防抖刷新，不再依赖手动或切回窗口刷新。
-- **原生启动器与加载加速**：新增原生 `Git管理器.exe`（Edge `--app=` 免 PowerShell 秒级启动）、`std::shared_mutex` 并发 Git 读取、聚合工作区接口与前端懒加载分包。
-- **终端多色方案与字体渲染加固**：新增终端多色预设与 6 色 ANSI 调色板、字号安全限位 **`12–24px`**、字间距微调（`-2–4px`）、禁用连字干扰，以及不中断会话的「刷新重绘 / 重置显示」按钮。
+- **统一 Agent Center 与 ACP 多智能体编排**：扩展页支持探测、安装、登录 Cursor / Grok / Codex / OpenCode / Claude 等 ACP；Agent 工作台整合任务看板、按任务选择模型与思考等级、用量/模型统计、历史记录和方案串行编排，并支持 MCP 环回桥与 Cursor / Codex 认证握手。
+- **终端 Agent 会话**：行首 `@别名` 自动拦截为 ACP 任务，流式输出、工具步骤、权限请求、Markdown 渲染、思考链折叠与 Token 用量全部写入终端；任务结束后保留 `@别名 ›` 提示符，可直接继续追问。
+- **`/session` 会话管理**：按仓库列出、切换、跨 ACP 交接、新建与清理历史会话；Fusion 运行作为独立会话展示，运行中的任务不会被误删。
+- **`/fusion` 融合编排**：`/fusion [lite|standard|heavy] <目标>` 自动选择 brain / worker、模型和思考等级，按 1 / 2 / 3 轮协调，并在终端实时展示进度与总结。
+- **全屏/切换不丢输出**：Agent / Fusion 模式冻结 PTY resize，F11、Ctrl+Shift+F、切页面、切仓库不再触发 ConPTY 重绘清屏；终端页签跨页面与仓库保持挂载。
+- **工作区增强与修复**：新增身份 Worktree、Diff 分块暂存/提取、同步滚动与全屏 Diff；修复终端复制粘贴、焦点后 `@` 失效、Shell 下 `/fusion` 被 PowerShell 执行、会话跨仓库混入等问题。
 
-完整变更记录见 [更新记录](CHANGELOG.md)（英文见 [CHANGELOG.en.md](CHANGELOG.en.md)）。
+完整变更记录见 [更新记录](CHANGELOG.md)（英文见 [CHANGELOG.en.md](CHANGELOG.en.md)），版本包内也附有 `RELEASE_NOTES_0.1.5.md` / `.en.md`。
 
 ## 主要功能
 
@@ -35,6 +37,13 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - 工作区变更按「冲突 / 未暂存 / 已暂存」分组。
 - 文件级与 hunk 级暂存/取消暂存。
 - 提交级、暂存级和工作区级 Diff 查看。
+
+### Agent Center 与多智能体
+
+- 统一 Agent 工作台：探测/安装/登录 ACP 扩展，任务看板、模型与思考等级、用量/模型统计、历史记录和方案串行编排。
+- 终端行首 `@别名` 直接派发 ACP 任务，支持流式输出、Markdown、工具步骤、权限请求、思考链和任务后追问。
+- `/session` 管理当前仓库会话，支持切换、跨 ACP 交接、新建和清理；`/fusion [lite|standard|heavy]` 自动协调 brain / worker。
+- 工作区 `Ctrl+J` 就地指挥浮层，可携带当前 commit 直接派发任务。
 
 ### Diff 与冲突
 
@@ -78,9 +87,9 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 ## 下载与启动
 
-1. 下载并解压 `GitCore-v0.1.5-win-x64.zip`。
-2. 直接双击解压目录中的原生启动器 **`Git管理器.exe`**（或运行备用入口 `GitManager.cmd` / `start.ps1`）。
-3. 程序会快速拉起本地核心，并打开 Edge 的 `Git管理器` 独立窗口。
+1. **安装版**：下载 `Git._0.1.5_x64-setup.exe` 并安装，从开始菜单或桌面启动 **`Git管理器`**。
+2. **便携版**：下载并解压 `GitCore-v0.1.5-win-x64.zip`，双击解压目录中的原生启动器 **`Git管理器.exe`**（或运行备用入口 `GitManager.cmd` / `start.ps1`）。
+3. 两种方式都会启动本地核心并打开 `Git管理器` 窗口，不需要单独安装 Node.js 或数据库。
 
 本地开发环境也可以双击桌面快捷方式 `Git管理器`，它会优先调用 `dist\Git管理器.exe`（找不到时回退 `dist\start.ps1`）。如果快捷方式丢失，运行 `tools\pipeline\create_shortcut.ps1` 重建。
 
@@ -106,7 +115,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 | `Ctrl+S` | 在冲突解决窗口中保存并暂存 |
 | `F11` | 进入 / 退出全屏 |
 
-当前 Beta 的快捷键为固定组合，自定义快捷键将在后续版本开放。
+当前版本的快捷键为固定组合，自定义快捷键将在后续版本开放。
 
 ## 技术栈
 
@@ -189,7 +198,7 @@ release/              发布 ZIP（不提交 Git）
 
 背景媒体文件位于其中的 `appearance\` 目录。若该目录不可写，程序会回退到本地应用数据目录、程序目录下的 `data\` 或用户目录。
 
-## Beta 说明
+## 版本说明
 
 - 当前为 `0.1.5`，建议在重要仓库上先确认提交/冲突操作流程。
 - 动态网页壁纸需要目标网站允许被 iframe 嵌入。
