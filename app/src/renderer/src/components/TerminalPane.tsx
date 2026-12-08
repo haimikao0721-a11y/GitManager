@@ -10,6 +10,7 @@ import {
   resolveTerminalTheme,
   transparentColorHex
 } from '@/lib/terminalAppearance'
+import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
 
@@ -290,12 +291,50 @@ export function TerminalPane({
       if (activeRef.current) term.focus()
     }
 
-    const dataDisposable = term.onData((data) => {
+    const writePty = (data: string) => {
       void window.api.terminal.write(tab.id, data).catch(() => {
         if (errorShownRef.current) return
         errorShownRef.current = true
         toast('error', t('terminalStreamError'))
       })
+    }
+
+    const atRouter = createTerminalAtRouter({
+      getEnabledAliases: () =>
+        (useAppStore.getState().config?.agentExtensions ?? [])
+          .filter((ext) => ext.enabled)
+          .map((ext) => ext.alias),
+      writePty,
+      echoLocal: (data) => {
+        if (openedRef.current) term.write(data)
+        else pendingOutputRef.current.push(data)
+      },
+      onDispatch: (alias, prompt) => {
+        const state = useAppStore.getState()
+        void state
+          .startAgentTask({
+            aliasOrId: alias,
+            prompt,
+            repoPath: tab.repoPath || state.selectedRepoPath
+          })
+          .then((task) => {
+            if (!task) return
+            const note = `\x1b[2m[${t('terminalAgentDispatched', { alias })}]\x1b[0m\r\n`
+            if (openedRef.current) term.write(note)
+            else pendingOutputRef.current.push(note)
+            state.setAgentDrawerOpen(true)
+          })
+      },
+      onEmptyAlias: (alias) => {
+        const note = `\x1b[33m[${t('terminalAgentNeedPrompt', { alias })}]\x1b[0m\r\n`
+        if (openedRef.current) term.write(note)
+        else pendingOutputRef.current.push(note)
+        toast('info', t('terminalAgentNeedPrompt', { alias }))
+      }
+    })
+
+    const dataDisposable = term.onData((data) => {
+      atRouter.handleChunk(data)
     })
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {
@@ -313,6 +352,7 @@ export function TerminalPane({
         if (!openedRef.current) pendingOutputRef.current.push(ended)
         else term.write(ended)
         markTerminalExited(tab.id)
+        atRouter.reset()
       },
       onError: (error) => {
         if (errorShownRef.current) return
@@ -335,7 +375,7 @@ export function TerminalPane({
         void navigator.clipboard
           .readText()
           .then((text) => {
-            if (text) void window.api.terminal.write(tab.id, text)
+            if (text) atRouter.handlePaste(text)
           })
           .catch(() => {})
         return false

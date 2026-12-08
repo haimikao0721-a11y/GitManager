@@ -550,7 +550,7 @@ const zhCN = {
   terminalStartFailed: '创建终端失败',
   terminalLimitReached: '当前仓库的终端数量已达上限（{count} 个）',
   terminalPageTitle: '终端',
-  terminalPageDesc: '当前仓库的内嵌终端，可直接运行 git、opencode、claude 等命令',
+  terminalPageDesc: '当前仓库的内嵌终端：可跑 git，也可行首 @opencode / @devin 派发已启用 Agent',
   terminalBackToWorkspace: '返回工作区',
   terminalEnterFullscreen: '全屏终端 (Ctrl+Shift+F)',
   terminalExitFullscreen: '退出全屏 (Ctrl+Shift+F)',
@@ -566,7 +566,7 @@ const zhCN = {
   terminalResetDoneDesc: '已清理异常控制序列并重绘画面。',
   terminalDragHint: '拖拽到其他窗格的上/下/左/右/中间可重新组合',
   terminalEmptyTitle: '当前仓库还没有终端',
-  terminalEmptyDesc: '新建一个终端，直接运行 git、opencode、claude 等交互式命令。',
+  terminalEmptyDesc: '新建终端跑 git；或行首输入 @opencode 帮我改某处，回车即派发已登录 Agent。',
   terminalNoRepoTitle: '请先选择一个仓库',
   terminalNoRepoDesc: '终端会以当前仓库作为工作目录创建。',
   terminalShell: 'Shell',
@@ -1133,6 +1133,9 @@ const zhCN = {
   workspaceAgentOpenBoard: '打开任务看板',
   workspaceAgentFloatRunning: '{count} 个执行中',
   workspaceAgentAskCommit: '用 Agent 询问此提交',
+  terminalAgentDispatched: '已派发 @{alias} 后台任务（复用扩展登录态）',
+  terminalAgentNeedPrompt: '请写成 @{alias} 后面跟指令，例如：@{alias} 帮我改 README',
+  terminalAgentHint: '行首输入 @别名 + 指令可直接调度已启用 Agent（不必先启动 CLI）',
   agentFollowUpHint: '继续追问会带着上次结果开启新回合',
   agentFollowUpThreadHint: '继续追问这个任务（同一线程）'
 } as const
@@ -1656,7 +1659,7 @@ const en: Messages = {
   terminalStartFailed: 'Failed to create terminal',
   terminalLimitReached: 'Terminal limit reached for this repository ({count})',
   terminalPageTitle: 'Terminal',
-  terminalPageDesc: 'Embedded terminals for the current repository — run git, opencode, claude, and other interactive commands',
+  terminalPageDesc: 'Embedded terminals for this repo — run git, or type @opencode / @devin at line start to dispatch enabled Agents',
   terminalBackToWorkspace: 'Back to workspace',
   terminalEnterFullscreen: 'Fullscreen terminal (Ctrl+Shift+F)',
   terminalExitFullscreen: 'Exit fullscreen (Ctrl+Shift+F)',
@@ -1672,7 +1675,7 @@ const en: Messages = {
   terminalResetDoneDesc: 'Display state cleared and repainted cleanly.',
   terminalDragHint: 'Drag onto another pane edge or center to rearrange',
   terminalEmptyTitle: 'No terminal for this repository yet',
-  terminalEmptyDesc: 'Create a terminal and run git, opencode, claude, or any interactive command.',
+  terminalEmptyDesc: 'Create a terminal for git, or type @opencode fix something at line start to dispatch a logged-in Agent.',
   terminalNoRepoTitle: 'Select a repository first',
   terminalNoRepoDesc: 'The terminal is created with the current repository as its working directory.',
   terminalShell: 'Shell',
@@ -2240,7 +2243,10 @@ const en: Messages = {
   workspaceAgentSendBtn: 'Dispatch',
   workspaceAgentOpenBoard: 'Open task board',
   workspaceAgentFloatRunning: '{count} running',
-  workspaceAgentAskCommit: 'Ask Agent about this commit'
+  workspaceAgentAskCommit: 'Ask Agent about this commit',
+  terminalAgentDispatched: 'Dispatched @{alias} in the background (reuses extension login)',
+  terminalAgentNeedPrompt: 'Write @{alias} plus an instruction, e.g. @{alias} update the README',
+  terminalAgentHint: 'At line start, @alias + instruction dispatches an enabled Agent without launching its CLI first'
 }
 
 const dictionaries: Record<Language, Messages> = {
