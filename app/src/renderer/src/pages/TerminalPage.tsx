@@ -272,6 +272,19 @@ export function TerminalPage({ active }: { active: boolean }) {
     []
   )
 
+  useEffect(() => {
+    if (!active) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && terminalFullscreen) {
+        event.preventDefault()
+        event.stopPropagation()
+        toggleTerminalFullscreen()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [active, terminalFullscreen, toggleTerminalFullscreen])
+
   const newTerminal = async () => {
     if (!workspacePath) return
     if (!activeTab) {

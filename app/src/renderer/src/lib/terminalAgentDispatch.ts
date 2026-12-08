@@ -62,6 +62,31 @@ export function createTerminalAtRouter(options: {
       const ch = data[i]
       const code = ch.charCodeAt(0)
 
+      // Escape sequences (arrows, function keys, Alt combos, mouse reports)
+      // are terminal control input. Forward them as a whole without touching
+      // the shell line-start state, otherwise a single F11/arrow press makes
+      // the next "@alias" look mid-line and gets sent to PowerShell.
+      if (ch === '\x1b') {
+        let end = i + 1
+        if (data[end] === '[') {
+          end += 1
+          while (end < data.length) {
+            const sequenceCode = data.charCodeAt(end)
+            end += 1
+            if (sequenceCode >= 0x40 && sequenceCode <= 0x7e) break
+          }
+        } else if (data[end] === 'O' && end + 1 < data.length) {
+          end += 2
+        } else if (end < data.length) {
+          end += 1
+        }
+        const sequence = data.slice(i, end)
+        const isFocusReport = sequence === '\x1b[I' || sequence === '\x1b[O'
+        if (!capturing && !isFocusReport) options.writePty(sequence)
+        i = end - 1
+        continue
+      }
+
       // Ctrl+C
       if (code === 3) {
         if (capturing) {

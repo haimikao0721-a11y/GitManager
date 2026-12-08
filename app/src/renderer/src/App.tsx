@@ -8,7 +8,7 @@ import { Button, Card } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
 import { subscribeAgentTaskEvents, subscribeRepoEvents } from '@/lib/api'
-import { toggleFullscreen } from '@/lib/fullscreen'
+import { toggleFullscreen, isFullscreen } from '@/lib/fullscreen'
 
 const loadWorkspacePage = () =>
   import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
@@ -329,37 +329,47 @@ export default function App() {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.key === 'F11') {
+      const consume = () => {
         event.preventDefault()
+        event.stopPropagation()
+      }
+
+      if (event.key === 'F11') {
+        consume()
+        void toggleFullscreen()
+        return
+      }
+      if (event.key === 'Escape' && isFullscreen()) {
+        consume()
         void toggleFullscreen()
         return
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
-        event.preventDefault()
+        consume()
         toggleSidebar()
       }
       if ((event.ctrlKey || event.metaKey) && event.key === 'PageUp') {
-        event.preventDefault()
+        consume()
         void switchRepoTabByOffset(-1)
       }
       if ((event.ctrlKey || event.metaKey) && event.key === 'PageDown') {
-        event.preventDefault()
+        consume()
         void switchRepoTabByOffset(1)
       }
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === '[') {
-        event.preventDefault()
+        consume()
         void switchRepoTabByOffset(-1)
       }
       if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === ']') {
-        event.preventDefault()
+        consume()
         void switchRepoTabByOffset(1)
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
+        consume()
         setPaletteOpen(true)
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
-        event.preventDefault()
+        consume()
         setAgentDispatchOpen(false)
         if (useAppStore.getState().activePage === 'workspace') {
           setWorkspaceAgentFloatOpen(true)
@@ -374,21 +384,24 @@ export default function App() {
           }, 40)
         }
       }
-      if (event.key === 'Escape' && paletteOpen) setPaletteOpen(false)
+      if (event.key === 'Escape' && paletteOpen) {
+        consume()
+        setPaletteOpen(false)
+      }
       if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
-        event.preventDefault()
+        consume()
         setActivePage('terminal')
       }
       if ((event.ctrlKey || event.metaKey) && /^Digit[1-6]$/.test(event.code)) {
-        event.preventDefault()
+        consume()
         const target = (
           ['repos', 'workspace', 'accounts', 'theme', 'settings', 'terminal'] as const
         )[Number(event.code.slice(-1)) - 1]
         setActivePage(target)
       }
     }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    window.addEventListener('keydown', handler, true)
+    return () => window.removeEventListener('keydown', handler, true)
   }, [
     paletteOpen,
     setActivePage,
