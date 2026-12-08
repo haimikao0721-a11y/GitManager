@@ -13,6 +13,7 @@ import {
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
 import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
 import { sanitizeTerminalText } from '@/lib/terminalMarkdown'
+import { formatModelLabel } from '@/lib/agentConfig'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -394,8 +395,17 @@ export function TerminalPane({
 
     const collectSessions = (aliasFilter?: string): TerminalSession[] => {
       const wanted = aliasFilter?.replace(/^@/, '').toLowerCase()
+      const state = useAppStore.getState()
+      const repoPath = tab.repoPath || state.selectedRepoPath
+      const enabledAliases = new Set(
+        (state.config?.agentExtensions ?? [])
+          .filter((ext) => ext.enabled)
+          .map((ext) => ext.alias.toLowerCase())
+      )
       const map = new Map<string, AgentTask[]>()
-      for (const task of useAppStore.getState().agentTasks) {
+      for (const task of state.agentTasks) {
+        if (repoPath && task.repoPath !== repoPath) continue
+        if (!enabledAliases.has(task.alias.toLowerCase())) continue
         if (wanted && task.alias.toLowerCase() !== wanted) continue
         const key = task.threadId || task.id
         const current = map.get(key) ?? []
@@ -446,6 +456,9 @@ export function TerminalPane({
             .replace(/\s+/g, ' ')
             .trim()
             .slice(0, 80)
+          const model = session.latest.configValues?.model
+            ? formatModelLabel(session.latest.configValues.model)
+            : ''
           writeLocal(
             `${current ? '\x1b[32m' : '\x1b[2m'}${index + 1}. ${
               current ? '●' : '○'
@@ -453,7 +466,9 @@ export function TerminalPane({
               .replace(/^task_/i, '')
               .slice(-6)} · ${t('terminalAgentSessionTurns', {
               turns: String(session.tasks.length)
-            })} · ${sessionStatusLabel(session.latest.status)} · ${timeLabel}\x1b[0m\r\n`
+            })} · ${sessionStatusLabel(session.latest.status)}${
+              model ? ` · ${model}` : ''
+            } · ${timeLabel}\x1b[0m\r\n`
           )
           writeLocal(`\x1b[2m   ${preview}\x1b[0m\r\n`)
         })
