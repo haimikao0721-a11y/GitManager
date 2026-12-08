@@ -49,16 +49,16 @@ export function createTerminalAtRouter(options: {
   isSlashCommand?: (line: string) => boolean
   onSlashCommand?: (line: string) => void
 }) {
-  let lineStart = true
   let capturing = false
   let captureKind: 'at' | 'followup' | 'slash' = 'at'
   let buffer = ''
+  let typedLine = ''
 
   const resetLine = () => {
-    lineStart = true
     capturing = false
     captureKind = 'at'
     buffer = ''
+    typedLine = ''
   }
 
   const eraseCaptureVisual = () => {
@@ -183,12 +183,12 @@ export function createTerminalAtRouter(options: {
             options.echoLocal('\b \b')
             if (buffer.length === 0) {
               capturing = false
-              lineStart = true
             }
           }
           continue
         }
         if (options.isFollowUpReady?.()) continue
+        typedLine = typedLine.slice(0, -1)
         options.writePty(ch)
         continue
       }
@@ -199,7 +199,7 @@ export function createTerminalAtRouter(options: {
         continue
       }
 
-      if (lineStart && !capturing) {
+      if (typedLine.length === 0 && !capturing) {
         if (options.isFollowUpReady?.()) {
           capturing = true
           captureKind = 'followup'
@@ -209,17 +209,15 @@ export function createTerminalAtRouter(options: {
           captureKind = 'at'
           buffer = '@'
           options.echoLocal(ch)
-          lineStart = false
           continue
         } else if (ch === '/' && options.isSlashCommand?.('/')) {
           capturing = true
           captureKind = 'slash'
           buffer = '/'
           options.echoLocal(ch)
-          lineStart = false
           continue
         } else {
-          lineStart = false
+          typedLine += ch
           options.writePty(ch)
           continue
         }
@@ -231,6 +229,7 @@ export function createTerminalAtRouter(options: {
         continue
       }
 
+      typedLine += ch
       options.writePty(ch)
     }
   }

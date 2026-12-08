@@ -583,7 +583,9 @@ void WebView2Host::OnControllerCreated(HRESULT hr, wv2::ICoreWebView2Controller*
     webview_->lpVtbl->add_NewWindowRequested(webview_, nwHandler, &tok);
     nwHandler->lpVtbl->Release(nwHandler);
 
-    webview_->lpVtbl->Navigate(webview_, L"https://app.local/index.html");
+    std::wstring appUrl =
+        L"https://app.local/index.html?v=" + std::to_wstring(GetTickCount64());
+    webview_->lpVtbl->Navigate(webview_, appUrl.c_str());
 }
 
 void WebView2Host::OnNavigationCompleted() {
