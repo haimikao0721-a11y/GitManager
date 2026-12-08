@@ -925,6 +925,31 @@ export function TerminalPane({
       printAliasPrompt(alias, false)
     }
 
+    const clearSessions = async (all: boolean) => {
+      const state = useAppStore.getState()
+      const repoPath = all ? undefined : tab.repoPath || state.selectedRepoPath
+      const removed = await state.clearAgentSessionHistory(repoPath)
+      cachedSessionItems = []
+      agentModeRef.current = false
+      followUpReady = false
+      followUpTask = null
+      pendingAlias = null
+      handoffContext = ''
+      fusionLevel = null
+      fusionRunId = null
+      fusionCleanup?.()
+      fusionCleanup = null
+      atRouter?.reset()
+      flushPendingPtyResize()
+      writeLocal(
+        `\r\n\x1b[32m[${t('terminalAgentSessionCleared', {
+          count: String(removed)
+        })}]\x1b[0m\r\n`
+      )
+      writeLocal(`\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`)
+      writePty('\r')
+    }
+
     const handleSessionCommand = (argText: string) => {
       const text = argText.trim()
       if (!text || text.toLowerCase() === 'list' || text.toLowerCase() === 'all') {
@@ -933,6 +958,10 @@ export function TerminalPane({
       }
       const parts = text.split(/\s+/)
       const sub = parts[0].toLowerCase()
+      if (sub === 'clear' || sub === 'reset') {
+        void clearSessions((parts[1] ?? '').toLowerCase() === 'all')
+        return
+      }
       if (sub === 'new') {
         startNewSession(parts.slice(1).join(' '))
         return
@@ -1128,6 +1157,7 @@ export function TerminalPane({
     }
 
     const handleShellSlashCommand = (line: string) => {
+      const isClear = /^\/sessions?\s+(clear|reset)\b/i.test(line)
       const fusion = line.match(/^\/fusion(?:\s+(.*))?$/i)
       if (fusion) {
         handleFusionCommand(fusion[1] ?? '')
@@ -1136,7 +1166,7 @@ export function TerminalPane({
         if (!session) return
         handleSessionCommand(session[1] ?? '')
       }
-      if (!pendingAlias && !followUpTask && !fusionLevel) {
+      if (!isClear && !pendingAlias && !followUpTask && !fusionLevel) {
         // The command printed plain output at the shell prompt; ask the shell
         // for a fresh prompt so the cursor is usable again.
         writePty('\r')

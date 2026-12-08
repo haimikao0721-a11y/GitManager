@@ -36,6 +36,7 @@ public:
                            const std::string& optionId = {});
     bool CancelTask(const std::string& id);
     void CancelAll();
+    size_t ClearFinishedTasks(const std::string& repoPath = {});
 
 private:
     AgentTaskManager() = default;

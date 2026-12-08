@@ -1404,6 +1404,11 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.task.list") {
         return json{{"tasks", AgentTaskManager::Instance().ListTasks()}};
     }
+    if (method == "agent.task.clear") {
+        std::string repoPath = S(params, "repoPath");
+        size_t removed = AgentTaskManager::Instance().ClearFinishedTasks(repoPath);
+        return json{{"ok", true}, {"removed", removed}};
+    }
     if (method == "agent.task.followUp") {
         std::string parentId = S(params, "id", S(params, "parentId"));
         std::string prompt = S(params, "prompt");

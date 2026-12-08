@@ -508,6 +508,7 @@ interface AppState {
   }) => Promise<string | null>
   cancelAgentCoordinator: () => void
   refreshAgentTasks: () => Promise<void>
+  clearAgentSessionHistory: (repoPath?: string) => Promise<number>
   respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled', optionId?: string) => Promise<void>
   cancelAgentTask: (id: string) => Promise<void>
   handleAgentTaskEvent: (payload: { event: string; task: AgentTask }) => void
@@ -3485,6 +3486,43 @@ export const useAppStore = create<AppState>()((set, get) => {
         }
       } catch {
         // Ignore background task list errors.
+      }
+    },
+
+    clearAgentSessionHistory: async (repoPath) => {
+      try {
+        await call('agent.task.clear', { repoPath: repoPath ?? '' })
+        const before = get()
+        const isFinished = (status: AgentTask['status']) =>
+          status === 'completed' || status === 'failed' || status === 'cancelled'
+        const nextTasks = before.agentTasks.filter(
+          (task) =>
+            !(
+              isFinished(task.status) &&
+              (!repoPath || task.repoPath === repoPath)
+            )
+        )
+        const nextFusion = before.agentFusionHistory.filter(
+          (run) =>
+            !(
+              run.status !== 'running' &&
+              (!repoPath || run.repoPath === repoPath)
+            )
+        )
+        const removed =
+          before.agentTasks.length -
+          nextTasks.length +
+          (before.agentFusionHistory.length - nextFusion.length)
+        set({
+          agentTasks: nextTasks,
+          agentFusionHistory: nextFusion
+        })
+        persistAgentTaskHistory(nextTasks)
+        persistAgentFusionHistory(nextFusion)
+        return removed
+      } catch (error) {
+        fail(error)
+        return 0
       }
     },
 

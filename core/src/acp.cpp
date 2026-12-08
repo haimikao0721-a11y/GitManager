@@ -942,6 +942,29 @@ void AgentTaskManager::CancelAll() {
     }
 }
 
+size_t AgentTaskManager::ClearFinishedTasks(const std::string& repoPath) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    size_t removed = 0;
+    std::vector<std::string> keep;
+    keep.reserve(order_.size());
+    for (const auto& id : order_) {
+        auto it = tasks_.find(id);
+        if (it == tasks_.end()) continue;
+        const auto& task = *it->second;
+        const bool finished = task.status == "completed" || task.status == "failed" ||
+                              task.status == "cancelled";
+        const bool matchRepo = repoPath.empty() || task.repoPath == repoPath;
+        if (finished && matchRepo) {
+            tasks_.erase(it);
+            ++removed;
+        } else {
+            keep.push_back(id);
+        }
+    }
+    order_.swap(keep);
+    return removed;
+}
+
 void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     auto updateAndEmit = [&](const std::string& eventName, const std::function<void()>& fn) {
         json snap;
