@@ -31,6 +31,7 @@ constexpr wchar_t kAppTitle[] = L"Git\u7ba1\u7406\u5668";
 constexpr char kExpectedAppId[] = "git-account-switcher-v2";
 
 struct LauncherLayout {
+    fs::path nativeExe;
     fs::path core;
     fs::path web;
     fs::path data;
@@ -238,7 +239,32 @@ std::string JsonString(const std::string& text, const std::string& key) {
 }
 
 bool ResolveLayout(const fs::path& dir, LauncherLayout& out) {
-    if (Exists(dir / L"gitcore.exe") && Exists(dir / L"web" / L"index.html")) {
+    if (Exists(dir / L"GitNative.exe")) {
+        out.nativeExe = dir / L"GitNative.exe";
+        out.core = Exists(dir / L"gitcore.exe") ? (dir / L"gitcore.exe") : fs::path{};
+        out.web = Exists(dir / L"web" / L"index.html") ? (dir / L"web") : fs::path{};
+        out.data = dir / L"data";
+        out.workDir = dir;
+        out.versionFile = dir / L"VERSION";
+        out.mode = "native-local";
+    } else if (Exists(dir / L"core" / L"build" / L"GitNative.exe")) {
+        out.nativeExe = dir / L"core" / L"build" / L"GitNative.exe";
+        out.core = dir / L"core" / L"build" / L"gitcore.exe";
+        out.web = dir / L"app" / L"out" / L"renderer";
+        out.data = dir / L"core" / L"build" / L"data";
+        out.workDir = dir;
+        out.versionFile = dir / L"VERSION";
+        out.mode = "native-repo-dev";
+    } else if (Exists(dir / L"dist" / L"GitNative.exe")) {
+        out.nativeExe = dir / L"dist" / L"GitNative.exe";
+        out.core = dir / L"dist" / L"gitcore.exe";
+        out.web = dir / L"dist" / L"web";
+        out.data = dir / L"dist" / L"data";
+        out.workDir = dir;
+        out.versionFile = Exists(dir / L"dist" / L"VERSION") ? (dir / L"dist" / L"VERSION")
+                                                            : (dir / L"VERSION");
+        out.mode = "native-repo-dist";
+    } else if (Exists(dir / L"gitcore.exe") && Exists(dir / L"web" / L"index.html")) {
         out.core = dir / L"gitcore.exe";
         out.web = dir / L"web";
         out.data = dir / L"data";
@@ -706,14 +732,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     int wargc = 0;
     LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
     bool checkLayout = false;
+    bool forceWeb = false;
     int probePort = 0;
+    std::vector<std::wstring> passthroughArgs;
     if (wargv) {
         for (int i = 1; i < wargc; ++i) {
             std::wstring arg = wargv[i];
             if (arg == L"--check-layout") {
                 checkLayout = true;
+            } else if (arg == L"--web") {
+                forceWeb = true;
             } else if (arg == L"--probe" && i + 1 < wargc) {
                 probePort = std::wcstol(wargv[++i], nullptr, 10);
+            } else {
+                passthroughArgs.push_back(arg);
             }
         }
         LocalFree(wargv);
@@ -721,6 +753,45 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     if (checkLayout) {
         return layoutOk ? 0 : 1;
+    }
+
+    bool preferWeb = forceWeb || (GetEnvWide(L"GIT_SWITCHER_PREFER_WEB") == L"1");
+    if (!preferWeb && probePort <= 0 && layoutOk && !layout.nativeExe.empty() && Exists(layout.nativeExe)) {
+        std::error_code ec;
+        fs::create_directories(layout.data, ec);
+        fs::path logDir = layout.data / L"logs";
+        fs::create_directories(logDir, ec);
+        SetEnvironmentVariableW(L"GIT_SWITCHER_V2_DATA", layout.data.c_str());
+
+        HWND existing = FindWindowW(L"GitManagerNativeD2DWindow", nullptr);
+        if (existing) {
+            if (IsIconic(existing)) ShowWindow(existing, SW_RESTORE);
+            ShowWindow(existing, SW_SHOW);
+            SetForegroundWindow(existing);
+            BringWindowToTop(existing);
+            LogNative(layout.data, "focused existing GitNative window");
+            return 0;
+        }
+
+        std::wstring cmd = QuoteArg(layout.nativeExe.wstring());
+        for (const auto& pArg : passthroughArgs) {
+            cmd.push_back(L' ');
+            cmd += QuoteArg(pArg);
+        }
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        si.dwFlags = STARTF_USESHOWWINDOW;
+        si.wShowWindow = SW_SHOWNORMAL;
+        PROCESS_INFORMATION pi{};
+        if (CreateProcessW(layout.nativeExe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
+                           CREATE_UNICODE_ENVIRONMENT, nullptr, layout.workDir.c_str(), &si, &pi)) {
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            LogNative(layout.data, "launched native Direct2D UI (browser-free) exe=" +
+                                       WideToUtf8(layout.nativeExe.wstring()));
+            return 0;
+        }
+        LogNative(layout.data, "failed to launch GitNative.exe err=" + std::to_string(GetLastError()));
     }
 
     WSADATA wsa{};

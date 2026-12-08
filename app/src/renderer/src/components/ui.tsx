@@ -71,15 +71,18 @@ export function Badge({
   children,
   variant = 'default',
   className,
-  dot
+  dot,
+  title
 }: {
   children: React.ReactNode
   variant?: BadgeVariant
   className?: string
   dot?: boolean
+  title?: string
 }) {
   return (
     <span
+      title={title}
       className={cn(
         'inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] font-medium leading-4',
         badgeVariants[variant],
@@ -273,6 +276,10 @@ export function Dialog({
         <DialogPrimitive.Overlay className="fixed inset-0 z-[80] bg-black/45 backdrop-blur-[1px]" />
         <DialogPrimitive.Content
           style={{ boxShadow: 'var(--shadow-lg)' }}
+          onInteractOutside={(event) => {
+            const target = event.target as HTMLElement | null
+            if (target?.closest('[data-config-picker]')) event.preventDefault()
+          }}
           className={cn(
             "glass-surface fixed left-1/2 top-1/2 z-[90] max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-5 has-[[data-diff-fullscreen='true']]:flex has-[[data-diff-fullscreen='true']]:!h-[calc(100vh-1.5rem)] has-[[data-diff-fullscreen='true']]:!max-h-[calc(100vh-1.5rem)] has-[[data-diff-fullscreen='true']]:!w-[calc(100vw-1.5rem)] has-[[data-diff-fullscreen='true']]:!max-w-[calc(100vw-1.5rem)] has-[[data-diff-fullscreen='true']]:flex-col",
             width

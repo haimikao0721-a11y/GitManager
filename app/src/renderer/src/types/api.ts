@@ -29,7 +29,15 @@ export interface ThemeCombo {
   theme: Theme
   appearance: AppearanceSettings
 }
-export type PageId = 'accounts' | 'repos' | 'workspace' | 'theme' | 'terminal' | 'settings'
+export type PageId =
+  | 'accounts'
+  | 'repos'
+  | 'workspace'
+  | 'agent'
+  | 'theme'
+  | 'terminal'
+  | 'settings'
+export type AgentHubTab = 'extensions' | 'scheduler' | 'usage'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
@@ -93,11 +101,197 @@ export interface Settings {
   themeCombos?: ThemeCombo[]
 }
 
+export interface AgentExtension {
+  id: string
+  alias: string
+  name: string
+  protocol: 'acp'
+  command: string
+  acpArgs: string[]
+  installCommand: string
+  loginCommand: string
+  versionArgs: string
+  description: string
+  enabled: boolean
+  acpConfigured: boolean
+  autoListen: boolean
+  permissionMode: 'ask' | 'auto'
+  builtin: boolean
+  allowAutoTest: boolean
+  configValues: Record<string, string>
+}
+
+export interface AgentExtensionDetectStatus {
+  id: string
+  alias: string
+  installed: boolean
+  brokenShim: boolean
+  resolvedPath: string
+  version: string
+  error: string
+}
+
+export interface AgentConfigOptionValue {
+  value: string
+  name: string
+  description?: string
+  group?: string
+  options?: AgentConfigOptionValue[]
+}
+
+export interface AgentConfigOption {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  type: string
+  currentValue?: string
+  options?: AgentConfigOptionValue[]
+}
+
+export interface AgentAcpProbeResult {
+  ok: boolean
+  resolvedPath?: string
+  protocolVersion?: number
+  agentInfo?: { name?: string; title?: string; version?: string }
+  agentCapabilities?: Record<string, unknown>
+  authMethods?: Array<{ id?: string; name?: string; description?: string }>
+  sessionId?: string
+  configOptions?: AgentConfigOption[]
+  configError?: string
+  error?: string
+}
+
+export type AgentTaskStatus =
+  | 'starting'
+  | 'running'
+  | 'waiting_permission'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+export interface AgentTaskStep {
+  toolCallId?: string
+  title: string
+  status: string
+}
+
+export interface AgentPermissionOption {
+  optionId: string
+  name: string
+  kind: string
+}
+
+export interface AgentTask {
+  id: string
+  alias: string
+  extensionId: string
+  extensionName: string
+  repoPath: string
+  filePath: string
+  prompt: string
+  status: AgentTaskStatus
+  createdAt: string
+  updatedAt: string
+  durationMs: number
+  outputText: string
+  thoughtText: string
+  stopReason: string
+  error: string
+  steps: AgentTaskStep[]
+  pendingPermission: {
+    title: string
+    options: AgentPermissionOption[]
+  } | null
+  parentId?: string
+  threadId?: string
+  configValues?: Record<string, string>
+  usage?: {
+    used?: number
+    size?: number
+    cost?: { amount?: number; currency?: string }
+  } | null
+}
+
+export interface AgentUsageRecord {
+  id: string
+  alias: string
+  extensionId: string
+  status: AgentTaskStatus
+  timestamp: number
+  durationMs: number
+  used: number
+  size: number
+  costAmount: number
+  currency: string
+  repoPath: string
+  model?: string
+}
+
+export type AgentPlanStepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type AgentPlanStatus = 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface AgentPlanStep {
+  id: string
+  alias: string
+  prompt: string
+  status: AgentPlanStepStatus
+  taskId: string
+  output: string
+  error: string
+}
+
+export interface AgentPlan {
+  id: string
+  name: string
+  status: AgentPlanStatus
+  repoPath: string
+  passPrevious: boolean
+  createdAt: number
+  steps: AgentPlanStep[]
+}
+
+export interface AgentCoordinatorTask {
+  id: string
+  alias: string
+  prompt: string
+  status: AgentPlanStepStatus
+  taskId: string
+  output: string
+  error: string
+}
+
+export interface AgentCoordinatorRound {
+  index: number
+  brainTaskId: string
+  brainOutput: string
+  status: AgentPlanStepStatus
+  summary: string
+  error: string
+  tasks: AgentCoordinatorTask[]
+}
+
+export interface AgentCoordinatorRun {
+  id: string
+  brainAlias: string
+  workerAliases: string[]
+  goal: string
+  repoPath: string
+  maxRounds: number
+  mode: 'json' | 'mcp'
+  status: AgentPlanStatus
+  rounds: AgentCoordinatorRound[]
+  summary: string
+  createdAt: number
+  currentTaskId: string
+}
+
 export interface AppConfig {
   version: number
   scanRoots: string[]
   accounts: Account[]
   repoAccountBindings?: Record<string, string>
+  agentExtensions?: AgentExtension[]
   settings: Settings
   updatedAt?: string
 }

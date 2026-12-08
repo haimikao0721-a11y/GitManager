@@ -1,0 +1,1821 @@
+#include "rpc_engine.hpp"
+#include "mcp_bridge.hpp"
+#include "acp.hpp"
+
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <shellapi.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cwctype>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+#include <thread>
+
+namespace gs {
+
+Config g_config;
+std::mutex g_configMutex;
+std::string g_configPath;
+std::string g_dataDir;
+std::atomic<bool> g_shuttingDown{false};
+
+namespace {
+std::string S(const json& params, const std::string& key, const std::string& fallback = {}) {
+    if (!params.is_object() || !params.contains(key) || !params[key].is_string()) return fallback;
+    return params[key].get<std::string>();
+}
+
+int I(const json& params, const std::string& key, int fallback = 0) {
+    if (!params.is_object() || !params.contains(key) || !params[key].is_number_integer()) return fallback;
+    return params[key].get<int>();
+}
+
+bool B(const json& params, const std::string& key, bool fallback = false) {
+    if (!params.is_object() || !params.contains(key) || !params[key].is_boolean()) return fallback;
+    return params[key].get<bool>();
+}
+
+std::vector<std::string> SA(const json& params, const std::string& key) {
+    std::vector<std::string> out;
+    if (!params.is_object() || !params.contains(key) || !params[key].is_array()) return out;
+    for (const auto& item : params[key]) {
+        if (item.is_string()) out.push_back(item.get<std::string>());
+    }
+    return out;
+}
+
+}  // namespace
+
+bool IsAllowedImageExt(const std::string& ext) {
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" ||
+           ext == ".gif" || ext == ".bmp" || ext == ".svg" || ext == ".avif";
+}
+
+bool IsVideoBackgroundExt(const std::string& ext) {
+    return ext == ".mp4" || ext == ".webm" || ext == ".ogv" || ext == ".ogg" ||
+           ext == ".m4v";
+}
+
+bool IsAllowedBackgroundExt(const std::string& ext) {
+    return IsAllowedImageExt(ext) || IsVideoBackgroundExt(ext);
+}
+
+size_t BackgroundFileLimit(const std::string& ext) {
+    return IsVideoBackgroundExt(ext) ? 100ULL * 1024ULL * 1024ULL
+                                     : 25ULL * 1024ULL * 1024ULL;
+}
+
+fs::path PruneUnusedBackgroundFiles(const std::string& keepFileName) {
+    fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+    EnsureDirectory(dir);
+    auto isReferenced = [&](const std::string& lowerName) {
+        if (!keepFileName.empty() && ToLower(keepFileName) == lowerName) return true;
+        if (!g_config.settings.appearance.backgroundImage.empty() &&
+            ToLower(g_config.settings.appearance.backgroundImage) == lowerName) {
+            return true;
+        }
+        if (!g_config.settings.terminalAppearance.backgroundImage.empty() &&
+            ToLower(g_config.settings.terminalAppearance.backgroundImage) == lowerName) {
+            return true;
+        }
+        for (const auto& combo : g_config.settings.themeCombos) {
+            if (!combo.appearance.backgroundImage.empty() &&
+                ToLower(combo.appearance.backgroundImage) == lowerName) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string name = ToLower(PathToUtf8(entry.path().filename()));
+        if (StartsWith(name, "bg_") && !isReferenced(name)) {
+            std::error_code rmEc;
+            fs::remove(entry.path(), rmEc);
+        }
+    }
+    return dir;
+}
+
+std::string MakeBackgroundFileName(const std::string& ext) {
+    return "bg_" + TimestampForFile() + "_" + RandomId().substr(0, 6) + ext;
+}
+
+void Log(const std::string& message) {
+    std::cerr << "[core] " << message << std::endl;
+    try {
+        fs::path dir = PathFromUtf8(g_dataDir) / L"logs";
+        EnsureDirectory(dir);
+        std::ofstream file(dir / L"core.log", std::ios::app);
+        if (file) file << IsoNow() << "  " << message << "\n";
+    } catch (...) {
+    }
+}
+
+Config SnapshotConfig() {
+    std::lock_guard<std::mutex> lock(g_configMutex);
+    return g_config;
+}
+
+void SaveConfigLockedOrThrow() {
+    g_config.Normalize();
+    if (!g_config.Save(g_configPath)) {
+        throw std::runtime_error(UiText("保存配置失败：" + g_configPath,
+                                        "Failed to save configuration: " + g_configPath));
+    }
+}
+
+
+void EnsureRepo(const std::string& path) {
+    if (path.empty()) throw std::runtime_error(UiText("仓库路径为空。", "Repository path is empty."));
+    fs::path repo = PathFromUtf8(path);
+    std::error_code ec;
+    if (!fs::exists(repo, ec) || !fs::is_directory(repo, ec)) {
+        throw std::runtime_error(UiText("仓库路径不存在：" + path,
+                                        "Repository path does not exist: " + path));
+    }
+    if (!fs::exists(repo / L".git", ec)) {
+        throw std::runtime_error(UiText("不是 Git 仓库：" + path,
+                                        "Not a Git repository: " + path));
+    }
+}
+
+namespace {
+
+json RunChecked(const std::string& path, const std::vector<std::string>& args,
+                bool allowPrompt = false, int timeoutMs = 180000) {
+    auto result = RunGit(path, args, allowPrompt, timeoutMs);
+    if (!result.ok) {
+        std::string message = result.Text();
+        if (message.empty()) {
+            message = UiText("Git 命令失败（exit " + std::to_string(result.exitCode) + "）",
+                             "Git command failed (exit " + std::to_string(result.exitCode) + ")");
+        }
+        if (IsIndexLockError(message)) {
+            json lock = RepoLockStatusJson(path);
+            std::string reason;
+            if (lock.value("exists", false)) {
+                long long ageMs = lock.value("ageMs", 0LL);
+                std::string ageSec = std::to_string(ageMs / 1000);
+                std::string heldStr = lock.value("held", false) ? "true" : "false";
+                std::string activeGitStr = std::to_string(lock.value("activeGit", 0));
+                std::string lockPath = lock.value("path", std::string{});
+                reason = UiText(
+                    "检测到 index.lock（已存在 " + ageSec + " 秒，held=" + heldStr +
+                        "，活跃 git 进程 " + activeGitStr + " 个）：\n" + lockPath,
+                    "Detected index.lock (age " + ageSec + "s, held=" + heldStr +
+                        ", active git processes: " + activeGitStr + "):\n" + lockPath);
+            } else {
+                reason = UiText(
+                    "Git 无法创建 index.lock，但锁文件并不存在。这通常不是 IDE 占用，"
+                    "而是 .git 目录只读/权限拒绝或安全软件拦截。",
+                    "Git could not create index.lock even though no lock file exists. This is usually "
+                    "a read-only/permission issue on .git or interference from security software.");
+            }
+            message = reason + UiText("\n已自动等待并重试。\n\n", "\nWaited and retried automatically.\n\n") + message;
+        }
+        throw std::runtime_error(message);
+    }
+    return json{{"output", result.Text()}};
+}
+
+json RepoInfo(const std::string& path, bool includeStatus = true) {
+    EnsureRepo(path);
+    Config snapshot = SnapshotConfig();
+    return RepoInfoJson(path, snapshot, includeStatus);
+}
+
+std::string SanitizeKeySlug(const std::string& raw) {
+    std::string out;
+    for (unsigned char ch : raw) {
+        if (std::isalnum(ch) || ch == '-' || ch == '_') {
+            out.push_back(static_cast<char>(std::tolower(ch)));
+        }
+    }
+    return out.empty() ? "github" : out;
+}
+
+json EnvStatusJson(bool refresh) {
+    if (refresh) RefreshProcessPathFromRegistry();
+
+    static std::mutex probeCacheMutex;
+    static json cachedWinget;
+    static json cachedGh;
+    static json cachedSshTool;
+    static std::vector<std::string> cachedFonts;
+    static bool hasCachedFonts = false;
+
+    json snapshotWinget;
+    json snapshotGh;
+    json snapshotSshTool;
+    std::vector<std::string> snapshotFonts;
+    bool useFontsCache = false;
+    if (!refresh) {
+        std::lock_guard<std::mutex> lock(probeCacheMutex);
+        snapshotWinget = cachedWinget;
+        snapshotGh = cachedGh;
+        snapshotSshTool = cachedSshTool;
+        if (hasCachedFonts) {
+            snapshotFonts = cachedFonts;
+            useFontsCache = true;
+        }
+    }
+
+    auto gitFuture = std::async(std::launch::async, [refresh]() {
+        return CheckGitVersion(refresh);
+    });
+    auto wingetFuture = std::async(std::launch::async, [snapshotWinget]() {
+        if (!snapshotWinget.is_null()) return snapshotWinget;
+        return ProbeCommandTool(
+            L"winget.exe",
+            {L"--version"},
+            {L"%LocalAppData%\\Microsoft\\WindowsApps\\winget.exe"},
+            4000);
+    });
+    auto ghFuture = std::async(std::launch::async, [snapshotGh]() {
+        if (!snapshotGh.is_null()) return snapshotGh;
+        json tool = ProbeCommandTool(
+            L"gh.exe",
+            {L"--version"},
+            {
+                L"%ProgramFiles%\\GitHub CLI\\gh.exe",
+                L"%LocalAppData%\\Programs\\GitHub CLI\\gh.exe",
+            },
+            4000);
+        if (tool.value("installed", false)) {
+            json auth = ProbeGhAuthStatus(Utf8ToWide(tool.value("path", "")));
+            tool["authenticated"] = auth.value("authenticated", false);
+            tool["account"] = auth.value("account", "");
+        } else {
+            tool["authenticated"] = false;
+            tool["account"] = "";
+        }
+        return tool;
+    });
+    auto sshToolFuture = std::async(std::launch::async, [snapshotSshTool]() {
+        if (!snapshotSshTool.is_null()) return snapshotSshTool;
+        return ProbeCommandTool(
+            L"ssh.exe",
+            {L"-V"},
+            {L"%SystemRoot%\\System32\\OpenSSH\\ssh.exe"},
+            4000);
+    });
+
+    json git = gitFuture.get();
+    json winget = wingetFuture.get();
+    json gh = ghFuture.get();
+    json sshTool = sshToolFuture.get();
+
+    json gitGlobal = git.value("installed", false)
+                         ? GitGlobalEnvStatus()
+                         : json{{"userName", ""}, {"userEmail", ""}, {"credentialHelper", ""}, {"defaultBranch", ""}};
+
+    json sshList = SshList();
+    int sshKeys = sshList.contains("keys") && sshList["keys"].is_array()
+                      ? static_cast<int>(sshList["keys"].size())
+                      : 0;
+    bool hasSshConfig = !Trim(sshList.value("configText", "")).empty();
+
+    json creds = CredentialsList();
+    int githubCredCount = 0;
+    if (creds.contains("credentials") && creds["credentials"].is_array()) {
+        for (const auto& item : creds["credentials"]) {
+            if (item.value("isGitHub", false)) ++githubCredCount;
+        }
+    }
+
+    const std::vector<std::string> fontTargets{
+        "Cascadia Code",
+        "Cascadia Mono",
+        "JetBrains Mono",
+        "Sarasa Mono SC",
+        "Consolas",
+    };
+    std::vector<std::string> installedFonts =
+        useFontsCache ? snapshotFonts : CheckInstalledFontFamilies(fontTargets);
+    {
+        std::lock_guard<std::mutex> lock(probeCacheMutex);
+        cachedWinget = winget;
+        cachedGh = gh;
+        cachedSshTool = sshTool;
+        cachedFonts = installedFonts;
+        hasCachedFonts = true;
+    }
+    std::vector<std::string> missingFonts;
+    for (const auto& candidate : fontTargets) {
+        if (std::find(installedFonts.begin(), installedFonts.end(), candidate) == installedFonts.end()) {
+            missingFonts.push_back(candidate);
+        }
+    }
+
+    Config snapshot = SnapshotConfig();
+    bool gitReady = git.value("installed", false);
+    bool identityReady = !Trim(gitGlobal.value("userName", "")).empty() &&
+                         !Trim(gitGlobal.value("userEmail", "")).empty();
+    bool helperReady = !Trim(gitGlobal.value("credentialHelper", "")).empty();
+    bool authReady = githubCredCount > 0 || sshKeys > 0 || gh.value("authenticated", false);
+    int accountsCount = static_cast<int>(snapshot.accounts.size());
+
+    return json{
+        {"git", git},
+        {"winget", winget},
+        {"gh", gh},
+        {"ssh",
+         {
+             {"installed", sshTool.value("installed", false)},
+             {"path", sshTool.value("path", "")},
+             {"version", sshTool.value("version", "")},
+             {"keyCount", sshKeys},
+             {"hasConfig", hasSshConfig},
+             {"sshDir", sshList.value("sshDir", "")},
+         }},
+        {"gitGlobal", gitGlobal},
+        {"credentials",
+         {
+             {"githubCount", githubCredCount},
+             {"hasGitHubCredential", githubCredCount > 0},
+         }},
+        {"fonts",
+         {
+             {"installed", installedFonts},
+             {"missing", missingFonts},
+         }},
+        {"summary",
+         {
+             {"gitReady", gitReady},
+             {"identityReady", identityReady},
+             {"helperReady", helperReady},
+             {"authReady", authReady},
+             {"accountsCount", accountsCount},
+             {"overallReady", gitReady && identityReady && authReady && accountsCount > 0},
+         }},
+    };
+}
+
+json EnvQuickSetupAccountJson(const json& params) {
+    std::string authType = ToLower(Trim(S(params, "authType", "https"))) == "ssh" ? "ssh" : "https";
+    std::string token = Trim(S(params, "token"));
+    bool verifyToken = B(params, "verifyToken", true);
+    bool applyGlobal = B(params, "applyGlobal", true);
+    bool makeDefault = B(params, "makeDefault", true);
+
+    Account account;
+    account.id = Trim(S(params, "id"));
+    account.name = Trim(S(params, "name"));
+    account.githubUser = Trim(S(params, "githubUser"));
+    account.gitName = Trim(S(params, "gitName"));
+    account.email = Trim(S(params, "email"));
+    account.httpsUser = Trim(S(params, "httpsUser"));
+    account.sshHost = Trim(S(params, "sshHost", "github.com"));
+    if (account.sshHost.empty()) account.sshHost = "github.com";
+    account.sshKey = Trim(S(params, "sshKey"));
+    account.defaultOwner = Trim(S(params, "defaultOwner"));
+    account.note = Trim(S(params, "note"));
+    account.authType = authType;
+
+    std::string verifiedLogin;
+    if (authType == "https" && !token.empty() && verifyToken) {
+        json ghUser = GitHubTest(token);
+        verifiedLogin = Trim(ghUser.value("login", ""));
+        std::string ghName = Trim(ghUser.value("name", ""));
+        if (account.githubUser.empty()) account.githubUser = verifiedLogin;
+        if (account.httpsUser.empty()) account.httpsUser = verifiedLogin;
+        if (account.defaultOwner.empty()) account.defaultOwner = verifiedLogin;
+        if (account.gitName.empty()) account.gitName = ghName.empty() ? verifiedLogin : ghName;
+    }
+
+    if (account.githubUser.empty() && !account.httpsUser.empty()) {
+        account.githubUser = account.httpsUser;
+    }
+    if (account.httpsUser.empty() && !account.githubUser.empty()) {
+        account.httpsUser = account.githubUser;
+    }
+    if (account.defaultOwner.empty() && !account.githubUser.empty()) {
+        account.defaultOwner = account.githubUser;
+    }
+    if (account.gitName.empty()) {
+        account.gitName = !account.githubUser.empty() ? account.githubUser : account.name;
+    }
+    if (account.name.empty()) {
+        account.name = !account.githubUser.empty()
+                           ? account.githubUser
+                           : (!account.gitName.empty() ? account.gitName : UiText("主账号", "Primary Account"));
+    }
+
+    if (authType == "https" && account.httpsUser.empty() && account.githubUser.empty() && token.empty()) {
+        throw std::runtime_error(UiText("请填写 GitHub 用户名或提供访问令牌 (PAT)。",
+                                        "Enter a GitHub username or personal access token."));
+    }
+
+    std::string publicKey;
+    std::string publicPath;
+    if (authType == "https") {
+        if (!token.empty()) {
+            std::string credUser = !account.httpsUser.empty() ? account.httpsUser : account.githubUser;
+            CredentialStore("git:https://github.com", credUser, token, true);
+        }
+    } else {
+        std::string slug = SanitizeKeySlug(!account.githubUser.empty() ? account.githubUser : account.name);
+        if (account.sshKey.empty()) {
+            account.sshKey = "~/.ssh/id_ed25519_" + slug;
+        }
+        bool overwriteKey = B(params, "overwriteSshKey", false);
+        fs::path resolvedKey = PathFromUtf8(ExpandHome(account.sshKey));
+        fs::path resolvedPub = PathFromUtf8(ExpandHome(account.sshKey) + ".pub");
+        if (fs::exists(resolvedKey) && !overwriteKey && fs::exists(resolvedPub)) {
+            publicKey = Trim(ReadFileUtf8(resolvedPub));
+            publicPath = PathToUtf8(resolvedPub);
+        } else {
+            std::string comment = !account.email.empty()
+                                      ? account.email
+                                      : (!account.githubUser.empty() ? account.githubUser : "GitAccountSwitcherV2");
+            json generated = SshGenerate(account.sshKey, comment, overwriteKey);
+            publicKey = generated.value("publicKey", "");
+            publicPath = generated.value("publicPath", "");
+        }
+        SshUpsertConfig(account.sshHost, "github.com", "git", account.sshKey);
+    }
+
+    if (account.id.empty()) {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (makeDefault && g_config.accounts.size() == 1) {
+            const Account& only = g_config.accounts.front();
+            if (only.githubUser.empty() && only.gitName.empty() && only.email.empty() &&
+                only.httpsUser.empty() && only.sshKey.empty()) {
+                account.id = only.id;
+            }
+        }
+        if (account.id.empty()) account.id = RandomId();
+    }
+    Config savedConfig;
+    {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (makeDefault || g_config.accounts.empty()) {
+            for (auto& item : g_config.accounts) item.isDefault = false;
+            account.isDefault = true;
+        }
+        Account* existing = g_config.FindAccount(account.id);
+        if (existing) {
+            *existing = account;
+        } else {
+            g_config.accounts.push_back(account);
+        }
+        SaveConfigLockedOrThrow();
+        savedConfig = g_config;
+    }
+
+    json warnings = json::array();
+    json gitGlobal;
+    auto git = CheckGitVersion(false);
+    if (applyGlobal) {
+        if (git.value("installed", false)) {
+            json setupParams{
+                {"userName", account.EffectiveGitName()},
+                {"userEmail", account.email},
+                {"credentialHelper", authType == "https" ? "manager" : ""},
+                {"applyRecommended", true},
+            };
+            gitGlobal = EnvSetupGit(setupParams)["gitGlobal"];
+        } else {
+            warnings.push_back(UiText(
+                "账号已保存，但本机尚未安装 Git，全局 user.name/email 将在安装 Git 后再配置。",
+                "Account saved, but Git is not installed yet so global user.name/email were skipped."));
+        }
+    } else if (git.value("installed", false)) {
+        gitGlobal = GitGlobalEnvStatus();
+    }
+
+    return json{
+        {"ok", true},
+        {"account", account.ToJson()},
+        {"config", savedConfig.ToJson()},
+        {"publicKey", publicKey},
+        {"publicPath", publicPath},
+        {"githubLogin", verifiedLogin},
+        {"gitGlobal", gitGlobal},
+        {"warnings", warnings},
+    };
+}
+
+}  // namespace
+
+json Dispatch(const std::string& method, const json& params) {
+    auto bindRepoAccount = [&](const std::string& repoPath, const std::string& accountId) -> Config {
+        std::string key = NormalizeRepoKey(repoPath);
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (!key.empty()) {
+            if (accountId.empty()) {
+                g_config.repoAccountBindings.erase(key);
+            } else {
+                g_config.repoAccountBindings[key] = accountId;
+            }
+            SaveConfigLockedOrThrow();
+        }
+        return g_config;
+    };
+
+    // system / config -------------------------------------------------
+    if (method == "system.info") {
+        return json{
+            {"version", "0.1.1"},
+            {"configPath", g_configPath},
+            {"dataDir", g_dataDir},
+            {"platform", "windows"},
+            {"arch", "x64"},
+            {"cwd", PathToUtf8(fs::current_path())},
+            {"home", HomeDir()},
+            {"git", CheckGitVersion(false)},
+        };
+    }
+    if (method == "system.git") return CheckGitVersion(B(params, "refresh", false));
+    if (method == "env.status") return EnvStatusJson(B(params, "refresh", false));
+    if (method == "env.setupGit") return EnvSetupGit(params);
+    if (method == "env.quickSetupAccount") return EnvQuickSetupAccountJson(params);
+
+    if (method == "config.get") {
+        Config snapshot = SnapshotConfig();
+        return json{{"config", snapshot.ToJson()}, {"path", g_configPath}, {"dataDir", g_dataDir}};
+    }
+    if (method == "config.save") {
+        if (!params.contains("config") || !params["config"].is_object()) {
+            throw std::runtime_error(UiText("缺少 config 参数。", "Missing config parameter."));
+        }
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        g_config = Config::FromJson(params["config"]);
+        SaveConfigLockedOrThrow();
+        PruneUnusedBackgroundFiles();
+        return json{{"config", g_config.ToJson()}};
+    }
+
+    if (method == "accounts.save") {
+        if (!params.contains("account") || !params["account"].is_object()) {
+            throw std::runtime_error(UiText("缺少 account 参数。", "Missing account parameter."));
+        }
+        Account account = Account::FromJson(params["account"]);
+        bool makeDefault = B(params, "makeDefault", false);
+        if (account.id.empty()) account.id = RandomId();
+        if (account.name.empty()) {
+            account.name = account.githubUser.empty()
+                               ? UiText("未命名账号", "Unnamed Account")
+                               : account.githubUser;
+        }
+        if (account.sshHost.empty()) account.sshHost = "github.com";
+
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        if (makeDefault) {
+            for (auto& item : g_config.accounts) item.isDefault = false;
+            account.isDefault = true;
+        }
+        Account* existing = g_config.FindAccount(account.id);
+        if (existing) {
+            *existing = account;
+        } else {
+            if (g_config.accounts.empty()) account.isDefault = true;
+            g_config.accounts.push_back(account);
+        }
+        SaveConfigLockedOrThrow();
+        return json{{"account", account.ToJson()}, {"config", g_config.ToJson()}};
+    }
+    if (method == "accounts.delete") {
+        std::string id = S(params, "id");
+        if (id.empty()) throw std::runtime_error(UiText("缺少账号 id。", "Missing account id."));
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        auto& accounts = g_config.accounts;
+        accounts.erase(std::remove_if(accounts.begin(), accounts.end(),
+                                      [&](const Account& account) { return account.id == id; }),
+                       accounts.end());
+        g_config.Normalize();
+        SaveConfigLockedOrThrow();
+        return json{{"config", g_config.ToJson()}};
+    }
+    if (method == "accounts.setDefault") {
+        std::string id = S(params, "id");
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        bool found = false;
+        for (auto& account : g_config.accounts) {
+            account.isDefault = account.id == id;
+            found = found || account.isDefault;
+        }
+        if (!found) {
+            throw std::runtime_error(UiText("账号不存在：" + id, "Account not found: " + id));
+        }
+        SaveConfigLockedOrThrow();
+        return json{{"config", g_config.ToJson()}};
+    }
+
+    // repository discovery / read ------------------------------------
+    if (method == "repos.scan") {
+        auto roots = SA(params, "roots");
+        Config snapshot = [&]() {
+            std::lock_guard<std::mutex> lock(g_configMutex);
+            if (!roots.empty()) {
+                g_config.scanRoots = roots;
+                SaveConfigLockedOrThrow();
+            }
+            return g_config;
+        }();
+        return ScanRepos(snapshot, roots);
+    }
+    if (method == "repo.info") {
+        return RepoInfo(S(params, "path"), B(params, "includeStatus", true));
+    }
+    if (method == "repo.status") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoStatusJson(path);
+    }
+    if (method == "repo.workspaceBundle") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        json status;
+        json branches;
+        json stashes;
+        json worktrees;
+        std::thread branchesThread([&]() { branches = RepoBranchesJson(path); });
+        std::thread stashesThread([&]() { stashes = RepoStashesJson(path); });
+        std::thread worktreesThread([&]() { worktrees = RepoWorktreesJson(path); });
+        status = RepoStatusJson(path);
+        branchesThread.join();
+        stashesThread.join();
+        worktreesThread.join();
+        return json{
+            {"status", std::move(status)},
+            {"branches", std::move(branches)},
+            {"stashes", std::move(stashes)},
+            {"worktrees", worktrees.value("worktrees", json::array())},
+        };
+    }
+    if (method == "repo.diff") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoDiffJson(path, B(params, "staged", false), S(params, "file"));
+    }
+    if (method == "repo.show") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoShowJson(path, Trim(S(params, "hash")), S(params, "file"));
+    }
+    if (method == "repo.commitDetails") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoCommitDetailsJson(path, Trim(S(params, "hash", "HEAD")));
+    }
+    if (method == "repo.tree") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoTreeJson(path, Trim(S(params, "ref", "HEAD")));
+    }
+    if (method == "repo.file") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoFileJson(path, Trim(S(params, "ref", "HEAD")), S(params, "file"));
+    }
+    if (method == "repo.patch") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return ApplyPatchJson(path, S(params, "patch"), B(params, "cached", true),
+                              B(params, "reverse", false));
+    }
+    if (method == "repo.lockStatus") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoLockStatusJson(path);
+    }
+    if (method == "repo.clearLock") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return ClearRepoLockJson(path, B(params, "force", false));
+    }
+    if (method == "repo.branches") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoBranchesJson(path);
+    }
+    if (method == "repo.worktrees") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoWorktreesJson(path);
+    }
+    if (method == "repo.worktreeAdd") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        Config snapshot = SnapshotConfig();
+        json res = WorktreeAddJson(path, params, snapshot);
+        std::string boundAcct = res.value("accountId", std::string{});
+        std::string createdPath = res.value("path", std::string{});
+        if (!createdPath.empty() && !boundAcct.empty()) {
+            Config updated = bindRepoAccount(createdPath, boundAcct);
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
+    if (method == "repo.worktreeRemove") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string targetPath = S(params, "targetPath");
+        json res = WorktreeRemoveJson(
+            path,
+            targetPath,
+            B(params, "force", false),
+            B(params, "deleteBranch", false),
+            S(params, "branchName"));
+        std::string removedPath = res.value("removedPath", targetPath);
+        if (!removedPath.empty()) {
+            Config updated = bindRepoAccount(removedPath, "");
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
+    if (method == "repo.worktreePrune") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return WorktreePruneJson(path);
+    }
+    if (method == "repo.splitPatchToWorktree") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        Config snapshot = SnapshotConfig();
+        json res = SplitPatchToWorktreeJson(path, params, snapshot);
+        std::string boundAcct = res.value("accountId", std::string{});
+        std::string createdPath = res.value("path", std::string{});
+        if (!createdPath.empty() && !boundAcct.empty()) {
+            Config updated = bindRepoAccount(createdPath, boundAcct);
+            res["config"] = updated.ToJson();
+        }
+        return res;
+    }
+    if (method == "repo.stashes") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoStashesJson(path);
+    }
+    if (method == "repo.stash.diff") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoStashDiffJson(path, I(params, "index", 0));
+    }
+    if (method == "repo.history") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        Config snapshot = SnapshotConfig();
+        int limit = I(params, "limit", snapshot.settings.historyLimit);
+        if (limit <= 0) limit = 2000;
+        if (limit < 100) limit = 100;
+        if (limit > 20000) limit = 20000;
+        return RepoHistoryJson(path, S(params, "filter", "current"), limit);
+    }
+    if (method == "repo.remotes") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoRemotesJson(path);
+    }
+
+    // repository mutations -------------------------------------------
+    if (method == "repo.switchAccount") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string accountId = S(params, "accountId");
+        Config snapshot = SnapshotConfig();
+        const Account* account = snapshot.FindAccount(accountId);
+        if (!account) {
+            account = snapshot.DefaultAccount();
+            if (!account) {
+                throw std::runtime_error(UiText("没有可用账号，请先创建账号。",
+                                                "No available account. Create an account first."));
+            }
+        }
+        Account selected = *account;
+        json result = SwitchRepoAccount(path, selected, S(params, "protocol", ""));
+        Config updated = bindRepoAccount(path, selected.id);
+        result["repo"] = RepoInfoJson(path, updated, false);
+        result["config"] = updated.ToJson();
+        return result;
+    }
+    if (method == "repo.fetch") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        auto result = RunGit(path, {"fetch", "--all", "--prune"}, true, 300000);
+        if (!result.ok) throw std::runtime_error(result.Text());
+        Config snapshot = SnapshotConfig();
+        return json{{"output", result.Text()}, {"repo", RepoInfoJson(path, snapshot, false)}};
+    }
+    if (method == "repo.pull") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        auto result = RunGit(path, {"pull", "--ff-only"}, true, 300000);
+        if (!result.ok) throw std::runtime_error(result.Text());
+        return json{{"output", result.Text()}};
+    }
+    if (method == "repo.push") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string current = Trim(RunGit(path, {"branch", "--show-current"}, false, 15000).output);
+        std::vector<std::string> args = {"push"};
+        auto upstreamResult = RunGit(path, {"rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"},
+                                      false, 15000);
+        if (!upstreamResult.ok) {
+            args.push_back("-u");
+            args.push_back("origin");
+            args.push_back(current);
+        }
+        auto result = RunGit(path, args, true, 300000);
+        if (!result.ok) throw std::runtime_error(result.Text());
+        return json{{"output", result.Text()}};
+    }
+    if (method == "repo.stage") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        auto paths = SA(params, "paths");
+        std::vector<std::string> args = {"add", "-A"};
+        if (!paths.empty()) {
+            args.push_back("--");
+            for (const auto& item : paths) args.push_back(item);
+        }
+        return RunChecked(path, args, false, 60000);
+    }
+    if (method == "repo.unstage") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        auto paths = SA(params, "paths");
+        std::vector<std::string> args = {"reset", "--"};
+        for (const auto& item : paths) args.push_back(item);
+        if (paths.empty()) args = {"reset"};
+        return RunChecked(path, args, false, 60000);
+    }
+    if (method == "repo.discard") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        if (!params.contains("files") || !params["files"].is_array()) {
+            throw std::runtime_error(UiText("缺少 files 参数。", "Missing files parameter."));
+        }
+        json outputs = json::array();
+        for (const auto& file : params["files"]) {
+            if (!file.is_object()) continue;
+            std::string relative = file.value("path", "");
+            if (relative.empty()) continue;
+            bool untracked = file.value("untracked", false);
+            std::vector<std::string> args = untracked
+                ? std::vector<std::string>{"clean", "-fd", "--", relative}
+                : std::vector<std::string>{"restore", "--", relative};
+            auto result = RunGit(path, args, false, 60000);
+            outputs.push_back(json{{"path", relative}, {"ok", result.ok}, {"output", result.Text()}});
+            if (!result.ok) {
+                throw std::runtime_error(UiText("丢弃修改失败：" + relative + "\n" + result.Text(),
+                                                "Failed to discard changes: " + relative + "\n" + result.Text()));
+            }
+        }
+        return json{{"results", outputs}};
+    }
+    if (method == "repo.commit") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string message = S(params, "message");
+        if (Trim(message).empty()) {
+            throw std::runtime_error(UiText("提交说明不能为空。", "Commit message cannot be empty."));
+        }
+        std::vector<std::string> args = {"commit", "-m", message};
+        if (B(params, "amend", false)) args.push_back("--amend");
+        return RunChecked(path, args, true, 60000);
+    }
+    if (method == "repo.stash.push") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string message = S(params, "message", UiText("Git管理器", "Git Manager"));
+        std::vector<std::string> args = {"stash", "push", "-m", message};
+        if (B(params, "includeUntracked", false)) args.push_back("--include-untracked");
+        return RunChecked(path, args, false, 60000);
+    }
+    if (method == "repo.stash.apply" || method == "repo.stash.pop" || method == "repo.stash.drop") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        int index = I(params, "index", 0);
+        std::string action = method.substr(std::string("repo.stash.").size());
+        std::string ref = "stash@{" + std::to_string(index) + "}";
+        return RunChecked(path, {"stash", action, ref}, false, 60000);
+    }
+    if (method == "repo.branch.create") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string name = Trim(S(params, "name"));
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
+        std::string base = Trim(S(params, "base"));
+        bool switchTo = B(params, "switch", true);
+        std::vector<std::string> args = switchTo ? std::vector<std::string>{"switch", "-c", name}
+                                                 : std::vector<std::string>{"branch", name};
+        if (!base.empty()) args.push_back(base);
+        return RunChecked(path, args, false, 60000);
+    }
+    if (method == "repo.branch.switch") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string name = Trim(S(params, "name"));
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
+        auto localCheck = RunGit(path, {"show-ref", "--verify", "--quiet", "refs/heads/" + name}, false, 15000);
+        if (localCheck.ok) {
+            return RunChecked(path, {"switch", name}, false, 60000);
+        }
+        size_t slash = name.find('/');
+        if (slash != std::string::npos) {
+            std::string localName = name.substr(slash + 1);
+            return RunChecked(path, {"switch", "-c", localName, "--track", name}, false, 60000);
+        }
+        return RunChecked(path, {"switch", name}, false, 60000);
+    }
+    if (method == "repo.branch.delete") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string name = Trim(S(params, "name"));
+        if (name.empty()) {
+            throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
+        }
+        bool force = B(params, "force", false);
+        return RunChecked(path, {"branch", force ? "-D" : "-d", name}, false, 60000);
+    }
+    if (method == "repo.checkout") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string target = Trim(S(params, "target"));
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少签出目标。", "Missing checkout target."));
+        }
+        return RunChecked(path, {"checkout", target}, false, 60000);
+    }
+    if (method == "repo.merge") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string target = Trim(S(params, "target"));
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少合并目标分支。", "Missing merge target branch."));
+        }
+        std::vector<std::string> args = {"merge"};
+        if (B(params, "noFf", false)) args.push_back("--no-ff");
+        args.push_back(target);
+        auto result = RunGit(path, args, false, 120000);
+        if (result.ok) {
+            return json{{"ok", true}, {"conflicted", false}, {"output", result.Text()}};
+        }
+        json status = RepoStatusJson(path);
+        if (status.value("hasConflicts", false) || status.value("operation", "") == "merge") {
+            return json{{"ok", false}, {"conflicted", true}, {"output", result.Text()}};
+        }
+        throw std::runtime_error(result.Text());
+    }
+    if (method == "repo.merge.abort") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"merge", "--abort"}, false, 60000);
+    }
+    if (method == "repo.merge.continue") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"-c", "core.editor=true", "merge", "--continue"}, false, 60000);
+    }
+    if (method == "repo.cherryPick") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string target = Trim(S(params, "hash"));
+        if (target.empty()) target = Trim(S(params, "target"));
+        if (target.empty()) {
+            throw std::runtime_error(UiText("缺少 Cherry-pick 目标提交。", "Missing cherry-pick target commit."));
+        }
+        auto result = RunGit(path, {"cherry-pick", target}, false, 120000);
+        if (result.ok) {
+            return json{{"ok", true}, {"conflicted", false}, {"output", result.Text()}};
+        }
+        json status = RepoStatusJson(path);
+        if (status.value("hasConflicts", false) || status.value("operation", "") == "cherry-pick") {
+            return json{{"ok", false}, {"conflicted", true}, {"output", result.Text()}};
+        }
+        throw std::runtime_error(result.Text());
+    }
+    if (method == "repo.cherryPick.abort") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"cherry-pick", "--abort"}, false, 60000);
+    }
+    if (method == "repo.cherryPick.continue") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RunChecked(path, {"-c", "core.editor=true", "cherry-pick", "--continue"}, false, 60000);
+    }
+    if (method == "repo.conflict.inspect") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return RepoConflictInspectJson(path, S(params, "file"));
+    }
+    if (method == "repo.conflict.save") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        return SaveConflictResolutionJson(path, S(params, "file"), S(params, "content"));
+    }
+    if (method == "repo.conflict.resolve") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string file = S(params, "file");
+        std::string side = S(params, "side", "ours");
+        if (file.empty()) throw std::runtime_error(UiText("缺少文件路径。", "Missing file path."));
+        if (side != "ours" && side != "theirs") {
+            throw std::runtime_error(UiText("side 只能是 ours 或 theirs。", "side must be ours or theirs."));
+        }
+        auto checkout = RunGit(path, {"checkout", "--" + side, "--", file}, false, 60000);
+        if (!checkout.ok) throw std::runtime_error(checkout.Text());
+        return RunChecked(path, {"add", "--", file}, false, 60000);
+    }
+    if (method == "repo.conflict.undo") {
+        std::string path = S(params, "path");
+        EnsureRepo(path);
+        std::string file = S(params, "file");
+        if (file.empty()) throw std::runtime_error(UiText("缺少文件路径。", "Missing file path."));
+        // Re-create the unmerged entries from the active merge/cherry-pick state.
+        // This works after the file was resolved and added, as long as the
+        // operation has not been committed or aborted yet.
+        auto result = RunGit(path, {"checkout", "-m", "--", file}, false, 60000);
+        if (!result.ok) {
+            throw std::runtime_error(UiText("撤销冲突解决失败：" + result.Text(),
+                                            "Failed to undo conflict resolution: " + result.Text()));
+        }
+        return json{{"restored", true}, {"output", result.Text()}};
+    }
+    if (method == "repo.init") {
+        std::string path = S(params, "path");
+        if (path.empty()) throw std::runtime_error(UiText("路径不能为空。", "Path cannot be empty."));
+        fs::path dir = PathFromUtf8(path);
+        EnsureDirectory(dir);
+        if (!fs::exists(dir / L".git")) {
+            auto init = RunGit(path, {"init", "-b", "main"}, false, 60000);
+            if (!init.ok) throw std::runtime_error(init.Text());
+        }
+        std::string remoteUrl = S(params, "remoteUrl");
+        if (!remoteUrl.empty()) {
+            auto existing = RunGit(path, {"remote", "get-url", "origin"}, false, 15000);
+            if (existing.ok) {
+                auto result = RunGit(path, {"remote", "set-url", "origin", remoteUrl}, false, 15000);
+                if (!result.ok) throw std::runtime_error(result.Text());
+            } else {
+                auto result = RunGit(path, {"remote", "add", "origin", remoteUrl}, false, 15000);
+                if (!result.ok) throw std::runtime_error(result.Text());
+            }
+        }
+        Config snapshot = SnapshotConfig();
+        return RepoInfoJson(path, snapshot, true);
+    }
+
+    if (method == "system.clearBinding") {
+        json results = json::array();
+        fs::path backupDir = PathFromUtf8(g_dataDir) / L"backups";
+        if (!EnsureDirectory(backupDir)) {
+            throw std::runtime_error(UiText("无法创建备份目录，已中止清理。",
+                                            "Failed to create backup directory; cleanup aborted."));
+        }
+        auto backupFile = [&](const fs::path& source, const std::string& name) {
+            if (GetFileAttributesW(source.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+            fs::path target = backupDir / PathFromUtf8(name + "-" + TimestampForFile() + source.extension().string());
+            if (!CopyFileW(source.c_str(), target.c_str(), FALSE)) {
+                throw std::runtime_error(UiText("备份现有文件失败，已中止清理：" + PathToUtf8(source),
+                                                "Failed to back up existing file; cleanup aborted: " + PathToUtf8(source)));
+            }
+        };
+
+        CredentialsClearGitHub();
+        results.push_back(UiText("已清除 GitHub 相关 Windows 凭据",
+                                 "Cleared GitHub-related Windows credentials"));
+
+        fs::path home = PathFromUtf8(HomeDir());
+        fs::path gitCredentials = home / L".git-credentials";
+        if (GetFileAttributesW(gitCredentials.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            backupFile(gitCredentials, "git-credentials");
+            std::string content = ReadFileUtf8(gitCredentials);
+            std::vector<std::string> kept;
+            for (const auto& line : SplitLines(content)) {
+                if (ToLower(line).find("github.com") == std::string::npos) kept.push_back(line);
+            }
+            std::string next = Join(kept, "\n");
+            if (!next.empty()) next += "\n";
+            WriteFileUtf8(gitCredentials, next);
+            results.push_back(UiText("已清理 ~/.git-credentials 的 GitHub 行",
+                                     "Cleaned GitHub entries from ~/.git-credentials"));
+        } else {
+            results.push_back(UiText("没有 ~/.git-credentials，跳过",
+                                     "No ~/.git-credentials found; skipped"));
+        }
+
+        fs::path gitConfig = home / L".gitconfig";
+        if (GetFileAttributesW(gitConfig.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            backupFile(gitConfig, "gitconfig");
+        }
+        RunGitGlobal({"config", "--global", "--unset-all", "user.name"}, 15000);
+        RunGitGlobal({"config", "--global", "--unset-all", "user.email"}, 15000);
+        results.push_back(UiText("已清除全局 user.name / user.email",
+                                 "Cleared global user.name / user.email"));
+
+        GitProxyClear();
+        results.push_back(UiText("已清除全局 Git 代理", "Cleared global Git proxy"));
+
+        return json{{"results", results}};
+    }
+
+    // proxy -----------------------------------------------------------
+    if (method == "proxy.git.get") return GitProxyGet();
+    if (method == "proxy.git.set") {
+        GitProxySet(S(params, "url"));
+        return GitProxyGet();
+    }
+    if (method == "proxy.git.clear") {
+        GitProxyClear();
+        return GitProxyGet();
+    }
+    if (method == "proxy.system.get") return SystemProxyGet();
+    if (method == "proxy.system.set") {
+        SystemProxySet(S(params, "server"));
+        return SystemProxyGet();
+    }
+    if (method == "proxy.system.clear") {
+        SystemProxyClear();
+        return SystemProxyGet();
+    }
+
+    // credentials -----------------------------------------------------
+    if (method == "credentials.list") return CredentialsList();
+    if (method == "credentials.get") return CredentialGet(S(params, "target"));
+    if (method == "credentials.delete") {
+        CredentialDelete(S(params, "target"));
+        return json{{"ok", true}};
+    }
+    if (method == "credentials.clearGithub") {
+        CredentialsClearGitHub();
+        return CredentialsList();
+    }
+    if (method == "credentials.store") {
+        CredentialStore(S(params, "target"), S(params, "userName"), S(params, "secret"),
+                        B(params, "localMachine", true));
+        return json{{"ok", true}};
+    }
+
+    // SSH -------------------------------------------------------------
+    if (method == "ssh.list") return SshList();
+    if (method == "ssh.generate") {
+        return SshGenerate(S(params, "keyPath"), S(params, "comment"), B(params, "overwrite", false));
+    }
+    if (method == "ssh.config.upsert") {
+        return SshUpsertConfig(S(params, "host"), S(params, "hostName", "github.com"),
+                               S(params, "user", "git"), S(params, "identityFile"));
+    }
+    if (method == "ssh.test") return SshTest(S(params, "host", "github.com"));
+
+    // GitHub ----------------------------------------------------------
+    if (method == "github.test") return GitHubTest(S(params, "token"));
+    if (method == "github.listRepos") return GitHubListRepos(S(params, "token"));
+    if (method == "github.createRepo") {
+        return GitHubCreateRepo(S(params, "token"), S(params, "name"), B(params, "private", true),
+                                S(params, "description"), B(params, "autoInit", false));
+    }
+
+    // Appearance ------------------------------------------------------
+    if (method == "appearance.resolveBackgroundUrl") {
+        std::string url = Trim(S(params, "url"));
+        if (url.empty()) throw std::runtime_error(UiText("请填写背景链接。", "Please enter a background URL."));
+        if (url.size() > 2048) throw std::runtime_error(UiText("背景链接过长。", "Background URL is too long."));
+        return ResolveSocialMediaUrl(url);
+    }
+    if (method == "appearance.setBackground") {
+        std::string sourcePath = Trim(S(params, "sourcePath"));
+        if (sourcePath.empty()) sourcePath = Trim(S(params, "path"));
+        if (sourcePath.empty()) {
+            throw std::runtime_error(UiText("请选择背景图片路径。", "Please select a background media path."));
+        }
+        fs::path src = PathFromUtf8(sourcePath);
+        std::error_code ec;
+        if (!fs::exists(src, ec) || !fs::is_regular_file(src, ec)) {
+            throw std::runtime_error(UiText("找不到所选图片文件。", "Selected media file was not found."));
+        }
+        std::string ext = ToLower(PathToUtf8(src.extension()));
+        if (!IsAllowedBackgroundExt(ext)) {
+            throw std::runtime_error(UiText(
+                "仅支持 PNG、JPG、WebP、AVIF、GIF、BMP、SVG、MP4、WebM 或 OGV 背景。",
+                "Only PNG, JPG, WebP, AVIF, GIF, BMP, SVG, MP4, WebM, or OGV backgrounds are supported."));
+        }
+        auto fileSize = fs::file_size(src, ec);
+        if (ec || fileSize > BackgroundFileLimit(ext)) {
+            throw std::runtime_error(
+                IsVideoBackgroundExt(ext)
+                    ? UiText("背景视频大小不能超过 100 MB。", "Background video size cannot exceed 100 MB.")
+                    : UiText("背景图片大小不能超过 25 MB。", "Background image size cannot exceed 25 MB."));
+        }
+        fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+        EnsureDirectory(dir);
+        std::string fileName = MakeBackgroundFileName(ext);
+        fs::path dst = dir / PathFromUtf8(fileName);
+        fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+        if (ec) throw std::runtime_error(UiText("保存背景文件失败。", "Failed to save background file."));
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        g_config.settings.appearance.backgroundImage = fileName;
+        SaveConfigLockedOrThrow();
+        PruneUnusedBackgroundFiles(fileName);
+        return json{{"config", g_config.ToJson()}, {"fileName", fileName}};
+    }
+    if (method == "appearance.clearBackground") {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        g_config.settings.appearance.backgroundImage.clear();
+        SaveConfigLockedOrThrow();
+        PruneUnusedBackgroundFiles();
+        return json{{"config", g_config.ToJson()}};
+    }
+    if (method == "appearance.saveCombo") {
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        ThemeCombo combo;
+        if (params.contains("combo") && params["combo"].is_object()) {
+            combo = ThemeCombo::FromJson(params["combo"]);
+        } else {
+            combo.id = S(params, "id");
+            combo.name = S(params, "name");
+            combo.theme = S(params, "theme", g_config.settings.theme);
+            combo.appearance = params.contains("appearance") && params["appearance"].is_object()
+                                   ? AppearanceSettings::FromJson(params["appearance"])
+                                   : g_config.settings.appearance;
+        }
+        combo.Normalize();
+        if (combo.name.empty()) {
+            throw std::runtime_error(UiText("请输入组合名称。", "Please enter a combo name."));
+        }
+        if (combo.id.empty()) combo.id = RandomId();
+        bool updated = false;
+        for (auto& existing : g_config.settings.themeCombos) {
+            if (existing.id == combo.id) {
+                existing = combo;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            g_config.settings.themeCombos.insert(g_config.settings.themeCombos.begin(), combo);
+        }
+        SaveConfigLockedOrThrow();
+        PruneUnusedBackgroundFiles();
+        return json{{"combo", combo.ToJson()}, {"config", g_config.ToJson()}};
+    }
+    if (method == "appearance.deleteCombo") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少组合 id。", "Missing combo id."));
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        auto& combos = g_config.settings.themeCombos;
+        combos.erase(std::remove_if(combos.begin(), combos.end(),
+                                    [&](const ThemeCombo& item) { return item.id == id; }),
+                     combos.end());
+        SaveConfigLockedOrThrow();
+        PruneUnusedBackgroundFiles();
+        return json{{"config", g_config.ToJson()}};
+    }
+
+    // agent extensions & ACP background tasks ------------------------
+    if (method == "extensions.list") {
+        Config snapshot = SnapshotConfig();
+        return json{{"extensions", snapshot.ToJson().value("agentExtensions", json::array())}};
+    }
+    if (method == "extensions.detect") {
+        Config snapshot = SnapshotConfig();
+        std::string targetId = Trim(S(params, "id"));
+        if (!targetId.empty()) {
+            for (const auto& ext : snapshot.agentExtensions) {
+                if (ext.id == targetId || ext.alias == targetId) {
+                    return json{{"statuses", json::array({DetectAgentExtension(ext)})}};
+                }
+            }
+            throw std::runtime_error(UiText("未找到扩展：" + targetId, "Extension not found: " + targetId));
+        }
+        return json{{"statuses", DetectAgentExtensions(snapshot)}};
+    }
+    if (method == "extensions.save") {
+        if (!params.contains("extension") || !params["extension"].is_object()) {
+            throw std::runtime_error(UiText("缺少 extension 参数。", "Missing extension parameter."));
+        }
+        AgentExtension ext = AgentExtension::FromJson(params["extension"]);
+        if (ext.alias.empty()) {
+            throw std::runtime_error(UiText("扩展别名不能为空。", "Extension alias cannot be empty."));
+        }
+        if (ext.command.empty()) {
+            throw std::runtime_error(UiText("执行命令不能为空。", "Command cannot be empty."));
+        }
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        bool updated = false;
+        for (auto& existing : g_config.agentExtensions) {
+            if (existing.id == ext.id) {
+                if (existing.builtin) {
+                    ext.builtin = true;
+                    ext.allowAutoTest = existing.allowAutoTest;
+                }
+                existing = ext;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) g_config.agentExtensions.push_back(ext);
+        SaveConfigLockedOrThrow();
+        return json{{"extension", ext.ToJson()}, {"config", g_config.ToJson()}};
+    }
+    if (method == "extensions.delete") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少扩展 id。", "Missing extension id."));
+        std::lock_guard<std::mutex> lock(g_configMutex);
+        for (const auto& item : g_config.agentExtensions) {
+            if (item.id == id && item.builtin) {
+                throw std::runtime_error(UiText("内置扩展不可删除，可直接关闭启用。",
+                                                "Built-in extensions cannot be deleted; disable it instead."));
+            }
+        }
+        auto& list = g_config.agentExtensions;
+        list.erase(std::remove_if(list.begin(), list.end(),
+                                  [&](const AgentExtension& item) { return item.id == id; }),
+                   list.end());
+        SaveConfigLockedOrThrow();
+        return json{{"config", g_config.ToJson()}};
+    }
+    if (method == "extensions.probeAcp") {
+        Config snapshot = SnapshotConfig();
+        std::string id = Trim(S(params, "id"));
+        std::string cwd = S(params, "cwd", g_dataDir);
+        for (const auto& ext : snapshot.agentExtensions) {
+            if (ext.id == id || ext.alias == id) {
+                return ProbeAgentAcp(ext, cwd);
+            }
+        }
+        throw std::runtime_error(UiText("未找到扩展：" + id, "Extension not found: " + id));
+    }
+    if (method == "extensions.models") {
+        Config snapshot = SnapshotConfig();
+        std::string id = Trim(S(params, "id"));
+        std::string cwd = S(params, "cwd", g_dataDir);
+        for (const auto& ext : snapshot.agentExtensions) {
+            if (ext.id == id || ext.alias == id) {
+                return ProbeAgentAcp(ext, cwd, true);
+            }
+        }
+        throw std::runtime_error(UiText("未找到扩展：" + id, "Extension not found: " + id));
+    }
+    if (method == "mcp.info") {
+        return McpBridge::Instance().Info(S(params, "coordinatorId"), S(params, "repoPath"));
+    }
+    if (method == "agent.task.start") {
+        Config snapshot = SnapshotConfig();
+        std::string idOrAlias = ToLower(Trim(S(params, "alias", S(params, "extensionId"))));
+        std::string repoPath = S(params, "repoPath");
+        std::string prompt = S(params, "prompt");
+        std::string filePath = S(params, "filePath");
+        std::string selectedText = S(params, "selectedText");
+        json mcpServers = params.contains("mcpServers") && params["mcpServers"].is_array()
+                              ? params["mcpServers"]
+                              : json::array();
+        json configValues = params.contains("configValues") &&
+                                    params["configValues"].is_object()
+                                ? params["configValues"]
+                                : json::object();
+        if (!repoPath.empty()) {
+            fs::path rp = PathFromUtf8(repoPath);
+            std::error_code ec;
+            if (!fs::exists(rp, ec) || !fs::is_directory(rp, ec)) {
+                throw std::runtime_error(UiText("工作目录不存在：" + repoPath, "Working directory missing: " + repoPath));
+            }
+        }
+        for (const auto& ext : snapshot.agentExtensions) {
+            if (IEquals(ext.id, idOrAlias) || IEquals(ext.alias, idOrAlias)) {
+                json task = AgentTaskManager::Instance().StartTask(
+                    ext, repoPath, prompt, filePath, selectedText, "", "", "", mcpServers,
+                    configValues);
+                return json{{"task", task}};
+            }
+        }
+        throw std::runtime_error(UiText("未找到扩展 @" + idOrAlias, "Extension not found: @" + idOrAlias));
+    }
+    if (method == "agent.task.list") {
+        return json{{"tasks", AgentTaskManager::Instance().ListTasks()}};
+    }
+    if (method == "agent.task.followUp") {
+        std::string parentId = S(params, "id", S(params, "parentId"));
+        std::string prompt = S(params, "prompt");
+        return json{{"task", AgentTaskManager::Instance().FollowUpTask(parentId, prompt)}};
+    }
+    if (method == "agent.task.get") {
+        std::string id = S(params, "id");
+        json task = AgentTaskManager::Instance().GetTask(id);
+        if (task.is_null()) throw std::runtime_error(UiText("任务不存在。", "Task not found."));
+        return json{{"task", task}};
+    }
+    if (method == "agent.task.permission") {
+        std::string taskId = S(params, "taskId");
+        std::string outcome = S(params, "outcome", "cancelled");
+        std::string optionId = S(params, "optionId");
+        bool ok = AgentTaskManager::Instance().RespondPermission(taskId, outcome, optionId);
+        return json{{"ok", ok}};
+    }
+    if (method == "agent.task.cancel") {
+        std::string id = S(params, "id");
+        return json{{"ok", AgentTaskManager::Instance().CancelTask(id)}};
+    }
+
+    throw std::runtime_error(UiText("未知方法：" + method, "Unknown method: " + method));
+}
+
+int SelfTest() {
+    int failures = 0;
+    auto git = CheckGitVersion();
+    std::cout << "GIT: " << git.dump() << "\n";
+    if (!git.value("installed", false)) {
+        std::cout << "FAIL git not found\n";
+        ++failures;
+    }
+    if (g_config.accounts.empty()) {
+        std::cout << "FAIL config has no accounts\n";
+        ++failures;
+    } else {
+        std::cout << "PASS config accounts: " << g_config.accounts.size() << "\n";
+    }
+    if (g_config.scanRoots.empty()) {
+        std::cout << "FAIL config has no scan roots\n";
+        ++failures;
+    } else {
+        std::cout << "PASS config scan roots: " << g_config.scanRoots.size() << "\n";
+    }
+    json configJson = g_config.ToJson();
+    Config roundtrip = Config::FromJson(configJson);
+    if (roundtrip.accounts.size() != g_config.accounts.size() ||
+        roundtrip.agentExtensions.size() != g_config.agentExtensions.size() ||
+        roundtrip.agentExtensions.empty()) {
+        std::cout << "FAIL config roundtrip\n";
+        ++failures;
+    } else {
+        std::cout << "PASS config roundtrip\n";
+    }
+    RemoteInfo info = ParseRemoteUrl("git@github.com:owner/repo.git");
+    if (info.owner != "owner" || info.repo != "repo" || info.protocol != "ssh") {
+        std::cout << "FAIL remote parse\n";
+        ++failures;
+    } else {
+        std::cout << "PASS remote parse\n";
+    }
+    struct CredCase {
+        std::wstring target;
+        bool expected;
+    };
+    const CredCase credCases[] = {
+        {L"git:https://github.com", true},
+        {L"git:https://api.github.com", true},
+        {L"gh:github.com", true},
+        {L"GitAccountSwitcherV2:github:demo", true},
+        {L"git:https://gitlab.com", false},
+        {L"git:https://gitee.com", false},
+        {L"git:https://bitbucket.org", false},
+        {L"git:https://notgithub.com", false},
+    };
+    bool credOk = true;
+    for (const auto& c : credCases) {
+        if (IsGitHubCredential(c.target, L"user") != c.expected) {
+            std::cout << "FAIL IsGitHubCredential for " << WideToUtf8(c.target) << "\n";
+            credOk = false;
+            ++failures;
+        }
+    }
+    if (credOk) std::cout << "PASS IsGitHubCredential host scope\n";
+
+    struct WatchCase {
+        std::string path;
+        bool ignore;
+        RepoEventKind kind;
+        bool headChanged;
+    };
+    const WatchCase watchCases[] = {
+        {"src/main.cpp", false, RepoEventKind::Worktree, false},
+        {"node_modules/pkg/index.js", true, RepoEventKind::Worktree, false},
+        {"app/node_modules/vite/dist/index.js", true, RepoEventKind::Worktree, false},
+        {".git", true, RepoEventKind::Worktree, false},
+        {".git/objects/aa/bbcc", true, RepoEventKind::Worktree, false},
+        {".git/logs/HEAD", true, RepoEventKind::Worktree, false},
+        {".git/index.lock", true, RepoEventKind::Worktree, false},
+        {".git/index", false, RepoEventKind::Git, false},
+        {".git/MERGE_HEAD", false, RepoEventKind::Git, false},
+        {".git/CHERRY_PICK_HEAD", false, RepoEventKind::Git, false},
+        {".git/refs/remotes/origin/main", false, RepoEventKind::Git, false},
+        {".git/refs/heads/main", false, RepoEventKind::Head, true},
+        {".git/HEAD", false, RepoEventKind::Head, true},
+    };
+    bool watchOk = true;
+    for (const auto& c : watchCases) {
+        auto got = ClassifyWatchedRelativePath(c.path);
+        if (got.ignore != c.ignore || (!c.ignore && (got.kind != c.kind || got.headChanged != c.headChanged))) {
+            std::cout << "FAIL ClassifyWatchedRelativePath for " << c.path << "\n";
+            watchOk = false;
+            ++failures;
+        }
+    }
+    if (watchOk) std::cout << "PASS RepoWatcher path classification\n";
+
+    Account acctSample = Account::FromJson(json{
+        {"id", "w1"},
+        {"name", "Work"},
+        {"worktreeRoot", "D:\\Worktrees"},
+        {"branchPrefix", "feat/"},
+        {"quickMode", "fast"},
+    });
+    Account acctFallback = Account::FromJson(json{{"id", "w2"}, {"quickMode", "unknown"}});
+    if (acctSample.worktreeRoot != "D:\\Worktrees" || acctSample.branchPrefix != "feat/" ||
+        acctSample.quickMode != "fast" || acctFallback.quickMode != "safe") {
+        std::cout << "FAIL Account workflow presets\n";
+        ++failures;
+    } else {
+        std::cout << "PASS Account workflow presets\n";
+    }
+
+    if (NormalizeRepoKey("C:/Users/Demo/Repo///") != "c:\\users\\demo\\repo") {
+        std::cout << "FAIL NormalizeRepoKey\n";
+        ++failures;
+    } else {
+        std::cout << "PASS NormalizeRepoKey\n";
+    }
+
+    std::cout << (failures == 0 ? "SELFTEST PASSED" : "SELFTEST FAILED") << "\n";
+    return failures == 0 ? 0 : 1;
+}
+
+bool LaunchDetached(const std::wstring& exe, const std::vector<std::wstring>& args,
+                    const std::wstring& cwd, bool hidden) {
+    std::wstring command = BuildCommandLine(exe, args);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = hidden ? SW_HIDE : SW_SHOWNORMAL;
+    PROCESS_INFORMATION pi{};
+    DWORD flags = CREATE_UNICODE_ENVIRONMENT | (hidden ? CREATE_NO_WINDOW : 0);
+    BOOL created = CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, flags,
+                                  nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
+    if (!created) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+std::string PickPath(bool folder, bool imageOnly) {
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool initialized = SUCCEEDED(init);
+
+    std::string result;
+    IFileOpenDialog* dialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_IFileOpenDialog, reinterpret_cast<void**>(&dialog));
+    if (SUCCEEDED(hr) && dialog) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+        options |= folder ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST;
+        dialog->SetOptions(options);
+        if (!folder && imageOnly) {
+            static const COMDLG_FILTERSPEC kImageFiltersZh[] = {
+                {L"背景媒体 (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v"},
+                {L"所有文件 (*.*)", L"*.*"},
+            };
+            static const COMDLG_FILTERSPEC kImageFiltersEn[] = {
+                {L"Background Media (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg;*.mp4;*.webm;*.ogv;*.m4v"},
+                {L"All Files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, IsEnglishUi() ? kImageFiltersEn : kImageFiltersZh);
+            dialog->SetFileTypeIndex(1);
+        }
+
+        hr = dialog->Show(GetForegroundWindow());
+        if (SUCCEEDED(hr)) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+                PWSTR value = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &value)) && value) {
+                    result = WideToUtf8(value);
+                    CoTaskMemFree(value);
+                }
+                item->Release();
+            }
+        }
+        dialog->Release();
+    }
+
+    if (initialized) CoUninitialize();
+    return result;
+}
+
+bool ShellOpen(const std::string& target) {
+    if (target.empty()) return false;
+    HINSTANCE result = ShellExecuteW(nullptr, L"open", Utf8ToWide(target).c_str(),
+                                     nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+bool HasControlOrNull(const std::string& value) {
+    for (unsigned char ch : value) {
+        if (ch < 0x20 || ch == 0x7f) return true;
+    }
+    return false;
+}
+
+bool HasShellMeta(const std::string& value) {
+    for (char ch : value) {
+        if (std::string("&|<>^%!\"\r\n").find(ch) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool IsUncPath(const std::string& path) {
+    return (path.size() >= 2 &&
+            ((path[0] == '\\' && path[1] == '\\') || (path[0] == '/' && path[1] == '/')));
+}
+
+bool IsBlockedExecutableExtension(const std::string& extLower) {
+    static const char* const kBlocked[] = {
+        ".exe", ".bat", ".cmd", ".com", ".msi", ".msp", ".ps1", ".psm1", ".psd1",
+        ".vbs", ".vbe", ".js",  ".jse", ".wsf", ".wsh", ".scr", ".pif",  ".cpl",
+        ".hta", ".lnk", ".url", ".reg", ".inf", ".scf",
+    };
+    for (const char* item : kBlocked) {
+        if (extLower == item) return true;
+    }
+    return false;
+}
+
+bool ShellOpenLocalPathSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    if (target.find("://") != std::string::npos) return false;
+    fs::path path = PathFromUtf8(target);
+    std::error_code ec;
+    if (!path.is_absolute() || !fs::exists(path, ec)) return false;
+    if (!fs::is_directory(path, ec)) {
+        if (!fs::is_regular_file(path, ec)) return false;
+        if (IsBlockedExecutableExtension(ToLower(PathToUtf8(path.extension())))) return false;
+    }
+    HINSTANCE result = ShellExecuteW(nullptr, L"open", path.wstring().c_str(),
+                                     nullptr, nullptr, SW_SHOWNORMAL);
+    return reinterpret_cast<INT_PTR>(result) > 32;
+}
+
+bool ShellOpenExternalHttpUrl(const std::string& urlRaw) {
+    std::string url = Trim(urlRaw);
+    if (url.empty() || HasControlOrNull(url)) return false;
+    for (unsigned char ch : url) {
+        if (std::isspace(ch) || ch == '"' || ch == '\'' || ch == '<' || ch == '>') return false;
+    }
+    std::string lower = ToLower(url);
+    size_t hostStart = 0;
+    if (lower.rfind("https://", 0) == 0) {
+        hostStart = 8;
+    } else if (lower.rfind("http://", 0) == 0) {
+        hostStart = 7;
+    } else {
+        return false;
+    }
+    if (hostStart >= url.size() || url[hostStart] == '/') return false;
+    return ShellOpen(url);
+}
+
+
+bool ShowInFolderSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path path = PathFromUtf8(target);
+    std::error_code ec;
+    if (!path.is_absolute() || !fs::exists(path, ec)) return false;
+    return LaunchDetached(L"explorer.exe", {L"/select,", path.wstring()}, L"", false);
+}
+
+bool OpenTerminalSafe(const std::string& targetRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty()) target = g_dataDir;
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path dir = PathFromUtf8(target);
+    std::error_code ec;
+    if (!dir.is_absolute() || !fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return false;
+    if (LaunchDetached(L"wt.exe", {L"-d", dir.wstring()}, dir.wstring(), false)) return true;
+    return LaunchDetached(L"cmd.exe", {L"/K"}, dir.wstring(), false);
+}
+
+bool IsAllowedEditorName(const std::string& baseLower) {
+    static const char* const kEditors[] = {
+        "code",      "code-insiders", "cursor",   "windsurf",    "trae",
+        "antigravity", "codium",     "zed",      "subl",        "sublime_text",
+        "notepad",   "notepad++",    "idea64",   "pycharm64",   "webstorm64",
+        "clion64",   "goland64",     "rider64",  "devenv",
+    };
+    for (const char* item : kEditors) {
+        if (baseLower == item) return true;
+    }
+    return false;
+}
+
+std::wstring FindOnPath(const std::wstring& fileName) {
+    wchar_t buffer[MAX_PATH * 4]{};
+    DWORD len = SearchPathW(nullptr, fileName.c_str(), nullptr, MAX_PATH * 4, buffer, nullptr);
+    if (len == 0 || len >= MAX_PATH * 4) return L"";
+    return std::wstring(buffer, len);
+}
+
+bool OpenEditorSafe(const std::string& targetRaw, const std::string& editorRaw) {
+    std::string target = Trim(targetRaw);
+    if (target.empty() || HasControlOrNull(target) || IsUncPath(target)) return false;
+    fs::path targetPath = PathFromUtf8(target);
+    std::error_code ec;
+    if (!targetPath.is_absolute() || !fs::exists(targetPath, ec)) return false;
+
+    std::string editor = Trim(editorRaw);
+    if (editor.empty()) editor = "code";
+    if (HasControlOrNull(editor) || HasShellMeta(editor) || IsUncPath(editor)) return false;
+
+    if (editor.find('\\') != std::string::npos || editor.find('/') != std::string::npos ||
+        editor.find(':') != std::string::npos) {
+        fs::path editorPath = PathFromUtf8(editor);
+        if (!editorPath.is_absolute() || !fs::exists(editorPath, ec) ||
+            !fs::is_regular_file(editorPath, ec)) {
+            return false;
+        }
+        if (ToLower(PathToUtf8(editorPath.extension())) != ".exe") return false;
+        return LaunchDetached(editorPath.wstring(), {targetPath.wstring()}, L"", false);
+    }
+
+    if (editor.find(' ') != std::string::npos) return false;
+    std::string base = ToLower(editor);
+    if (base.size() > 4 && (base.rfind(".exe") == base.size() - 4 || base.rfind(".cmd") == base.size() - 4)) {
+        base = base.substr(0, base.size() - 4);
+    }
+    if (!IsAllowedEditorName(base)) return false;
+
+    std::wstring baseWide = Utf8ToWide(base);
+    std::wstring exePath = FindOnPath(baseWide + L".exe");
+    if (!exePath.empty()) {
+        return LaunchDetached(exePath, {targetPath.wstring()}, L"", false);
+    }
+    std::wstring cmdPath = FindOnPath(baseWide + L".cmd");
+    if (!cmdPath.empty() && !HasShellMeta(target)) {
+        return LaunchDetached(L"cmd.exe", {L"/d", L"/s", L"/c", cmdPath, targetPath.wstring()},
+                              L"", true);
+    }
+    return false;
+}
+
+
+void InitBackendState(const std::string& configPathOverride) {
+    if (!configPathOverride.empty()) g_configPath = configPathOverride;
+    if (g_configPath.empty()) g_configPath = GetEnvUtf8("GIT_SWITCHER_V2_CONFIG");
+    if (g_configPath.empty()) g_configPath = Config::DefaultConfigPath();
+    g_dataDir = PathToUtf8(PathFromUtf8(g_configPath).parent_path());
+    EnsureDirectory(PathFromUtf8(g_dataDir));
+    EnsureDirectory(PathFromUtf8(g_dataDir) / L"logs");
+
+    bool existed = fs::exists(PathFromUtf8(g_configPath));
+    g_config = Config::Load(g_configPath);
+    if (!existed) g_config.Save(g_configPath);
+    Log("core started, config=" + g_configPath);
+    McpBridge::Instance().Start();
+}
+
+json SaveAppearanceAsset(const std::string& bytes, const std::string& extRaw, bool isTerminal) {
+    if (bytes.empty()) {
+        throw std::runtime_error(UiText("背景内容为空。", "Background payload is empty."));
+    }
+    std::string ext = ToLower(Trim(extRaw));
+    if (ext.empty()) ext = ".png";
+    if (ext.front() != '.') ext = "." + ext;
+    if (isTerminal) {
+        if (!IsAllowedImageExt(ext)) {
+            throw std::runtime_error(UiText(
+                "终端底图仅支持 PNG、JPG、WebP、AVIF、GIF、BMP 或 SVG。",
+                "Terminal background only supports PNG, JPG, WebP, AVIF, GIF, BMP, or SVG."));
+        }
+    } else if (!IsAllowedBackgroundExt(ext)) {
+        throw std::runtime_error(UiText("不支持的背景格式。", "Unsupported background format."));
+    }
+    if (bytes.size() > BackgroundFileLimit(ext)) {
+        throw std::runtime_error(
+            IsVideoBackgroundExt(ext)
+                ? UiText("背景视频大小不能超过 100 MB。", "Background video size cannot exceed 100 MB.")
+                : UiText("背景图片大小不能超过 25 MB。", "Background image size cannot exceed 25 MB."));
+    }
+    fs::path dir = PathFromUtf8(g_dataDir) / L"appearance";
+    EnsureDirectory(dir);
+    std::string fileName = MakeBackgroundFileName(ext);
+    fs::path dst = dir / PathFromUtf8(fileName);
+    std::ofstream out(dst, std::ios::binary | std::ios::trunc);
+    if (!out) throw std::runtime_error(UiText("写入背景文件失败。", "Failed to write background file."));
+    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (!out) throw std::runtime_error(UiText("写入背景文件失败。", "Failed to write background file."));
+    std::lock_guard<std::mutex> lock(g_configMutex);
+    if (isTerminal) g_config.settings.terminalAppearance.backgroundImage = fileName;
+    else g_config.settings.appearance.backgroundImage = fileName;
+    SaveConfigLockedOrThrow();
+    PruneUnusedBackgroundFiles(fileName);
+    return json{{"ok", true}, {"config", g_config.ToJson()}, {"fileName", fileName}};
+}
+
+}  // namespace gs

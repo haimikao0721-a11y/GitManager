@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, CopyPlus, FileDiff, GitBranch, RotateCcw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -10,10 +10,14 @@ import {
   EmptyState,
   Select,
   Skeleton,
+  Spinner,
   type ContextMenuItem
 } from '@/components/ui'
-import { DiffView } from '@/components/DiffView'
 import { cn, copyText, graphColor, parseDecorations } from '@/lib/utils'
+
+const DiffView = lazy(() =>
+  import('@/components/DiffView').then((m) => ({ default: m.DiffView }))
+)
 
 const ROW_HEIGHT = 44
 const LANE_WIDTH = 14
@@ -49,9 +53,9 @@ export function HistoryView({
   const [containerWidth, setContainerWidth] = useState(520)
 
   useEffect(() => {
-    if (!selectedRepoPath) return
-    refreshHistory()
-  }, [refreshHistory, selectedRepoPath])
+    if (!selectedRepoPath || history !== null || loading.repo || loading.history) return
+    void refreshHistory()
+  }, [history, loading.history, loading.repo, refreshHistory, selectedRepoPath])
 
   useEffect(() => {
     if (rows.length === 0) {
@@ -101,6 +105,15 @@ export function HistoryView({
   const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 8)
   const end = Math.min(rows.length, start + Math.ceil(viewport / ROW_HEIGHT) + 16)
   const visibleRows = rows.slice(start, end)
+
+  useEffect(() => {
+    if (!history || history.count <= history.shown) return
+    const limit = useAppStore.getState().config?.settings.historyLimit ?? 2000
+    if (history.shown >= limit) return
+    if (end >= rows.length - 24) {
+      void refreshHistory(undefined, { full: true })
+    }
+  }, [end, history, refreshHistory, rows.length])
 
   const selectFilter = async (value: string) => {
     setScrollTop(0)
@@ -304,7 +317,11 @@ export function HistoryView({
         description={t('commitChangesDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
-        {diffHash ? <DiffView repoPath={repo.path} commit={diffHash} /> : null}
+        {diffHash ? (
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView repoPath={repo.path} commit={diffHash} />
+          </Suspense>
+        ) : null}
       </Dialog>
       <ContextMenu state={menu} onClose={() => setMenu(null)} />
     </div>

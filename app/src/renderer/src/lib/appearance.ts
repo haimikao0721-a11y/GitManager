@@ -861,6 +861,9 @@ export function backgroundKind(source: string): BackgroundKind {
 export function backgroundMediaUrl(source: string): string {
   if (!source || source.startsWith('preset:')) return ''
   if (isRemoteBackground(source)) return source
+  if (typeof window !== 'undefined' && (window as any).__GIT_NATIVE_WEBVIEW2__) {
+    return `https://media.local/${encodeURIComponent(source)}`
+  }
   return `/api/background?file=${encodeURIComponent(source)}`
 }
 

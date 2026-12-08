@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Archive,
@@ -57,11 +57,31 @@ import {
   type ContextMenuItem
 } from '@/components/ui'
 import { HistoryView } from '@/components/HistoryView'
-import { DiffView } from '@/components/DiffView'
 import { RepoBar } from '@/components/RepoBar'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
-import { ConflictCompareDialog } from '@/components/ConflictCompareDialog'
 import { cn, copyText, parseDecorations, shortPath } from '@/lib/utils'
+
+const DiffView = lazy(() =>
+  import('@/components/DiffView').then((m) => ({ default: m.DiffView }))
+)
+const ConflictCompareDialog = lazy(() =>
+  import('@/components/ConflictCompareDialog').then((m) => ({
+    default: m.ConflictCompareDialog
+  }))
+)
+
+const BRANCH_GROUPS_STORAGE_KEY = 'gitmanager.branchGroupCollapsed.v1'
+
+function loadCollapsedBranchGroups(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(BRANCH_GROUPS_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
 
 interface ConfirmState {
   title: string
@@ -289,6 +309,21 @@ export function WorkspacePage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [contextMenu, inspectedBranch, toggleInspector])
+
+  const [collapsedBranchGroups, setCollapsedBranchGroups] = useState<Record<string, boolean>>(
+    loadCollapsedBranchGroups
+  )
+  const toggleBranchGroupCollapsed = useCallback((groupKey: string) => {
+    setCollapsedBranchGroups((prev) => {
+      const next = { ...prev, [groupKey]: !prev[groupKey] }
+      try {
+        window.localStorage.setItem(BRANCH_GROUPS_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors.
+      }
+      return next
+    })
+  }, [])
 
   const localBranches = useMemo(() => branches.filter((branch) => branch.type === 'local'), [branches])
   const remoteBranches = useMemo(() => branches.filter((branch) => branch.type === 'remote'), [branches])
@@ -1098,6 +1133,8 @@ export function WorkspacePage() {
                 <BranchGroup
                   title={t('localGroup')}
                   branches={localBranches}
+                  collapsed={Boolean(collapsedBranchGroups.local)}
+                  onToggleCollapse={() => toggleBranchGroupCollapsed('local')}
                   inspectedRef={inspectedBranch?.refName}
                   worktreeByBranch={worktreeByBranch}
                   onInspect={inspectBranch}
@@ -1108,6 +1145,8 @@ export function WorkspacePage() {
                 <BranchGroup
                   title={t('remoteGroup')}
                   branches={remoteBranches}
+                  collapsed={Boolean(collapsedBranchGroups.remote)}
+                  onToggleCollapse={() => toggleBranchGroupCollapsed('remote')}
                   inspectedRef={inspectedBranch?.refName}
                   onInspect={inspectBranch}
                   onSwitch={handleSwitchBranch}
@@ -1646,7 +1685,11 @@ export function WorkspacePage() {
         description={t('stashDiffDesc')}
         width="max-w-[min(1240px,96vw)]"
       >
-        {stashDiff !== null ? <DiffView repoPath={repo.path} stash={stashDiff} /> : null}
+        {stashDiff !== null ? (
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView repoPath={repo.path} stash={stashDiff} />
+          </Suspense>
+        ) : null}
       </Dialog>
 
       <Dialog
@@ -1659,16 +1702,18 @@ export function WorkspacePage() {
         width="max-w-[min(1240px,96vw)]"
       >
         {diffTarget ? (
-          <DiffView
-            repoPath={repo.path}
-            file={diffTarget.file.path}
-            initialMode={diffTarget.mode}
-            unstagedAvailable={diffTarget.file.unstaged || diffTarget.file.untracked}
-            stagedAvailable={diffTarget.file.staged}
-            onChanged={async () => {
-              await refreshRepo()
-            }}
-          />
+          <Suspense fallback={<div className="flex h-64 items-center justify-center"><Spinner /></div>}>
+            <DiffView
+              repoPath={repo.path}
+              file={diffTarget.file.path}
+              initialMode={diffTarget.mode}
+              unstagedAvailable={diffTarget.file.unstaged || diffTarget.file.untracked}
+              stagedAvailable={diffTarget.file.staged}
+              onChanged={async () => {
+                await refreshRepo()
+              }}
+            />
+          </Suspense>
         ) : null}
       </Dialog>
 
@@ -1755,25 +1800,29 @@ export function WorkspacePage() {
         </div>
       </Dialog>
 
-      <ConflictCompareDialog
-        open={conflictDialog}
-        onOpenChange={setConflictDialog}
-        repoPath={repo.path}
-        branchName={branchLabel}
-        operation={status?.operation}
-        operationMessage={status?.operationMessage}
-        statusFiles={files}
-        initialFile={conflictInitialFile}
-        busy={Boolean(loading.mutation)}
-        onSaveResolved={saveConflictResolution}
-        onResolveSide={resolveConflict}
-        onContinueOperation={continueOperation}
-        onAbortOperation={abortOperation}
-        canUndoResolve={(file) =>
-          conflictUndoStack.some((entry) => entry.path === repo.path && entry.file === file)
-        }
-        onUndoResolve={(file) => undoConflictResolution(file)}
-      />
+      {conflictDialog ? (
+        <Suspense fallback={null}>
+          <ConflictCompareDialog
+            open={conflictDialog}
+            onOpenChange={setConflictDialog}
+            repoPath={repo.path}
+            branchName={branchLabel}
+            operation={status?.operation}
+            operationMessage={status?.operationMessage}
+            statusFiles={files}
+            initialFile={conflictInitialFile}
+            busy={Boolean(loading.mutation)}
+            onSaveResolved={saveConflictResolution}
+            onResolveSide={resolveConflict}
+            onContinueOperation={continueOperation}
+            onAbortOperation={abortOperation}
+            canUndoResolve={(file) =>
+              conflictUndoStack.some((entry) => entry.path === repo.path && entry.file === file)
+            }
+            onUndoResolve={(file) => undoConflictResolution(file)}
+          />
+        </Suspense>
+      ) : null}
 
       <Dialog
         open={worktreeDialogOpen}
@@ -2058,6 +2107,8 @@ export function WorkspacePage() {
 function BranchGroup({
   title,
   branches,
+  collapsed,
+  onToggleCollapse,
   inspectedRef,
   worktreeByBranch,
   onInspect,
@@ -2067,6 +2118,8 @@ function BranchGroup({
 }: {
   title: string
   branches: Branch[]
+  collapsed: boolean
+  onToggleCollapse: () => void
   inspectedRef?: string
   worktreeByBranch?: Map<string, WorktreeInfo>
   onInspect: (branch: Branch) => void
@@ -2078,8 +2131,25 @@ function BranchGroup({
   if (branches.length === 0) return null
   return (
     <div className="mb-2">
-      <div className="px-2 pb-1 pt-1.5 text-[11px] font-medium text-[var(--faint)]">{title}</div>
-      <div className="space-y-0.5">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={onToggleCollapse}
+        className="focus-ring mb-0.5 flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--faint)] transition-colors hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+      >
+        <span className="flex min-w-0 items-center gap-1.5">
+          <ChevronRight
+            className={cn(
+              'h-3 w-3 shrink-0 transition-transform duration-150',
+              !collapsed && 'rotate-90'
+            )}
+          />
+          <span className="truncate">{title}</span>
+        </span>
+        <span className="shrink-0 text-[10px] tabular-nums">{branches.length}</span>
+      </button>
+      {!collapsed ? (
+        <div className="space-y-0.5">
         {branches.map((branch) => {
           const inspected = inspectedRef === branch.refName
           const occupiedWt = branch.type === 'local' ? worktreeByBranch?.get(branch.shortName) : undefined
@@ -2142,7 +2212,8 @@ function BranchGroup({
             </div>
           )
         })}
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }
