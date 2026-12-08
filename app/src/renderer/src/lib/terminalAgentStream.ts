@@ -54,24 +54,23 @@ function usageText(task: AgentTask): string {
   return parts.join(' · ')
 }
 
+export interface TerminalAgentStreamOptions {
+  onFinished?: (task: AgentTask) => void
+}
+
 /**
- * Streams one ACP task into a terminal: status, tool steps, reasoning,
+ * Streams one ACP task into a terminal: status, tool steps, reasoning summary,
  * and Markdown-formatted output. Returns an unsubscribe function.
  */
 export function attachTerminalAgentStream(
   initial: AgentTask,
-  write: (data: string) => void
+  write: (data: string) => void,
+  options: TerminalAgentStreamOptions = {}
 ): () => void {
   const outputStream = createTerminalMarkdownStream()
-  const thoughtStream = createTerminalMarkdownStream({
-    dim: true,
-    gutter: `${DIM}│${RESET} `
-  })
 
   let lastOutput = ''
-  let lastThought = ''
   let outputStarted = false
-  let thoughtStarted = false
   let lastStatus: AgentTaskStatus | '' = ''
   let permissionKey = ''
   let finished = false
@@ -94,50 +93,29 @@ export function attachTerminalAgentStream(
     if (prompt) write(`${DIM}  > ${prompt}${RESET}\r\n`)
   }
 
-  const feedThought = (task: AgentTask, final: boolean) => {
-    const full = task.thoughtText ?? ''
-    if (full !== lastThought) {
-      let delta = ''
-      if (full.startsWith(lastThought)) delta = full.slice(lastThought.length)
-      else {
-        thoughtStream.reset()
-        delta = full
-      }
-      lastThought = full
-      if (!thoughtStarted && hasVisibleText(full)) {
-        thoughtStarted = true
-        write(
-          `\r\n${DIM}── ${tStatic('terminalAgentThoughtStream')} ──${RESET}\r\n`
-        )
-      }
-      if (delta) {
-        const rendered = thoughtStream.push(delta)
-        if (rendered) write(rendered)
-      }
-    }
-    if (final) {
-      const tail = thoughtStream.push('', true)
-      if (tail) write(tail)
-    }
-  }
-
   const feedOutput = (task: AgentTask, final: boolean) => {
     const full = task.outputText ?? ''
     if (full !== lastOutput) {
-      let delta = ''
-      if (full.startsWith(lastOutput)) delta = full.slice(lastOutput.length)
-      else {
-        outputStream.reset()
-        delta = full
-      }
-      lastOutput = full
-      if (!outputStarted && hasVisibleText(full)) {
-        outputStarted = true
-        write(`\r\n${DIM}── ${tStatic('terminalAgentOutputStream')} ──${RESET}\r\n`)
-      }
-      if (delta) {
-        const rendered = outputStream.push(delta)
-        if (rendered) write(rendered)
+      // A poll/event race can briefly deliver an older, shorter snapshot.
+      // Treat that as stale instead of resetting and re-printing everything.
+      if (full.length < lastOutput.length && lastOutput.startsWith(full)) {
+        // Ignore stale snapshot.
+      } else {
+        let delta = ''
+        if (full.startsWith(lastOutput)) delta = full.slice(lastOutput.length)
+        else {
+          outputStream.reset()
+          delta = full
+        }
+        lastOutput = full
+        if (!outputStarted && hasVisibleText(full)) {
+          outputStarted = true
+          write(`\r\n${DIM}── ${tStatic('terminalAgentOutputStream')} ──${RESET}\r\n`)
+        }
+        if (delta) {
+          const rendered = outputStream.push(delta)
+          if (rendered) write(rendered)
+        }
       }
     }
     if (final) {
@@ -216,6 +194,14 @@ export function attachTerminalAgentStream(
       write(`${RED}${error}${RESET}\r\n`)
     }
 
+    if (hasVisibleText(task.thoughtText ?? '')) {
+      write(
+        `${DIM}${tStatic('terminalAgentThoughtCollapsed', {
+          chars: String(task.thoughtText.length)
+        })}${RESET}\r\n`
+      )
+    }
+
     const duration = formatDuration(task.durationMs)
     const usage = usageText(task)
     if (task.status === 'completed') {
@@ -236,16 +222,15 @@ export function attachTerminalAgentStream(
         8
       )}${RESET}\r\n\r\n`
     )
+    options.onFinished?.(task)
   }
 
   const handle = (task: AgentTask) => {
     if (finished) return
-    feedThought(task, false)
     feedOutput(task, false)
     printSteps(task)
     printStatus(task)
     if (isTerminalStatus(task.status)) {
-      feedThought(task, true)
       feedOutput(task, true)
       finish(task)
     }
@@ -266,4 +251,24 @@ export function attachTerminalAgentStream(
     unsubscribe?.()
     unsubscribe = null
   }
+}
+
+/** Expand the collapsed reasoning chain for `/think`. */
+export function writeTerminalThought(
+  task: AgentTask | null,
+  write: (data: string) => void
+): void {
+  const thought = task?.thoughtText ?? ''
+  if (!hasVisibleText(thought)) {
+    write(`${DIM}${tStatic('terminalAgentThoughtEmpty')}${RESET}\r\n`)
+    return
+  }
+  write(`\r\n${DIM}── ${tStatic('terminalAgentThoughtStream')} ──${RESET}\r\n`)
+  const stream = createTerminalMarkdownStream({
+    dim: true,
+    gutter: `${DIM}│${RESET} `
+  })
+  const rendered = stream.push(thought, true)
+  if (rendered) write(rendered)
+  write('\r\n')
 }

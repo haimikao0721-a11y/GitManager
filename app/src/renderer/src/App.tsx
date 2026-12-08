@@ -543,7 +543,13 @@ export default function App() {
             {terminalMounted ? (
               <PageErrorBoundary pageKey="terminal">
                 <Suspense fallback={<PageFallback />}>
-                  <div className={activePage === 'terminal' ? 'h-full' : 'hidden'}>
+                  <div
+                    className={
+                      activePage === 'terminal'
+                        ? 'h-full'
+                        : 'invisible pointer-events-none absolute inset-0'
+                    }
+                  >
                     <TerminalPage active={activePage === 'terminal'} />
                   </div>
                 </Suspense>

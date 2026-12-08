@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import type { TerminalTab } from '@/types/api'
+import type { AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { TerminalLayoutRect } from '@/lib/terminalLayout'
@@ -11,7 +11,7 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
-import { attachTerminalAgentStream } from '@/lib/terminalAgentStream'
+import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -186,8 +186,21 @@ export function TerminalPane({
       return box.width > 16 && box.height > 16
     }
 
-    const fitNow = (immediatePty = false) => {
+    let lastFitBox: { width: number; height: number } | null = null
+
+    const fitNow = (immediatePty = false, force = false) => {
       if (!openedRef.current || !isContainerRenderable()) return
+      const box = container.getBoundingClientRect()
+      if (
+        !force &&
+        lastFitBox &&
+        Math.abs(lastFitBox.width - box.width) < 0.5 &&
+        Math.abs(lastFitBox.height - box.height) < 0.5
+      ) {
+        term.refresh(0, Math.max(0, term.rows - 1))
+        return
+      }
+      lastFitBox = { width: box.width, height: box.height }
       try {
         const buffer = term.buffer.active
         const wasAtBottom = buffer.viewportY >= buffer.baseY
@@ -226,7 +239,7 @@ export function TerminalPane({
       } catch {
         // Ignore malformed runtime font options; keep previous stable metrics.
       }
-      fitNow()
+      fitNow(metricsChanged, metricsChanged)
       if (fontFamilyChanged && document.fonts?.ready) {
         const epoch = ++fontEpochRef.current
         void document.fonts.ready.then(() => {
@@ -234,7 +247,7 @@ export function TerminalPane({
             return
           }
           forceRecalculateMetrics(term, desiredOptionsRef.current)
-          fitNow(true)
+          fitNow(true, true)
         })
       }
     }
@@ -263,7 +276,7 @@ export function TerminalPane({
         pendingOutputRef.current = []
         if (buffered) term.write(buffered)
       }
-      fitNow(true)
+      fitNow(true, true)
       term.focus()
     }
     ensureOpenedRef.current = ensureOpened
@@ -296,17 +309,34 @@ export function TerminalPane({
       const next = desiredOptionsRef.current
       forceRecalculateMetrics(term, next)
       appliedOptionsRef.current = next
-      fitNow(true)
+      fitNow(true, true)
       triggerPtyRedrawPulse()
       if (activeRef.current) term.focus()
     }
 
-    const writePty = (data: string) => {
+    let ptyQueue = ''
+    let ptyFlushScheduled = false
+    const flushPtyQueue = () => {
+      ptyFlushScheduled = false
+      const data = ptyQueue
+      ptyQueue = ''
+      if (!data) return
       void window.api.terminal.write(tab.id, data).catch(() => {
         if (errorShownRef.current) return
         errorShownRef.current = true
         toast('error', t('terminalStreamError'))
       })
+    }
+
+    const writePty = (data: string) => {
+      if (!data) return
+      ptyQueue += data
+      if (ptyFlushScheduled) return
+      ptyFlushScheduled = true
+      // Batch all characters produced in this JS task (paste, fast typing,
+      // escape sequences) into one ordered PTY write. Per-character async
+      // writes can arrive out of order and corrupt commands such as `echo`.
+      queueMicrotask(flushPtyQueue)
     }
 
     const writeLocal = (data: string) => {
@@ -315,44 +345,195 @@ export function TerminalPane({
     }
 
     const rendererCleanups: Array<() => void> = []
+    let disposed = false
+    let followUpReady = false
+    let followUpTask: AgentTask | null = null
+    let pendingAlias: string | null = null
+    let followUpHintShown = false
+    let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
 
-    const atRouter = createTerminalAtRouter({
+    const printAliasPrompt = (alias: string, withHint = true) => {
+      pendingAlias = alias
+      followUpReady = true
+      atRouter?.reset()
+      if (withHint) {
+        writeLocal(
+          `\r\n\x1b[2m${t('terminalAgentNeedPromptShort', { alias })}\x1b[0m\r\n`
+        )
+      }
+      writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+    }
+
+    const printFollowUpPrompt = (task: AgentTask, withHint = true) => {
+      followUpTask = task
+      pendingAlias = null
+      followUpReady = true
+      atRouter?.reset()
+      if (withHint && !followUpHintShown) {
+        followUpHintShown = true
+        writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHint')}\x1b[0m\r\n`)
+      }
+      writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m `)
+    }
+
+    const attachTaskStream = (task: AgentTask) => {
+      followUpReady = false
+      pendingAlias = null
+      rendererCleanups.push(
+        attachTerminalAgentStream(task, writeLocal, {
+          onFinished: (finishedTask) => {
+            if (disposed) return
+            printFollowUpPrompt(finishedTask)
+          }
+        })
+      )
+    }
+
+    const startTask = (alias: string, prompt: string, fromFollowUp = false) => {
+      const state = useAppStore.getState()
+      followUpReady = false
+      const parent = followUpTask
+      const request =
+        fromFollowUp && parent
+          ? state.followUpAgentTask(parent.id, prompt)
+          : state.startAgentTask({
+              aliasOrId: alias,
+              prompt,
+              repoPath: tab.repoPath || state.selectedRepoPath
+            })
+      writeLocal(
+        `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}]\x1b[0m\r\n`
+      )
+      void request.then((task) => {
+        if (!task) {
+          writeLocal(
+            `\r\n\x1b[31m[${t(
+              fromFollowUp
+                ? 'terminalAgentFollowUpFailed'
+                : 'terminalAgentDispatchFailed'
+            )}]\x1b[0m\r\n`
+          )
+          if (parent) printFollowUpPrompt(parent)
+          return
+        }
+        attachTaskStream(task)
+      })
+    }
+
+    const exitFollowUp = () => {
+      followUpReady = false
+      followUpTask = null
+      pendingAlias = null
+      atRouter?.reset()
+      writeLocal(
+        `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
+      )
+      // Ask the shell for a fresh prompt after the agent's screen output.
+      writePty('\r')
+    }
+
+    const handleFollowUpLine = (line: string) => {
+      const text = line.trim()
+      if (!text) {
+        if (pendingAlias) printAliasPrompt(pendingAlias, false)
+        else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        return
+      }
+      if (text === '/exit' || text === '/shell') {
+        exitFollowUp()
+        return
+      }
+      if (pendingAlias) {
+        if (text === '/think' && followUpTask) {
+          writeTerminalThought(followUpTask, writeLocal)
+          printAliasPrompt(pendingAlias, false)
+          return
+        }
+        if (text === '/help') {
+          writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
+          printAliasPrompt(pendingAlias, false)
+          return
+        }
+        if (text.startsWith('/')) {
+          writeLocal(
+            `\r\n\x1b[33m[${t('terminalAgentFollowUpUnknownCommand', {
+              command: text
+            })}]\x1b[0m\r\n`
+          )
+          printAliasPrompt(pendingAlias, false)
+          return
+        }
+        const alias = pendingAlias
+        pendingAlias = null
+        followUpReady = false
+        startTask(alias, text, false)
+        return
+      }
+      if (text === '/think') {
+        writeTerminalThought(followUpTask, writeLocal)
+        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        return
+      }
+      if (text === '/help') {
+        writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
+        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        return
+      }
+      if (text.startsWith('/')) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalAgentFollowUpUnknownCommand', {
+            command: text
+          })}]\x1b[0m\r\n`
+        )
+        if (followUpTask) printFollowUpPrompt(followUpTask, false)
+        return
+      }
+
+      const nextTask = text.match(/^@([a-zA-Z0-9_-]+)\s+([\s\S]+)$/)
+      if (nextTask) {
+        startTask(nextTask[1].toLowerCase(), nextTask[2].trim(), false)
+        return
+      }
+
+      if (!followUpTask) {
+        writeLocal(
+          `\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`
+        )
+        return
+      }
+      const parent = followUpTask
+      writeLocal(
+        `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`
+      )
+      startTask(parent.alias, text, true)
+    }
+
+    const router = createTerminalAtRouter({
       getEnabledAliases: () =>
         (useAppStore.getState().config?.agentExtensions ?? [])
           .filter((ext) => ext.enabled)
           .map((ext) => ext.alias),
       writePty,
       echoLocal: writeLocal,
+      isFollowUpReady: () => followUpReady,
+      onFollowUp: handleFollowUpLine,
+      onFollowUpCancel: () => {
+        if (pendingAlias) printAliasPrompt(pendingAlias, false)
+        else if (followUpTask) printFollowUpPrompt(followUpTask, false)
+      },
       onDispatch: (alias, prompt) => {
-        const state = useAppStore.getState()
-        writeLocal(
-          `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}]\x1b[0m\r\n`
-        )
-        void state
-          .startAgentTask({
-            aliasOrId: alias,
-            prompt,
-            repoPath: tab.repoPath || state.selectedRepoPath
-          })
-          .then((task) => {
-            if (!task) {
-              writeLocal(
-                `\r\n\x1b[31m[${t('terminalAgentDispatchFailed')}]\x1b[0m\r\n`
-              )
-              return
-            }
-            rendererCleanups.push(attachTerminalAgentStream(task, writeLocal))
-          })
+        startTask(alias, prompt, false)
       },
       onEmptyAlias: (alias) => {
-        const note = `\x1b[33m[${t('terminalAgentNeedPrompt', { alias })}]\x1b[0m\r\n`
-        writeLocal(note)
-        toast('info', t('terminalAgentNeedPrompt', { alias }))
+        printAliasPrompt(alias)
       },
       onDisabledAlias: (alias) => {
         const note = `\x1b[33m[${t('terminalAgentDisabled', { alias })}]\x1b[0m\r\n`
         writeLocal(note)
         toast('info', t('terminalAgentDisabled', { alias }))
+        // Restore a clean shell prompt instead of leaving the cursor after
+        // the notice, which made following keystrokes look corrupted.
+        writePty('\r')
         const state = useAppStore.getState()
         state.setAgentHubTab('setup')
         state.setActivePage('agent')
@@ -361,15 +542,17 @@ export function TerminalPane({
         const note = `\x1b[33m[${t('terminalAgentUnknown')}]\x1b[0m\r\n`
         writeLocal(note)
         toast('info', t('terminalAgentUnknown'), line.slice(0, 80))
+        writePty('\r')
       }
     })
+    atRouter = router
 
     const dataDisposable = term.onData((data) => {
       // Focus reporting (DECSET 1004) makes xterm emit ESC[I / ESC[O.
       // Those are terminal control events, not user input; forwarding them
       // leaves a literal "[I" at the PowerShell prompt on every focus.
       const input = data.replace(/\x1b\[[IO]/g, '')
-      if (input) atRouter.handleChunk(input)
+      if (input) atRouter?.handleChunk(input)
     })
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {
@@ -539,6 +722,7 @@ export function TerminalPane({
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       container.removeEventListener('copy', handleCopyEvent, true)
       container.removeEventListener('paste', handlePasteEvent, true)
+      disposed = true
       rendererCleanups.forEach((cleanup) => cleanup())
       window.cancelAnimationFrame(frame)
       cancelStream()

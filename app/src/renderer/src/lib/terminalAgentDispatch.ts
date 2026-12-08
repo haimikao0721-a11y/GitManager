@@ -41,14 +41,20 @@ export function createTerminalAtRouter(options: {
   onEmptyAlias: (alias: string) => void
   onDisabledAlias: (alias: string) => void
   onUnknownHint?: (line: string) => void
+  /** True after a task finishes; plain lines then become follow-up prompts. */
+  isFollowUpReady?: () => boolean
+  onFollowUp?: (line: string) => void
+  onFollowUpCancel?: () => void
 }) {
   let lineStart = true
   let capturing = false
+  let captureKind: 'at' | 'followup' = 'at'
   let buffer = ''
 
   const resetLine = () => {
     lineStart = true
     capturing = false
+    captureKind = 'at'
     buffer = ''
   }
 
@@ -82,17 +88,26 @@ export function createTerminalAtRouter(options: {
         }
         const sequence = data.slice(i, end)
         const isFocusReport = sequence === '\x1b[I' || sequence === '\x1b[O'
-        if (!capturing && !isFocusReport) options.writePty(sequence)
+        if (
+          !capturing &&
+          !options.isFollowUpReady?.() &&
+          !isFocusReport
+        ) {
+          options.writePty(sequence)
+        }
         i = end - 1
         continue
       }
 
       // Ctrl+C
       if (code === 3) {
-        if (capturing) {
+        if (capturing || options.isFollowUpReady?.()) {
+          const followUp =
+            capturing ? captureKind === 'followup' : Boolean(options.isFollowUpReady?.())
           eraseCaptureVisual()
           options.echoLocal('^C\r\n')
           resetLine()
+          if (followUp) options.onFollowUpCancel?.()
           continue
         }
         options.writePty(ch)
@@ -103,6 +118,14 @@ export function createTerminalAtRouter(options: {
       // Enter
       if (ch === '\r' || ch === '\n') {
         if (capturing) {
+          if (captureKind === 'followup') {
+            const line = buffer
+            eraseCaptureVisual()
+            options.echoLocal('\r\n')
+            resetLine()
+            options.onFollowUp?.(line)
+            continue
+          }
           const matched = matchAgentAtLine(buffer)
           const enabled = new Set(
             options.getEnabledAliases().map((item) => item.toLowerCase()).filter(Boolean)
@@ -129,6 +152,12 @@ export function createTerminalAtRouter(options: {
           resetLine()
           continue
         }
+        if (options.isFollowUpReady?.()) {
+          options.echoLocal('\r\n')
+          resetLine()
+          options.onFollowUp?.('')
+          continue
+        }
         options.writePty(ch === '\n' ? '\r' : ch)
         resetLine()
         continue
@@ -147,27 +176,34 @@ export function createTerminalAtRouter(options: {
           }
           continue
         }
+        if (options.isFollowUpReady?.()) continue
         options.writePty(ch)
         continue
       }
 
       // Ignore other C0 controls except tab
       if (code < 32 && ch !== '\t') {
-        if (!capturing) options.writePty(ch)
+        if (!capturing && !options.isFollowUpReady?.()) options.writePty(ch)
         continue
       }
 
       if (lineStart && !capturing) {
-        if (ch === '@') {
+        if (options.isFollowUpReady?.()) {
           capturing = true
+          captureKind = 'followup'
+          buffer = ''
+        } else if (ch === '@') {
+          capturing = true
+          captureKind = 'at'
           buffer = '@'
           options.echoLocal(ch)
           lineStart = false
           continue
+        } else {
+          lineStart = false
+          options.writePty(ch)
+          continue
         }
-        lineStart = false
-        options.writePty(ch)
-        continue
       }
 
       if (capturing) {
