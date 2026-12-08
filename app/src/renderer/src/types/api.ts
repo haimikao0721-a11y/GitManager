@@ -284,6 +284,11 @@ export interface AgentCoordinatorRun {
   summary: string
   createdAt: number
   currentTaskId: string
+  fusion?: {
+    level: 'light' | 'standard' | 'heavy'
+    brainModel: string
+    workerModels: Record<string, string>
+  }
 }
 
 export interface AppConfig {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import type { AgentTask, TerminalTab } from '@/types/api'
+import type { AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { TerminalLayoutRect } from '@/lib/terminalLayout'
@@ -122,6 +122,8 @@ export function TerminalPane({
   const fontEpochRef = useRef<number>(0)
   const ensureOpenedRef = useRef<(() => void) | null>(null)
   const errorShownRef = useRef(false)
+  const agentModeRef = useRef(false)
+  const pendingPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
 
   desiredOptionsRef.current = {
     fontFamily: appearance.fontFamily,
@@ -170,6 +172,13 @@ export function TerminalPane({
       if (prev && prev.cols === cols && prev.rows === rows) return
       window.clearTimeout(resizeTimerRef.current)
       const send = () => {
+        if (agentModeRef.current) {
+          // Never resize ConPTY while an agent task/follow-up/fusion owns the
+          // screen. PowerShell redraws (or clears) its viewport on resize,
+          // which used to wipe the task transcript on F11 / fullscreen.
+          pendingPtySizeRef.current = { cols, rows }
+          return
+        }
         const latest = lastPtySizeRef.current
         if (latest && latest.cols === cols && latest.rows === rows) return
         lastPtySizeRef.current = { cols, rows }
@@ -180,6 +189,13 @@ export function TerminalPane({
       } else {
         resizeTimerRef.current = window.setTimeout(send, 60)
       }
+    }
+
+    const flushPendingPtyResize = () => {
+      const pending = pendingPtySizeRef.current
+      pendingPtySizeRef.current = null
+      if (!pending || agentModeRef.current) return
+      schedulePtyResize(pending.cols, pending.rows, true)
     }
 
     // Register resize forwarding before the first fit. Otherwise the PTY keeps
@@ -361,13 +377,16 @@ export function TerminalPane({
     let pendingAlias: string | null = null
     let handoffContext = ''
     let fusionLevel: FusionLevel | null = null
+    let fusionRunId: string | null = null
     let fusionCleanup: (() => void) | null = null
     let followUpHintShown = false
     let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
 
     const printAliasPrompt = (alias: string, withHint = true) => {
+      agentModeRef.current = true
       pendingAlias = alias
       fusionLevel = null
+      fusionRunId = null
       followUpReady = true
       atRouter?.reset()
       if (withHint) {
@@ -379,10 +398,12 @@ export function TerminalPane({
     }
 
     const printFollowUpPrompt = (task: AgentTask, withHint = true) => {
+      agentModeRef.current = true
       followUpTask = task
       pendingAlias = null
       handoffContext = ''
       fusionLevel = null
+      fusionRunId = null
       followUpReady = true
       atRouter?.reset()
       if (withHint && !followUpHintShown) {
@@ -399,12 +420,31 @@ export function TerminalPane({
       latest: AgentTask
     }
 
-    const sessionStatusLabel = (status: AgentTask['status']): string => {
+    type TerminalSessionItem =
+      | { kind: 'thread'; timestamp: number; session: TerminalSession }
+      | { kind: 'fusion'; timestamp: number; run: AgentCoordinatorRun }
+
+    let cachedSessionItems: TerminalSessionItem[] = []
+
+    const sessionStatusLabel = (status: string): string => {
       if (status === 'completed') return t('terminalAgentStatusCompleted')
       if (status === 'failed') return t('terminalAgentStatusFailed')
       if (status === 'cancelled') return t('terminalAgentStatusCancelled')
       if (status === 'waiting_permission') return t('terminalAgentStatusWaiting')
       return t('terminalAgentStatusRunning')
+    }
+
+    const collectFusionTaskIds = (): Set<string> => {
+      const ids = new Set<string>()
+      for (const run of useAppStore.getState().agentFusionHistory) {
+        for (const round of run.rounds ?? []) {
+          if (round.brainTaskId) ids.add(round.brainTaskId)
+          for (const task of round.tasks ?? []) {
+            if (task.taskId) ids.add(task.taskId)
+          }
+        }
+      }
+      return ids
     }
 
     const collectSessions = (aliasFilter?: string): TerminalSession[] => {
@@ -416,11 +456,13 @@ export function TerminalPane({
           .filter((ext) => ext.enabled)
           .map((ext) => ext.alias.toLowerCase())
       )
+      const fusionTaskIds = collectFusionTaskIds()
       const map = new Map<string, AgentTask[]>()
       for (const task of state.agentTasks) {
         if (repoPath && task.repoPath !== repoPath) continue
         if (!enabledAliases.has(task.alias.toLowerCase())) continue
         if (wanted && task.alias.toLowerCase() !== wanted) continue
+        if (fusionTaskIds.has(task.id)) continue
         const key = task.threadId || task.id
         const current = map.get(key) ?? []
         current.push(task)
@@ -446,22 +488,92 @@ export function TerminalPane({
         )
     }
 
+    const collectSessionItems = (aliasFilter?: string): TerminalSessionItem[] => {
+      const wanted = aliasFilter?.replace(/^@/, '').toLowerCase()
+      const state = useAppStore.getState()
+      const repoPath = tab.repoPath || state.selectedRepoPath
+      const fusionRuns = state.agentFusionHistory
+        .filter((run) => !repoPath || run.repoPath === repoPath)
+        .filter(
+          (run) =>
+            !wanted ||
+            run.brainAlias.toLowerCase() === wanted ||
+            run.workerAliases.some((alias) => alias.toLowerCase() === wanted)
+        )
+        .map<TerminalSessionItem>((run) => ({
+          kind: 'fusion',
+          timestamp: run.createdAt || 0,
+          run
+        }))
+      const threads = collectSessions(aliasFilter).map<TerminalSessionItem>(
+        (session) => ({
+          kind: 'thread',
+          timestamp: Date.parse(session.latest.updatedAt) || 0,
+          session
+        })
+      )
+      return [...fusionRuns, ...threads]
+        .sort((a, b) => b.timestamp - a.timestamp)
+    }
+
     const reprintAgentPrompt = () => {
       if (pendingAlias) printAliasPrompt(pendingAlias, false)
       else if (followUpTask) printFollowUpPrompt(followUpTask, false)
-      else if (fusionLevel) printFusionPrompt(fusionLevel)
+      else if (fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
     }
 
     const renderSessions = (aliasFilter?: string) => {
-      const sessions = collectSessions(aliasFilter).slice(0, 9)
+      const items = collectSessionItems(aliasFilter).slice(0, 9)
+      cachedSessionItems = items
       writeLocal(`\r\n\x1b[36m── ${t('terminalAgentSessionTitle')} ──\x1b[0m\r\n`)
-      if (sessions.length === 0) {
+      if (items.length === 0) {
         writeLocal(`\x1b[2m${t('terminalAgentSessionEmpty')}\x1b[0m\r\n`)
       } else {
         const currentKey = followUpTask
           ? followUpTask.threadId || followUpTask.id
           : ''
-        sessions.forEach((session, index) => {
+        items.forEach((item, index) => {
+          if (item.kind === 'fusion') {
+            const run = item.run
+            const rounds = run.rounds ?? []
+            const current = fusionRunId === run.id
+            const level = run.fusion?.level ?? 'standard'
+            const time = new Date(run.createdAt)
+            const timeLabel = Number.isNaN(time.getTime())
+              ? '--:--'
+              : time.toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })
+            const goal = sanitizeTerminalText(run.goal)
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 80)
+            const brainModel = run.fusion?.brainModel
+              ? formatModelLabel(run.fusion.brainModel)
+              : ''
+            const workers = run.workerAliases
+              .map((alias) => {
+                const model = run.fusion?.workerModels?.[alias]
+                return `@${alias}${model ? ` (${formatModelLabel(model)})` : ''}`
+              })
+              .join(' · ')
+            writeLocal(
+              `${current ? '\x1b[35m' : '\x1b[2m'}${index + 1}. ${
+                current ? '●' : '○'
+              } ⚡ fusion:${level} · ${rounds.length}/${run.maxRounds} · ${sessionStatusLabel(
+                run.status
+              )} · ${timeLabel}\x1b[0m\r\n`
+            )
+            writeLocal(`\x1b[2m   ${goal}\x1b[0m\r\n`)
+            writeLocal(
+              `\x1b[2m   brain @${run.brainAlias}${
+                brainModel ? ` (${brainModel})` : ''
+              } · workers ${workers || '—'}\x1b[0m\r\n`
+            )
+            return
+          }
+          const session = item.session
           const current = session.threadId === currentKey
           const time = new Date(session.latest.updatedAt)
           const timeLabel = Number.isNaN(time.getTime())
@@ -511,6 +623,7 @@ export function TerminalPane({
     }
 
     const printHandoffPrompt = (alias: string) => {
+      agentModeRef.current = true
       pendingAlias = alias
       followUpReady = true
       atRouter?.reset()
@@ -518,8 +631,10 @@ export function TerminalPane({
     }
 
     let fusionHintShown = false
-    const printFusionPrompt = (level: FusionLevel) => {
+    const printFusionPrompt = (level: FusionLevel, runId: string | null = null) => {
+      agentModeRef.current = true
       fusionLevel = level
+      fusionRunId = runId
       pendingAlias = null
       followUpTask = null
       handoffContext = ''
@@ -538,7 +653,9 @@ export function TerminalPane({
         printFusionPrompt(level)
         return
       }
+      agentModeRef.current = true
       fusionLevel = level
+      fusionRunId = null
       followUpReady = false
       pendingAlias = null
       followUpTask = null
@@ -615,9 +732,10 @@ export function TerminalPane({
         printFusionPrompt(level)
         return
       }
-      fusionCleanup = attachTerminalFusionStream(runId, writeLocal, () => {
+      fusionRunId = runId
+      fusionCleanup = attachTerminalFusionStream(runId, writeLocal, (run) => {
         fusionCleanup = null
-        if (!disposed) printFusionPrompt(level)
+        if (!disposed) printFusionPrompt(level, run.id)
       })
       void request.then((id) => {
         if (!id && !disposed) {
@@ -651,16 +769,23 @@ export function TerminalPane({
     }
 
     const selectSession = (target: string, handoffAlias?: string) => {
-      const sessions = collectSessions()
+      const items = cachedSessionItems.length
+        ? cachedSessionItems
+        : collectSessionItems()
       const numeric = /^\d+$/.test(target) ? Number(target) : 0
       const clean = target.replace(/^task_/i, '')
-      const session =
+      const item =
         numeric > 0
-          ? sessions[numeric - 1]
-          : sessions.find((item) =>
-              item.threadId.replace(/^task_/i, '').startsWith(clean)
-            )
-      if (!session) {
+          ? items[numeric - 1]
+          : items.find((entry) => {
+              if (entry.kind === 'fusion') {
+                return entry.run.id.replace(/^coord_/i, '').startsWith(clean)
+              }
+              return entry.session.threadId
+                .replace(/^task_/i, '')
+                .startsWith(clean)
+            })
+      if (!item) {
         writeLocal(
           `\r\n\x1b[33m[${t('terminalAgentSessionNotFound', {
             target
@@ -669,6 +794,48 @@ export function TerminalPane({
         reprintAgentPrompt()
         return
       }
+
+      if (item.kind === 'fusion') {
+        if (handoffAlias) {
+          writeLocal(
+            `\r\n\x1b[33m[${t('terminalFusionCannotHandoff')}]\x1b[0m\r\n`
+          )
+          reprintAgentPrompt()
+          return
+        }
+        const run = item.run
+        const level = run.fusion?.level ?? 'standard'
+        const rounds = run.rounds ?? []
+        agentModeRef.current = true
+        fusionLevel = level
+        fusionRunId = run.id
+        followUpTask = null
+        pendingAlias = null
+        handoffContext = ''
+        followUpReady = true
+        atRouter?.reset()
+        writeLocal(
+          `\r\n\x1b[35m[⚡ fusion:${level} · ${sessionStatusLabel(
+            run.status
+          )} · ${rounds.length}/${run.maxRounds}]\x1b[0m\r\n`
+        )
+        writeLocal(
+          `\x1b[2m  ${sanitizeTerminalText(run.goal)
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 180)}\x1b[0m\r\n`
+        )
+        if (run.summary) {
+          const summary = sanitizeTerminalText(run.summary).trim().slice(-600)
+          writeLocal(
+            `\x1b[2m${summary.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`
+          )
+        }
+        printFusionPrompt(level, run.id)
+        return
+      }
+
+      const session = item.session
       if (handoffAlias) {
         const wanted = handoffAlias.replace(/^@/, '').toLowerCase()
         const enabled = (useAppStore.getState().config?.agentExtensions ?? []).filter(
@@ -687,6 +854,7 @@ export function TerminalPane({
         followUpTask = session.latest
         pendingAlias = null
         fusionLevel = null
+        fusionRunId = null
         followUpReady = true
         atRouter?.reset()
         writeLocal(
@@ -708,6 +876,7 @@ export function TerminalPane({
       pendingAlias = null
       handoffContext = ''
       fusionLevel = null
+      fusionRunId = null
       followUpReady = true
       atRouter?.reset()
       writeLocal(
@@ -785,6 +954,7 @@ export function TerminalPane({
     }
 
     const attachTaskStream = (task: AgentTask) => {
+      agentModeRef.current = true
       followUpReady = false
       pendingAlias = null
       rendererCleanups.push(
@@ -804,6 +974,7 @@ export function TerminalPane({
       displayPrompt?: string
     ) => {
       const state = useAppStore.getState()
+      agentModeRef.current = true
       followUpReady = false
       const parent = followUpTask
       const request =
@@ -835,14 +1006,17 @@ export function TerminalPane({
     }
 
     const exitFollowUp = () => {
+      agentModeRef.current = false
       followUpReady = false
       followUpTask = null
       pendingAlias = null
       handoffContext = ''
       fusionLevel = null
+      fusionRunId = null
       fusionCleanup?.()
       fusionCleanup = null
       atRouter?.reset()
+      flushPendingPtyResize()
       writeLocal(
         `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
       )

@@ -208,6 +208,7 @@ const REPOS_CACHE_KEY = 'gitmanager.repos.v1'
 const AGENT_USAGE_KEY = 'gitmanager.agentUsage.v1'
 const AGENT_TASK_HISTORY_KEY = 'gitmanager.agentTaskHistory.v1'
 const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v1'
+const AGENT_FUSION_HISTORY_KEY = 'gitmanager.agentFusionHistory.v1'
 const cancelledAgentPlans = new Set<string>()
 const cancelledCoordinators = new Set<string>()
 
@@ -360,6 +361,44 @@ function removeAgentModelsCache(id: string): void {
   persistAgentModelCache(cache)
 }
 
+function loadAgentFusionHistory(): AgentCoordinatorRun[] {
+  try {
+    const raw = window.localStorage.getItem(AGENT_FUSION_HISTORY_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item): item is AgentCoordinatorRun => Boolean(item && typeof item === 'object' && item.id))
+      .map((run) =>
+        run.status === 'running'
+          ? {
+              ...run,
+              status: 'failed' as const,
+              summary:
+                run.summary ||
+                'Fusion run was interrupted by app exit（应用退出，Fusion 运行已中断）'
+            }
+          : run
+      )
+      .slice(0, 20)
+  } catch {
+    return []
+  }
+}
+
+function persistAgentFusionHistory(runs: AgentCoordinatorRun[]): void {
+  try {
+    const compact = runs.slice(0, 20).map((run) => ({
+      ...run,
+      rounds: (run.rounds ?? []).slice(-12),
+      summary: (run.summary ?? '').slice(0, 12000)
+    }))
+    window.localStorage.setItem(AGENT_FUSION_HISTORY_KEY, JSON.stringify(compact))
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
 const initialAgentModelCache = loadAgentModelCache()
 
 interface AppState {
@@ -420,6 +459,7 @@ interface AppState {
   agentUsageHistory: AgentUsageRecord[]
   agentPlans: AgentPlan[]
   agentCoordinator: AgentCoordinatorRun | null
+  agentFusionHistory: AgentCoordinatorRun[]
   agentDispatchOpen: boolean
   agentDispatchPrefill: string
   agentDrawerOpen: boolean
@@ -848,6 +888,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     agentUsageHistory: loadAgentUsage(),
     agentPlans: [],
     agentCoordinator: null,
+    agentFusionHistory: loadAgentFusionHistory(),
     agentDispatchOpen: false,
     agentDispatchPrefill: '',
     agentDrawerOpen: false,
@@ -2920,18 +2961,40 @@ export const useAppStore = create<AppState>()((set, get) => {
         rounds: [],
         summary: '',
         createdAt: Date.now(),
-        currentTaskId: ''
+        currentTaskId: '',
+        fusion: {
+          level: difficulty ?? 'standard',
+          brainModel: brainConfigValues?.model ?? '',
+          workerModels: Object.fromEntries(
+            workerAliases.map((alias) => [
+              alias,
+              workerConfigValues?.[alias]?.model ?? ''
+            ])
+          )
+        }
       }
-      set({ agentCoordinator: run })
+      set((state) => {
+        const agentFusionHistory = [
+          run,
+          ...state.agentFusionHistory.filter((item) => item.id !== runId)
+        ].slice(0, 20)
+        persistAgentFusionHistory(agentFusionHistory)
+        return { agentCoordinator: run, agentFusionHistory }
+      })
       cancelledCoordinators.delete(runId)
 
       const updateRun = (updater: (current: AgentCoordinatorRun) => AgentCoordinatorRun) => {
-        set((state) => ({
-          agentCoordinator:
-            state.agentCoordinator?.id === runId
-              ? updater(state.agentCoordinator)
-              : state.agentCoordinator
-        }))
+        set((state) => {
+          if (state.agentCoordinator?.id !== runId) return state
+          const next = updater(state.agentCoordinator)
+          const agentFusionHistory = state.agentFusionHistory.map((item) =>
+            item.id === runId ? next : item
+          )
+          if (next.status !== 'running') {
+            persistAgentFusionHistory(agentFusionHistory)
+          }
+          return { agentCoordinator: next, agentFusionHistory }
+        })
       }
 
       const waitForTask = async (taskId: string): Promise<AgentTask | null> => {
