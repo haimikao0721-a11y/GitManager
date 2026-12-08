@@ -45,10 +45,13 @@ export function createTerminalAtRouter(options: {
   isFollowUpReady?: () => boolean
   onFollowUp?: (line: string) => void
   onFollowUpCancel?: () => void
+  /** Shell-level slash commands such as /fusion or /session. */
+  isSlashCommand?: (line: string) => boolean
+  onSlashCommand?: (line: string) => void
 }) {
   let lineStart = true
   let capturing = false
-  let captureKind: 'at' | 'followup' = 'at'
+  let captureKind: 'at' | 'followup' | 'slash' = 'at'
   let buffer = ''
 
   const resetLine = () => {
@@ -118,6 +121,15 @@ export function createTerminalAtRouter(options: {
       // Enter
       if (ch === '\r' || ch === '\n') {
         if (capturing) {
+          if (captureKind === 'slash') {
+            const line = buffer
+            eraseCaptureVisual()
+            options.echoLocal('\r\n')
+            resetLine()
+            if (options.isSlashCommand?.(line)) options.onSlashCommand?.(line)
+            else options.writePty(`${line}\r`)
+            continue
+          }
           if (captureKind === 'followup') {
             const line = buffer
             eraseCaptureVisual()
@@ -196,6 +208,13 @@ export function createTerminalAtRouter(options: {
           capturing = true
           captureKind = 'at'
           buffer = '@'
+          options.echoLocal(ch)
+          lineStart = false
+          continue
+        } else if (ch === '/' && options.isSlashCommand?.('/')) {
+          capturing = true
+          captureKind = 'slash'
+          buffer = '/'
           options.echoLocal(ch)
           lineStart = false
           continue

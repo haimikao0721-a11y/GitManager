@@ -953,6 +953,34 @@ export function TerminalPane({
       startTask(parent.alias, text, true)
     }
 
+    const handleShellSlashCommand = (line: string) => {
+      const fusion = line.match(/^\/fusion(?:\s+(.*))?$/i)
+      if (fusion) {
+        handleFusionCommand(fusion[1] ?? '')
+      } else {
+        const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
+        if (!session) return
+        handleSessionCommand(session[1] ?? '')
+      }
+      if (!pendingAlias && !followUpTask && !fusionLevel) {
+        // The command printed plain output at the shell prompt; ask the shell
+        // for a fresh prompt so the cursor is usable again.
+        writePty('\r')
+      }
+    }
+
+    const isSlashCommand = (line: string) => {
+      if (!line.startsWith('/')) return false
+      const lower = line.toLowerCase()
+      return (
+        /^\/fusion(?:\s|$)/i.test(line) ||
+        /^\/sessions?(?:\s|$)/i.test(line) ||
+        ['/fusion', '/session', '/sessions'].some((command) =>
+          command.startsWith(lower)
+        )
+      )
+    }
+
     const router = createTerminalAtRouter({
       getEnabledAliases: () =>
         (useAppStore.getState().config?.agentExtensions ?? [])
@@ -972,6 +1000,8 @@ export function TerminalPane({
           printFusionPrompt(fusionLevel)
         }
       },
+      isSlashCommand,
+      onSlashCommand: handleShellSlashCommand,
       onDispatch: (alias, prompt) => {
         startTask(alias, prompt, false)
       },
