@@ -11,6 +11,7 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
+import { attachTerminalAgentStream } from '@/lib/terminalAgentStream'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -308,18 +309,25 @@ export function TerminalPane({
       })
     }
 
+    const writeLocal = (data: string) => {
+      if (openedRef.current) term.write(data)
+      else pendingOutputRef.current.push(data)
+    }
+
+    const rendererCleanups: Array<() => void> = []
+
     const atRouter = createTerminalAtRouter({
       getEnabledAliases: () =>
         (useAppStore.getState().config?.agentExtensions ?? [])
           .filter((ext) => ext.enabled)
           .map((ext) => ext.alias),
       writePty,
-      echoLocal: (data) => {
-        if (openedRef.current) term.write(data)
-        else pendingOutputRef.current.push(data)
-      },
+      echoLocal: writeLocal,
       onDispatch: (alias, prompt) => {
         const state = useAppStore.getState()
+        writeLocal(
+          `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}]\x1b[0m\r\n`
+        )
         void state
           .startAgentTask({
             aliasOrId: alias,
@@ -327,23 +335,23 @@ export function TerminalPane({
             repoPath: tab.repoPath || state.selectedRepoPath
           })
           .then((task) => {
-            if (!task) return
-            const note = `\x1b[2m[${t('terminalAgentDispatched', { alias })}]\x1b[0m\r\n`
-            if (openedRef.current) term.write(note)
-            else pendingOutputRef.current.push(note)
-            state.setAgentDrawerOpen(true)
+            if (!task) {
+              writeLocal(
+                `\r\n\x1b[31m[${t('terminalAgentDispatchFailed')}]\x1b[0m\r\n`
+              )
+              return
+            }
+            rendererCleanups.push(attachTerminalAgentStream(task, writeLocal))
           })
       },
       onEmptyAlias: (alias) => {
         const note = `\x1b[33m[${t('terminalAgentNeedPrompt', { alias })}]\x1b[0m\r\n`
-        if (openedRef.current) term.write(note)
-        else pendingOutputRef.current.push(note)
+        writeLocal(note)
         toast('info', t('terminalAgentNeedPrompt', { alias }))
       },
       onDisabledAlias: (alias) => {
         const note = `\x1b[33m[${t('terminalAgentDisabled', { alias })}]\x1b[0m\r\n`
-        if (openedRef.current) term.write(note)
-        else pendingOutputRef.current.push(note)
+        writeLocal(note)
         toast('info', t('terminalAgentDisabled', { alias }))
         const state = useAppStore.getState()
         state.setAgentHubTab('setup')
@@ -351,8 +359,7 @@ export function TerminalPane({
       },
       onUnknownHint: (line) => {
         const note = `\x1b[33m[${t('terminalAgentUnknown')}]\x1b[0m\r\n`
-        if (openedRef.current) term.write(note)
-        else pendingOutputRef.current.push(note)
+        writeLocal(note)
         toast('info', t('terminalAgentUnknown'), line.slice(0, 80))
       }
     })
@@ -528,6 +535,7 @@ export function TerminalPane({
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       container.removeEventListener('copy', handleCopyEvent, true)
       container.removeEventListener('paste', handlePasteEvent, true)
+      rendererCleanups.forEach((cleanup) => cleanup())
       window.cancelAnimationFrame(frame)
       cancelStream()
       observer.disconnect()
