@@ -30,7 +30,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
 - [ ] P1-04 Split the Zustand store by domain.
 - [ ] P1-05 Split TerminalPane / WorkspacePage and add lint/format tooling.
-- [ ] P1-06 Terminal session persistence / daemon.
+- [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
+  when the core process is gone. A true daemon for app-close persistence is open.
 - [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and
   configurable scrollback (shell integration and command blocks remain open).
 - [~] P1-08 Task/steps retention caps are in place; task list UI virtualization
@@ -60,7 +61,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P2-03 CodeQL workflow added.
 - [ ] P2-04 Enable signed releases.
 - [ ] P2-05 Auto-update.
-- [ ] P2-06 Crash reporting / diagnostics bundle.
+- [~] P2-06 Unhandled exceptions are appended to `logs/crash.log`; minidumps
+  and a diagnostics bundle remain open.
 - [ ] P2-07 Commercial licensing/brand boundary (MIT code stays public).
 - [ ] P2-08 Cross-platform plan.
 - [ ] P2-09 First-run/WebView2 onboarding.

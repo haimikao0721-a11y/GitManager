@@ -1892,6 +1892,7 @@ void InitBackendState(const std::string& configPathOverride) {
     g_dataDir = PathToUtf8(PathFromUtf8(g_configPath).parent_path());
     EnsureDirectory(PathFromUtf8(g_dataDir));
     EnsureDirectory(PathFromUtf8(g_dataDir) / L"logs");
+    InstallCrashHandler(g_dataDir);
 
     bool existed = fs::exists(PathFromUtf8(g_configPath));
     g_config = Config::Load(g_configPath);

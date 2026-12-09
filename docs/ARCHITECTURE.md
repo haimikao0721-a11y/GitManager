@@ -95,6 +95,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 - `gitcore.exe` 使用 Windows ConPTY 为每个仓库启动独立 Shell 会话；支持 `pwsh` / `powershell` / `cmd` / `wsl` / `git-bash` 与绝对路径自定义 Shell，工作目录为该仓库路径。
 - 前端使用 xterm.js 渲染，回滚缓冲可在终端设置中调整（默认 8000 行）；输出通过 `POST /terminal/read` 长轮询按 Base64 分块取回。
 - 每个终端会话有 4 MB 输出缓冲上限；关闭标签、关闭应用或心跳退出时通过 Job Object 结束 Shell 进程树。
+- 标签、分屏布局、活动标签和 Shell 选择保存在 `terminalState` localStorage；页面重载时优先复用仍存活的 core 会话，否则按原目录/Shell 重建。core 退出后不会保留进程，真正的 daemon 模式仍待实现。
 - 终端快捷键包括 `Ctrl+Shift+T` 新建、`Ctrl+Shift+W` 关闭、`Ctrl+Tab` 切换、`Ctrl+Shift+D` 分屏。
 - 终端接口与 `/rpc` 共用本地 token、`Origin`、`Host` 与 `Sec-Fetch-Site` 校验；会话数量有硬上限（16）。
 
@@ -112,3 +113,4 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 - Git 凭据页面在前端过滤仅显示 Git / 代码托管相关条目，默认遮挡敏感 Token。
 - 破坏性操作均需二次确认，修改代理与全局配置前自动备份；配置备份与日志有保留/轮转上限。
 - 子进程输出限制为 32 MB，超出时标记 `truncated`，避免超大 diff/日志拖垮内存。
+- 未处理异常会追加到 `data/logs/crash.log`（异常码、地址、时间）；尚未生成 minidump。

@@ -114,6 +114,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const config = useAppStore((state) => state.config)
   const terminalTabs = useAppStore((state) => state.terminalTabs)
   const terminalActiveByRepo = useAppStore((state) => state.terminalActiveByRepo)
+  const terminalRestorePending = useAppStore((state) => state.terminalRestorePending)
   const createTerminal = useAppStore((state) => state.createTerminal)
   const closeTerminal = useAppStore((state) => state.closeTerminal)
   const closeRepoTerminals = useAppStore((state) => state.closeRepoTerminals)
@@ -207,7 +208,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     (unassignedTabs.length > 0 || repoTabs.length < limit)
 
   useEffect(() => {
-    if (cleanupDone.current) return
+    if (terminalRestorePending || cleanupDone.current) return
     cleanupDone.current = true
     void window.api.terminal
       .list()
@@ -217,15 +218,15 @@ export function TerminalPage({ active }: { active: boolean }) {
         return Promise.allSettled(orphaned.map((terminal) => window.api.terminal.close(terminal.id)))
       })
       .catch(() => {})
-  }, [])
+  }, [terminalRestorePending])
 
   useEffect(() => {
-    if (!active || !repo) return
+    if (terminalRestorePending || !active || !repo) return
     if (repoTabs.length > 0) return
     if (autoCreatedRepos.current.has(repo.path)) return
     autoCreatedRepos.current.add(repo.path)
     void createTerminal(repo.path, 100, 30, shell)
-  }, [active, createTerminal, repo, repoTabs.length, shell])
+  }, [active, createTerminal, repo, repoTabs.length, shell, terminalRestorePending])
 
   useEffect(() => {
     setDragging(false)

@@ -57,7 +57,7 @@ import {
   prepareFollowUpContext,
   threadIdOf
 } from '@/lib/agentContext'
-import type { TerminalLayoutNode } from '@/lib/terminalLayout'
+import { remapTerminalLayout, type TerminalLayoutNode } from '@/lib/terminalLayout'
 
 type LoadingKey =
   | 'bootstrap'
@@ -259,8 +259,78 @@ const AGENT_TASK_HISTORY_KEY = 'gitmanager.agentTaskHistory.v1'
 const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v1'
 const AGENT_FUSION_HISTORY_KEY = 'gitmanager.agentFusionHistory.v1'
 const AGENT_AUTONOMY_KEY = 'gitmanager.agentAutonomy.v1'
+const TERMINAL_STATE_KEY = 'gitmanager.terminalState.v1'
 const cancelledAgentPlans = new Set<string>()
 const cancelledCoordinators = new Set<string>()
+
+interface SavedTerminalState {
+  tabs: TerminalTab[]
+  activeByRepo: Record<string, string>
+  layouts: Record<string, TerminalLayoutNode | null>
+}
+
+function loadTerminalState(): SavedTerminalState | null {
+  try {
+    const raw = window.localStorage.getItem(TERMINAL_STATE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SavedTerminalState
+    if (!parsed || !Array.isArray(parsed.tabs)) return null
+    return {
+      tabs: parsed.tabs.filter(
+        (tab) =>
+          tab &&
+          typeof tab.id === 'string' &&
+          typeof tab.repoPath === 'string' &&
+          typeof tab.shell === 'string'
+      ),
+      activeByRepo:
+        parsed.activeByRepo && typeof parsed.activeByRepo === 'object'
+          ? parsed.activeByRepo
+          : {},
+      layouts:
+        parsed.layouts && typeof parsed.layouts === 'object' ? parsed.layouts : {}
+    }
+  } catch {
+    return null
+  }
+}
+
+const initialTerminalState = loadTerminalState()
+
+let terminalPersistTimer: number | null = null
+function scheduleTerminalStatePersist(
+  tabs: TerminalTab[],
+  activeByRepo: Record<string, string>,
+  layouts: Record<string, TerminalLayoutNode | null>
+): void {
+  if (typeof window === 'undefined') return
+  if (terminalPersistTimer !== null) window.clearTimeout(terminalPersistTimer)
+  terminalPersistTimer = window.setTimeout(() => {
+    terminalPersistTimer = null
+    try {
+      if (tabs.length === 0) {
+        window.localStorage.removeItem(TERMINAL_STATE_KEY)
+        return
+      }
+      const payload: SavedTerminalState = {
+        tabs: tabs.slice(0, 32).map((tab) => ({
+          id: tab.id,
+          repoPath: tab.repoPath,
+          title: tab.title,
+          shell: tab.shell,
+          cwd: tab.cwd,
+          running: tab.running,
+          createdAt: tab.createdAt
+        })),
+        activeByRepo,
+        layouts
+      }
+      window.localStorage.setItem(TERMINAL_STATE_KEY, JSON.stringify(payload))
+    } catch {
+      // Ignore storage quota/restrictions.
+    }
+  }, 250)
+}
 
 function loadAgentAutonomy(): AgentAutonomy {
   try {
@@ -502,6 +572,7 @@ interface AppState {
   terminalTabs: TerminalTab[]
   terminalActiveByRepo: Record<string, string>
   terminalLayoutByRepo: Record<string, TerminalLayoutNode | null>
+  terminalRestorePending: boolean
   conflictUndoStack: ConflictUndoEntry[]
   credentials: Credential[]
   ssh: SshInfo | null
@@ -723,6 +794,7 @@ interface AppState {
   ) => Promise<string | null>
   closeTerminal: (id: string) => Promise<void>
   closeRepoTerminals: (repoPath: string) => Promise<void>
+  restoreTerminals: () => Promise<void>
   setActiveTerminal: (repoPath: string, id: string) => void
   setTerminalLayout: (repoPath: string, layout: TerminalLayoutNode | null) => void
   updateTerminalLayout: (
@@ -938,6 +1010,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     terminalTabs: [],
     terminalActiveByRepo: {},
     terminalLayoutByRepo: {},
+    terminalRestorePending: Boolean(initialTerminalState?.tabs.length),
     conflictUndoStack: [],
     credentials: [],
     ssh: null,
@@ -2257,6 +2330,77 @@ export const useAppStore = create<AppState>()((set, get) => {
         return false
       } finally {
         setLoading('mutation', false)
+      }
+    },
+
+    restoreTerminals: async () => {
+      if (!get().terminalRestorePending) return
+      const saved = initialTerminalState
+      if (!saved || saved.tabs.length === 0) {
+        set({ terminalRestorePending: false })
+        return
+      }
+      setLoading('terminal', true)
+      try {
+        let live = new Map<string, { running: boolean }>()
+        try {
+          const available = await window.api.terminal.list()
+          live = new Map(available.map((info) => [info.id, { running: info.running }]))
+        } catch {
+          // Core may not be ready; recreate all sessions below.
+        }
+        const mapping = new Map<string, string>()
+        const restoredTabs: TerminalTab[] = []
+        for (const tab of saved.tabs) {
+          if (restoredTabs.length >= 16) break
+          const current = live.get(tab.id)
+          if (current?.running) {
+            mapping.set(tab.id, tab.id)
+            restoredTabs.push({ ...tab, running: true })
+            continue
+          }
+          try {
+            const info = await window.api.terminal.start({
+              cwd: tab.cwd || tab.repoPath,
+              cols: 100,
+              rows: 30,
+              shell: tab.shell || 'auto'
+            })
+            mapping.set(tab.id, info.id)
+            restoredTabs.push({
+              ...tab,
+              id: info.id,
+              shell: info.shell || tab.shell,
+              cwd: info.cwd || tab.cwd,
+              running: info.running !== false
+            })
+          } catch {
+            // Drop tabs whose shell/profile disappeared.
+          }
+        }
+        const layouts: Record<string, TerminalLayoutNode | null> = {}
+        for (const [repoPath, layout] of Object.entries(saved.layouts || {})) {
+          layouts[repoPath] = layout ? remapTerminalLayout(layout, mapping) : null
+        }
+        const activeByRepo: Record<string, string> = {}
+        for (const [repoPath, id] of Object.entries(saved.activeByRepo || {})) {
+          const mapped = mapping.get(id)
+          if (mapped && restoredTabs.some((tab) => tab.id === mapped)) {
+            activeByRepo[repoPath] = mapped
+          }
+        }
+        for (const tab of restoredTabs) {
+          if (!activeByRepo[tab.repoPath]) activeByRepo[tab.repoPath] = tab.id
+        }
+        set({
+          terminalTabs: restoredTabs,
+          terminalLayoutByRepo: layouts,
+          terminalActiveByRepo: activeByRepo,
+          terminalRestorePending: false
+        })
+      } finally {
+        setLoading('terminal', false)
+        set({ terminalRestorePending: false })
       }
     },
 
@@ -3797,4 +3941,20 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     }
   }
+})
+
+useAppStore.subscribe((state, previous) => {
+  if (state.terminalRestorePending) return
+  if (
+    state.terminalTabs === previous.terminalTabs &&
+    state.terminalActiveByRepo === previous.terminalActiveByRepo &&
+    state.terminalLayoutByRepo === previous.terminalLayoutByRepo
+  ) {
+    return
+  }
+  scheduleTerminalStatePersist(
+    state.terminalTabs,
+    state.terminalActiveByRepo,
+    state.terminalLayoutByRepo
+  )
 })

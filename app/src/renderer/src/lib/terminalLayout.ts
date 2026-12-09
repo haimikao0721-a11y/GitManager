@@ -58,6 +58,33 @@ export function collectTerminalLeafIds(node: TerminalLayoutNode): string[] {
   ]
 }
 
+/**
+ * Remap leaf tab ids after restoring sessions. Missing tabs are dropped and
+ * their split collapses into the remaining child.
+ */
+export function remapTerminalLayout(
+  node: TerminalLayoutNode,
+  mapping: Map<string, string>
+): TerminalLayoutNode | null {
+  if (node.type === 'leaf') {
+    const next = mapping.get(node.tabId)
+    return next ? { type: 'leaf', tabId: next } : null
+  }
+  const first = remapTerminalLayout(node.first, mapping)
+  const second = remapTerminalLayout(node.second, mapping)
+  if (!first && !second) return null
+  if (!first) return second
+  if (!second) return first
+  return {
+    type: 'split',
+    id: nextTerminalSplitId(),
+    direction: node.direction,
+    ratio: node.ratio,
+    first,
+    second
+  }
+}
+
 export function splitTerminalLeaf(
   node: TerminalLayoutNode,
   targetTabId: string,

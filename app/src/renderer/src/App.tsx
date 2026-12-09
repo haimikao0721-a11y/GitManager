@@ -150,6 +150,7 @@ export default function App() {
   const handleAgentTaskEvent = useAppStore((state) => state.handleAgentTaskEvent)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const refreshAgentTasks = useAppStore((state) => state.refreshAgentTasks)
+  const restoreTerminals = useAppStore((state) => state.restoreTerminals)
   const runInTerminal = useAppStore((state) => state.runInTerminal)
   const didAutoScan = useRef(false)
   const readySignaled = useRef(false)
@@ -204,6 +205,10 @@ export default function App() {
   useEffect(() => {
     void refreshAgentTasks()
   }, [refreshAgentTasks])
+
+  useEffect(() => {
+    if (config) void restoreTerminals()
+  }, [config, restoreTerminals])
 
   const hasRunningAgentTasks = agentTasks.some(
     (task) =>

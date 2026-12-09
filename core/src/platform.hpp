@@ -49,6 +49,9 @@ json ClipboardCaptureMedia(const std::string& dataDir);
 std::string SaveAttachmentFile(const std::string& dataDir, const std::string& bytes,
                                const std::string& ext, const std::string& originalName);
 
+// Writes unhandled-exception details to <dataDir>/logs/crash.log.
+void InstallCrashHandler(const std::string& dataDir);
+
 // Environment diagnostics helpers
 std::string ExpandHome(const std::string& path);
 bool RefreshProcessPathFromRegistry();

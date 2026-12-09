@@ -1534,6 +1534,34 @@ std::string SaveAttachmentFile(const std::string& dataDir, const std::string& by
     return PathToUtf8(ec ? dest : absolute);
 }
 
+void InstallCrashHandler(const std::string& dataDir) {
+    static std::string crashPath;
+    if (!dataDir.empty()) crashPath = dataDir + "\\logs\\crash.log";
+    static auto filter = [](EXCEPTION_POINTERS* info) -> LONG {
+        try {
+            if (!crashPath.empty()) {
+                EnsureDirectory(PathFromUtf8(crashPath).parent_path());
+                std::ofstream file(PathFromUtf8(crashPath), std::ios::app);
+                if (file) {
+                    const DWORD code = info && info->ExceptionRecord
+                                           ? info->ExceptionRecord->ExceptionCode
+                                           : 0;
+                    const void* address = info && info->ExceptionRecord
+                                              ? info->ExceptionRecord->ExceptionAddress
+                                              : nullptr;
+                    char detail[256]{};
+                    std::snprintf(detail, sizeof(detail), "code=0x%08lX address=%p",
+                                  static_cast<unsigned long>(code), address);
+                    file << IsoNow() << "  unhandled exception " << detail << "\n";
+                }
+            }
+        } catch (...) {
+        }
+        return EXCEPTION_EXECUTE_HANDLER;
+    };
+    SetUnhandledExceptionFilter(filter);
+}
+
 json ClipboardCaptureMedia(const std::string& dataDir) {
     if (!OpenClipboard(nullptr)) {
         throw std::runtime_error(UiText("无法打开剪切板。", "Failed to open clipboard."));

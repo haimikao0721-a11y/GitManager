@@ -95,6 +95,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE, LPSTR, int nCmdShow) {
         std::string dataDir = gs::Config::DataDir();
         if (!dataDir.empty()) {
             gs::EnsureDirectory(gs::PathFromUtf8(dataDir));
+            gs::InstallCrashHandler(dataDir);
             gs::WriteFileUtf8(gs::PathFromUtf8(dataDir) / L"runtime.json",
                               nlohmann::json{{"port", 0},
                                              {"pid", static_cast<long long>(GetCurrentProcessId())},
