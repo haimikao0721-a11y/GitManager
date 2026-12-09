@@ -75,8 +75,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [ ] P2-08 Cross-platform plan.
 - [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
   execution styles).
-- [~] P2-10 Tauri tray icon with show/quit; portable native tray, multi-window
-  and global hotkey remain open.
+- [~] Tauri tray has show/new-window/quit; portable WebView2 tray has
+  show/quit and close-to-tray. Native portable multi-window, autostart and
+  global hotkey remain open.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
 - [ ] P2-13 Installer/upgrade port handshake race.

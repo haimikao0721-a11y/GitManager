@@ -27,7 +27,9 @@ larger host work. They are not code-complete blockers for the portable build.
 - The Tauri installed build and the portable `GitNative.exe` WebView2 host both
   have a tray icon with Show/Quit; closing the portable window hides it to the
   tray.
-- Multi-window, autostart and global hotkey are not implemented yet.
+- The Tauri tray can open additional windows sharing the same core URL.
+- Native portable multi-window, autostart and global hotkey are not implemented
+  yet.
 
 ## Platform scope (P2-08)
 

@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -217,8 +217,10 @@ fn main() {
                 .min_inner_size(960.0, 600.0)
                 .build()?;
             let show = MenuItem::with_id(app, "show", "显示窗口 / Show", true, None::<&str>)?;
+            let new_window =
+                MenuItem::with_id(app, "new", "新窗口 / New Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 / Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &new_window, &quit])?;
             let mut tray_builder = TrayIconBuilder::with_id("main")
                 .menu(&menu)
                 .show_menu_on_left_click(false);
@@ -233,6 +235,24 @@ fn main() {
                             let _ = window.unminimize();
                             let _ = window.set_focus();
                         }
+                    }
+                    "new" => {
+                        let Some(main) = app.get_webview_window("main") else {
+                            return;
+                        };
+                        let Ok(url) = main.url() else {
+                            return;
+                        };
+                        static WINDOW_COUNTER: AtomicUsize = AtomicUsize::new(1);
+                        let label = format!(
+                            "gitmanager-window-{}",
+                            WINDOW_COUNTER.fetch_add(1, Ordering::Relaxed)
+                        );
+                        let _ = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+                            .title("Git管理器")
+                            .inner_size(1280.0, 820.0)
+                            .min_inner_size(960.0, 600.0)
+                            .build();
                     }
                     "quit" => app.exit(0),
                     _ => {}
