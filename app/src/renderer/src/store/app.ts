@@ -3,6 +3,7 @@ import { applyLanguage, normalizeLanguage, tStatic } from '@/lib/i18n'
 import type {
   Account,
   AgentAcpProbeResult,
+  AgentAttachment,
   AgentConfigOption,
   AgentCoordinatorRun,
   AgentExtension,
@@ -50,6 +51,11 @@ import {
   resolveBaseThemeSwitch
 } from '@/lib/appearance'
 import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
+import {
+  clearThreadSnapshot,
+  prepareFollowUpContext,
+  threadIdOf
+} from '@/lib/agentContext'
 import type { TerminalLayoutNode } from '@/lib/terminalLayout'
 
 type LoadingKey =
@@ -125,11 +131,30 @@ function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | nul
   window.api.setTheme(theme)
 }
 
+type RepoRefreshHistory = boolean | 'ifHeadChanged'
+type RepoRefreshScope = 'status' | 'bundle'
+
+interface RepoRefreshOptions {
+  history?: RepoRefreshHistory
+  force?: boolean
+  scope?: RepoRefreshScope
+}
+
+function mergeRefreshHistory(current: RepoRefreshHistory, next: RepoRefreshHistory): RepoRefreshHistory {
+  if (current === true || next === true) return true
+  if (current === 'ifHeadChanged' || next === 'ifHeadChanged') return 'ifHeadChanged'
+  return false
+}
+
+function mergeRefreshScope(current: RepoRefreshScope, next: RepoRefreshScope): RepoRefreshScope {
+  return current === 'bundle' || next === 'bundle' ? 'bundle' : 'status'
+}
+
 interface PendingMutation {
   method: string
   params: Record<string, unknown>
   successTitle: string
-  options: { history?: boolean; refreshInfo?: boolean }
+  options: { history?: boolean; refreshInfo?: boolean; scope?: RepoRefreshScope }
   path: string
 }
 
@@ -483,11 +508,16 @@ interface AppState {
     repoPath?: string
     filePath?: string
     selectedText?: string
+    attachments?: AgentAttachment[]
     mcpServers?: unknown[]
     configValues?: Record<string, string>
     displayPrompt?: string
+    parentId?: string
+    threadId?: string
+    autoApprove?: boolean
+    silent?: boolean
   }) => Promise<AgentTask | null>
-  followUpAgentTask: (parentId: string, prompt: string) => Promise<AgentTask | null>
+  followUpAgentTask: (parentId: string, prompt: string, attachments?: AgentAttachment[]) => Promise<AgentTask | null>
   runAgentPlan: (params: {
     name: string
     steps: Array<{ alias: string; prompt: string }>
@@ -509,7 +539,7 @@ interface AppState {
   cancelAgentCoordinator: () => void
   refreshAgentTasks: () => Promise<void>
   clearAgentSessionHistory: (repoPath?: string) => Promise<number>
-  respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled', optionId?: string) => Promise<void>
+  respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled' | 'auto', optionId?: string) => Promise<void>
   cancelAgentTask: (id: string) => Promise<void>
   handleAgentTaskEvent: (payload: { event: string; task: AgentTask }) => void
   recordAgentUsage: (task: AgentTask) => void
@@ -578,7 +608,7 @@ interface AppState {
   selectRepo: (path: string) => Promise<void>
   closeRepoTab: (path: string) => Promise<void>
   switchRepoTabByOffset: (delta: -1 | 1) => Promise<void>
-  refreshRepo: (options?: { history?: boolean | 'ifHeadChanged'; force?: boolean }) => Promise<void>
+  refreshRepo: (options?: RepoRefreshOptions) => Promise<void>
   refreshHistory: (filter?: string, options?: { full?: boolean }) => Promise<void>
   refreshReposLight: () => Promise<void>
   clearLockAndRetry: () => Promise<void>
@@ -734,7 +764,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     method: string,
     params: Record<string, unknown>,
     successTitle: string,
-    options: { history?: boolean; refreshInfo?: boolean } = {}
+    options: { history?: boolean; refreshInfo?: boolean; scope?: RepoRefreshScope } = {}
   ): Promise<boolean> => {
     const path = requireRepo()
     if (!path) return false
@@ -747,7 +777,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       await call(method, { path, ...params })
       if (get().selectedRepoPath !== path) return false
       get().toast('success', successTitle)
-      await get().refreshRepo({ history: options.history })
+      await get().refreshRepo({ history: options.history, scope: options.scope })
       if (options.refreshInfo !== false) await refreshSelectedInfo()
       return true
     } catch (error) {
@@ -1581,25 +1611,47 @@ export const useAppStore = create<AppState>()((set, get) => {
     refreshRepo: (() => {
       let inFlightPath = ''
       let inFlightPromise: Promise<void> | null = null
-      let pendingHistory: boolean | 'ifHeadChanged' = false
+      let fetchStarted = false
+      let pendingHistory: RepoRefreshHistory = false
+      let pendingScope: RepoRefreshScope = 'bundle'
+      let rerun: { history: RepoRefreshHistory; scope: RepoRefreshScope } | null = null
 
-      return async (options = {}) => {
+      return async (options: RepoRefreshOptions = {}) => {
         const path = get().selectedRepoPath
         if (!path) return
 
         const reqHistory = options.history ?? false
+        const reqScope: RepoRefreshScope = options.scope ?? 'bundle'
         if (inFlightPromise && inFlightPath === path && !options.force) {
-          if (reqHistory === true) pendingHistory = true
-          else if (reqHistory === 'ifHeadChanged' && pendingHistory === false) {
-            pendingHistory = 'ifHeadChanged'
+          if (!fetchStarted) {
+            pendingHistory = mergeRefreshHistory(pendingHistory, reqHistory)
+            pendingScope = mergeRefreshScope(pendingScope, reqScope)
+          } else {
+            rerun = {
+              history: mergeRefreshHistory(rerun?.history ?? false, reqHistory),
+              scope: mergeRefreshScope(rerun?.scope ?? 'status', reqScope)
+            }
           }
           return inFlightPromise
         }
 
+        let finish: () => void = () => {}
+        const run = new Promise<void>((resolve) => {
+          finish = resolve
+        })
         inFlightPath = path
         pendingHistory = reqHistory
-        const run = (async () => {
-          setLoading('repo', true)
+        pendingScope = reqScope
+        fetchStarted = false
+        rerun = null
+        inFlightPromise = run
+
+        void (async () => {
+          const scope = pendingScope
+          const historyOpt = pendingHistory
+          const quiet = scope === 'status'
+          fetchStarted = true
+          if (!quiet) setLoading('repo', true)
           try {
             const prevState = get()
             const sameRepo = prevState.selectedRepoPath === path
@@ -1607,26 +1659,35 @@ export const useAppStore = create<AppState>()((set, get) => {
             const prevBranch = sameRepo ? prevState.status?.branch ?? '' : ''
             const hasHistory = sameRepo && prevState.history !== null
 
-            const bundle = await call<{
-              status: RepoStatus
-              branches: { branches: Branch[] }
-              stashes: StashesResult
-              worktrees?: WorktreeInfo[]
-            }>('repo.workspaceBundle', { path })
-            if (get().selectedRepoPath !== path) return
-
-            const { status, branches: branchesResult, stashes: stashesResult, worktrees } = bundle
-            set((state) => ({
-              status,
-              branches: branchesResult.branches,
-              stashes: stashesResult.stashes,
-              worktrees: worktrees ?? [],
-              conflictUndoStack: status.operation ? state.conflictUndoStack : []
-            }))
+            let status: RepoStatus
+            if (scope === 'status') {
+              status = await call<RepoStatus>('repo.status', { path })
+              if (get().selectedRepoPath !== path) return
+              set((state) => ({
+                status,
+                conflictUndoStack: status.operation ? state.conflictUndoStack : []
+              }))
+            } else {
+              const bundle = await call<{
+                status: RepoStatus
+                branches: { branches: Branch[] }
+                stashes: StashesResult
+                worktrees?: WorktreeInfo[]
+              }>('repo.workspaceBundle', { path })
+              if (get().selectedRepoPath !== path) return
+              status = bundle.status
+              set((state) => ({
+                status,
+                branches: bundle.branches.branches,
+                stashes: bundle.stashes.stashes,
+                worktrees: bundle.worktrees ?? [],
+                conflictUndoStack: status.operation ? state.conflictUndoStack : []
+              }))
+            }
 
             const needHistory =
-              pendingHistory === true ||
-              (pendingHistory === 'ifHeadChanged' &&
+              historyOpt === true ||
+              (historyOpt === 'ifHeadChanged' &&
                 (!hasHistory ||
                   (status.headOid ?? '') !== prevHeadOid ||
                   status.branch !== prevBranch))
@@ -1634,16 +1695,23 @@ export const useAppStore = create<AppState>()((set, get) => {
           } catch (error) {
             if (get().selectedRepoPath === path) fail(error, tStatic('readRepoStatusFailed'))
           } finally {
-            if (get().selectedRepoPath === path) setLoading('repo', false)
+            if (!quiet && get().selectedRepoPath === path) setLoading('repo', false)
+            const next = rerun as { history: RepoRefreshHistory; scope: RepoRefreshScope } | null
+            rerun = null
             if (inFlightPath === path) {
               inFlightPromise = null
               inFlightPath = ''
+              fetchStarted = false
               pendingHistory = false
+              pendingScope = 'bundle'
+            }
+            finish()
+            if (next && get().selectedRepoPath === path) {
+              void get().refreshRepo({ history: next.history, scope: next.scope })
             }
           }
         })()
 
-        inFlightPromise = run
         return run
       }
     })(),
@@ -1747,7 +1815,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         set({ lockIssue: null, pendingMutation: null })
         await call(pending.method, { path: pending.path, ...pending.params })
         get().toast('success', pending.successTitle)
-        await get().refreshRepo({ history: pending.options.history })
+        await get().refreshRepo({ history: pending.options.history, scope: pending.options.scope })
         if (pending.options.refreshInfo !== false) await refreshSelectedInfo()
       } catch (error) {
         fail(error, tStatic('clearLockRetryFailed'))
@@ -2767,7 +2835,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
 
-    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, mcpServers, configValues, displayPrompt }) => {
+    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, attachments, mcpServers, configValues, displayPrompt, parentId, threadId, autoApprove, silent }) => {
       try {
         const res = await call<{ task: AgentTask }>('agent.task.start', {
           alias: aliasOrId,
@@ -2775,16 +2843,22 @@ export const useAppStore = create<AppState>()((set, get) => {
           repoPath: repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? '',
           filePath: filePath ?? '',
           selectedText: selectedText ?? '',
+          attachments: attachments ?? [],
           mcpServers: mcpServers ?? [],
           configValues: configValues ?? {},
-          displayPrompt: displayPrompt ?? ''
+          displayPrompt: displayPrompt ?? '',
+          parentId: parentId ?? '',
+          threadId: threadId ?? '',
+          autoApprove: autoApprove ?? false
         })
         set((state) => ({
           agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)],
           agentDispatchOpen: false
         }))
         persistAgentTaskHistory(get().agentTasks)
-        get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+        if (!silent) {
+          get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+        }
         return res.task
       } catch (error) {
         fail(error)
@@ -2792,18 +2866,50 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    followUpAgentTask: async (parentId, prompt) => {
+    followUpAgentTask: async (parentId, prompt, attachments) => {
+      const parent = get().agentTasks.find((task) => task.id === parentId)
+      if (!parent) {
+        get().toast('error', tStatic('agentTaskNotFound'))
+        return null
+      }
+      if (
+        parent.status === 'starting' ||
+        parent.status === 'running' ||
+        parent.status === 'waiting_permission'
+      ) {
+        get().toast('error', tStatic('agentTaskBusy'))
+        return null
+      }
+      if (!prompt.trim()) return null
       try {
-        const res = await call<{ task: AgentTask }>('agent.task.followUp', {
-          id: parentId,
-          prompt
+        const prep = prepareFollowUpContext({
+          allTasks: get().agentTasks,
+          parent,
+          prompt,
+          repoPath: parent.repoPath
         })
-        set((state) => ({
-          agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)]
-        }))
-        persistAgentTaskHistory(get().agentTasks)
-        get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
-        return res.task
+        const task = await get().startAgentTask({
+          aliasOrId: parent.alias,
+          prompt: prep.context,
+          repoPath: parent.repoPath,
+          filePath: parent.filePath,
+          attachments:
+            attachments && attachments.length > 0
+              ? attachments
+              : parent.attachments ?? [],
+          displayPrompt: prompt,
+          parentId: parent.id,
+          threadId: parent.threadId || parent.id,
+          autoApprove: parent.autoApprove ?? false,
+          silent: true
+        })
+        if (task) {
+          get().toast(
+            'info',
+            tStatic('agentTaskStartedToast', { alias: parent.alias })
+          )
+        }
+        return task
       } catch (error) {
         fail(error)
         return null
@@ -3513,6 +3619,11 @@ export const useAppStore = create<AppState>()((set, get) => {
           before.agentTasks.length -
           nextTasks.length +
           (before.agentFusionHistory.length - nextFusion.length)
+        const liveThreads = new Set(nextTasks.map((task) => threadIdOf(task)))
+        for (const task of before.agentTasks) {
+          const threadId = threadIdOf(task)
+          if (!liveThreads.has(threadId)) clearThreadSnapshot(threadId)
+        }
         set({
           agentTasks: nextTasks,
           agentFusionHistory: nextFusion

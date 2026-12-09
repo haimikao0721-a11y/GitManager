@@ -417,6 +417,438 @@ std::string ExtractTextContent(const json& content) {
     return {};
 }
 
+std::string AttachmentMimeType(const fs::path& path) {
+    static const std::map<std::string, std::string> kMimeByExt{
+        {".png", "image/png"}, {".jpg", "image/jpeg"}, {".jpeg", "image/jpeg"},
+        {".gif", "image/gif"}, {".webp", "image/webp"}, {".bmp", "image/bmp"},
+        {".svg", "image/svg+xml"}, {".avif", "image/avif"}, {".tif", "image/tiff"},
+        {".tiff", "image/tiff"}, {".ico", "image/x-icon"}, {".heic", "image/heic"},
+        {".mp3", "audio/mpeg"}, {".wav", "audio/wav"}, {".m4a", "audio/mp4"},
+        {".aac", "audio/aac"}, {".ogg", "audio/ogg"}, {".flac", "audio/flac"},
+        {".opus", "audio/opus"}, {".mp4", "video/mp4"}, {".webm", "video/webm"},
+        {".mov", "video/quicktime"}, {".m4v", "video/x-m4v"}, {".ogv", "video/ogg"},
+        {".avi", "video/x-msvideo"}, {".mkv", "video/x-matroska"},
+        {".pdf", "application/pdf"}, {".doc", "application/msword"},
+        {".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        {".xls", "application/vnd.ms-excel"},
+        {".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        {".ppt", "application/vnd.ms-powerpoint"},
+        {".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
+        {".txt", "text/plain"}, {".md", "text/markdown"}, {".csv", "text/csv"},
+        {".tsv", "text/tab-separated-values"}, {".json", "application/json"},
+        {".xml", "application/xml"}, {".html", "text/html"}, {".htm", "text/html"},
+        {".css", "text/css"}, {".js", "text/javascript"}, {".mjs", "text/javascript"},
+        {".ts", "text/typescript"}, {".tsx", "text/typescript"}, {".jsx", "text/javascript"},
+        {".yaml", "application/yaml"}, {".yml", "application/yaml"}, {".toml", "application/toml"},
+        {".ini", "text/plain"}, {".cfg", "text/plain"}, {".log", "text/plain"},
+        {".c", "text/x-c"}, {".h", "text/x-c"}, {".hpp", "text/x-c++"},
+        {".cc", "text/x-c++"}, {".cpp", "text/x-c++"}, {".py", "text/x-python"},
+        {".go", "text/x-go"}, {".rs", "text/x-rust"}, {".java", "text/x-java"},
+        {".sh", "text/x-shellscript"}, {".ps1", "text/x-powershell"},
+        {".bat", "text/plain"}, {".cmd", "text/plain"}, {".sql", "text/x-sql"},
+    };
+    std::string ext = ToLower(path.extension().string());
+    auto it = kMimeByExt.find(ext);
+    return it == kMimeByExt.end() ? "application/octet-stream" : it->second;
+}
+
+bool IsTextMimeType(const std::string& mime) {
+    return StartsWith(mime, "text/") || mime == "application/json" ||
+           mime == "application/xml" || mime == "application/yaml" ||
+           mime == "application/toml" || mime == "application/javascript" ||
+           mime == "application/x-javascript";
+}
+
+std::string AttachmentKind(const std::string& mime) {
+    if (StartsWith(mime, "image/")) return "image";
+    if (StartsWith(mime, "audio/")) return "audio";
+    if (StartsWith(mime, "video/")) return "video";
+    if (IsTextMimeType(mime)) return "text";
+    if (mime == "application/pdf" || StartsWith(mime, "application/vnd.openxmlformats-officedocument") ||
+        StartsWith(mime, "application/vnd.ms-") || mime == "application/msword") {
+        return "document";
+    }
+    return "file";
+}
+
+std::string PercentEncodePath(const std::string& utf8) {
+    static const char* kHex = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(utf8.size() * 3);
+    for (unsigned char c : utf8) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~' || c == '/' || c == ':') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0xF]);
+            out.push_back(kHex[c & 0xF]);
+        }
+    }
+    return out;
+}
+
+std::string FileUriForPath(const fs::path& path) {
+    std::error_code ec;
+    fs::path absolute = fs::absolute(path, ec);
+    if (ec) absolute = path;
+    std::string utf8 = PathToUtf8(absolute);
+    std::replace(utf8.begin(), utf8.end(), '\\', '/');
+    if (!utf8.empty() && utf8.front() != '/') utf8.insert(utf8.begin(), '/');
+    return "file://" + PercentEncodePath(utf8);
+}
+
+std::string ReadFileCapped(const fs::path& path, long long maxBytes);
+
+bool IsOpenXmlDocument(const fs::path& path) {
+    std::string ext = ToLower(path.extension().string());
+    return ext == ".docx" || ext == ".pptx" || ext == ".xlsx" ||
+           ext == ".docm" || ext == ".pptm" || ext == ".xlsm";
+}
+
+std::string DecodeXmlEntities(const std::string& input) {
+    std::string out;
+    out.reserve(input.size());
+    for (size_t i = 0; i < input.size(); ++i) {
+        if (input[i] != '&') {
+            out.push_back(input[i]);
+            continue;
+        }
+        size_t semi = input.find(';', i + 1);
+        if (semi == std::string::npos || semi - i > 10) {
+            out.push_back(input[i]);
+            continue;
+        }
+        std::string entity = input.substr(i + 1, semi - i - 1);
+        if (entity == "amp") out.push_back('&');
+        else if (entity == "lt") out.push_back('<');
+        else if (entity == "gt") out.push_back('>');
+        else if (entity == "quot") out.push_back('"');
+        else if (entity == "apos") out.push_back('\'');
+        else if (!entity.empty() && entity[0] == '#') {
+            char32_t code = 0;
+            bool ok = false;
+            try {
+                if (entity.size() > 2 && (entity[1] == 'x' || entity[1] == 'X')) {
+                    code = static_cast<char32_t>(std::stoul(entity.substr(2), nullptr, 16));
+                } else {
+                    code = static_cast<char32_t>(std::stoul(entity.substr(1), nullptr, 10));
+                }
+                ok = true;
+            } catch (...) {
+                ok = false;
+            }
+            if (!ok || code == 0) {
+                out.append(input, i, semi - i + 1);
+            } else if (code < 0x80) {
+                out.push_back(static_cast<char>(code));
+            } else if (code < 0x800) {
+                out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            } else if (code < 0x10000) {
+                out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            } else {
+                out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+                out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+                out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+            }
+        } else {
+            out.append(input, i, semi - i + 1);
+        }
+        i = semi;
+    }
+    return out;
+}
+
+std::string StripXmlMarkup(const std::string& xml) {
+    std::string withBreaks = xml;
+    auto replaceAll = [](std::string& text, const std::string& from, const std::string& to) {
+        size_t pos = 0;
+        while ((pos = text.find(from, pos)) != std::string::npos) {
+            text.replace(pos, from.size(), to);
+            pos += to.size();
+        }
+    };
+    replaceAll(withBreaks, "</w:p>", "\n");
+    replaceAll(withBreaks, "</a:p>", "\n");
+    replaceAll(withBreaks, "<w:br/>", "\n");
+    replaceAll(withBreaks, "<w:br />", "\n");
+    replaceAll(withBreaks, "<w:tab/>", "\t");
+    replaceAll(withBreaks, "<w:tab />", "\t");
+    replaceAll(withBreaks, "</row>", "\n");
+    replaceAll(withBreaks, "</si>", "\n");
+    replaceAll(withBreaks, "</c>", "\t");
+
+    std::string out;
+    out.reserve(withBreaks.size());
+    bool inTag = false;
+    for (char ch : withBreaks) {
+        if (ch == '<') {
+            inTag = true;
+            out.push_back(' ');
+            continue;
+        }
+        if (ch == '>') {
+            inTag = false;
+            continue;
+        }
+        if (!inTag) out.push_back(ch);
+    }
+    out = DecodeXmlEntities(out);
+    std::string cleaned;
+    cleaned.reserve(out.size());
+    bool lastSpace = false;
+    for (char ch : out) {
+        if (ch == '\r') continue;
+        if (ch == '\n') {
+            while (!cleaned.empty() && cleaned.back() == ' ') cleaned.pop_back();
+            if (cleaned.empty() || cleaned.back() != '\n') cleaned.push_back('\n');
+            lastSpace = false;
+            continue;
+        }
+        if (ch == ' ' || ch == '\t') {
+            if (lastSpace) continue;
+            lastSpace = true;
+            cleaned.push_back(ch);
+            continue;
+        }
+        lastSpace = false;
+        cleaned.push_back(ch);
+    }
+    return Trim(cleaned);
+}
+
+std::string ExtractOpenXmlText(const fs::path& path) {
+    if (!IsOpenXmlDocument(path)) return {};
+    wchar_t tempRoot[MAX_PATH] = {0};
+    DWORD tempLen = GetTempPathW(MAX_PATH, tempRoot);
+    if (tempLen == 0 || tempLen >= MAX_PATH) return {};
+    fs::path tempDir = fs::path(tempRoot) / (L"gitmgr_attach_" + Utf8ToWide(RandomId().substr(0, 10)));
+    std::error_code ec;
+    if (!EnsureDirectory(tempDir)) return {};
+
+    ProcessResult result = RunProcess(L"tar.exe", {L"-xf", path.wstring(), L"-C", tempDir.wstring()},
+                                      L"", 20000);
+    if (!result.launched || result.exitCode != 0) {
+        fs::remove_all(tempDir, ec);
+        return {};
+    }
+
+    std::string ext = ToLower(path.extension().string());
+    std::vector<fs::path> parts;
+    if (ext == ".docx" || ext == ".docm") {
+        fs::path doc = tempDir / L"word" / L"document.xml";
+        if (fs::exists(doc, ec)) parts.push_back(doc);
+    } else if (ext == ".pptx" || ext == ".pptm") {
+        fs::path dir = tempDir / L"ppt" / L"slides";
+        if (fs::exists(dir, ec)) {
+            for (const auto& entry : fs::directory_iterator(dir, ec)) {
+                std::string name = ToLower(PathToUtf8(entry.path().filename()));
+                if (StartsWith(name, "slide") && entry.path().extension() == L".xml") {
+                    parts.push_back(entry.path());
+                }
+            }
+            std::sort(parts.begin(), parts.end(), [](const fs::path& a, const fs::path& b) {
+                return PathToUtf8(a.filename()) < PathToUtf8(b.filename());
+            });
+        }
+    } else {
+        fs::path shared = tempDir / L"xl" / L"sharedStrings.xml";
+        if (fs::exists(shared, ec)) parts.push_back(shared);
+        fs::path sheets = tempDir / L"xl" / L"worksheets";
+        if (fs::exists(sheets, ec)) {
+            for (const auto& entry : fs::directory_iterator(sheets, ec)) {
+                std::string name = ToLower(PathToUtf8(entry.path().filename()));
+                if (StartsWith(name, "sheet") && entry.path().extension() == L".xml") {
+                    parts.push_back(entry.path());
+                }
+            }
+            std::sort(parts.begin(), parts.end(), [](const fs::path& a, const fs::path& b) {
+                return PathToUtf8(a.filename()) < PathToUtf8(b.filename());
+            });
+        }
+    }
+
+    std::string text;
+    for (const auto& part : parts) {
+        std::string xml = ReadFileCapped(part, 8LL * 1024 * 1024);
+        if (xml.empty()) continue;
+        std::string partText = StripXmlMarkup(xml);
+        if (partText.empty()) continue;
+        if (!text.empty()) text += "\n\n";
+        text += partText;
+        if (text.size() > 240000) break;
+    }
+    fs::remove_all(tempDir, ec);
+    if (text.size() > 240000) text.resize(240000);
+    return text;
+}
+
+std::string ReadFileCapped(const fs::path& path, long long maxBytes) {
+    std::error_code ec;
+    auto size = fs::file_size(path, ec);
+    if (ec || size <= 0 || static_cast<long long>(size) > maxBytes) return {};
+    return ReadFileUtf8(path);
+}
+
+json NormalizeAttachments(const json& input) {
+    json out = json::array();
+    if (!input.is_array()) return out;
+    for (const auto& item : input) {
+        std::string rawPath;
+        if (item.is_string()) {
+            rawPath = item.get<std::string>();
+        } else if (item.is_object()) {
+            rawPath = item.value("path", "");
+        }
+        rawPath = Trim(rawPath);
+        if (rawPath.empty()) continue;
+        fs::path path = PathFromUtf8(rawPath);
+        std::error_code ec;
+        if (!fs::exists(path, ec) || !fs::is_regular_file(path, ec)) continue;
+        fs::path absolute = fs::absolute(path, ec);
+        if (ec) absolute = path;
+        std::string name = PathToUtf8(absolute.filename());
+        if (name.empty()) name = absolute.filename().string();
+        std::string mime = AttachmentMimeType(absolute);
+        auto size = fs::file_size(absolute, ec);
+        out.push_back(json{
+            {"path", PathToUtf8(absolute)},
+            {"name", name},
+            {"mimeType", mime},
+            {"kind", AttachmentKind(mime)},
+            {"size", ec ? 0 : static_cast<long long>(size)},
+        });
+    }
+    return out;
+}
+
+json BuildAttachmentBlocks(const json& attachments, const json& promptCapabilities) {
+    json blocks = json::array();
+    if (!attachments.is_array() || attachments.empty()) return blocks;
+    json caps = promptCapabilities.is_object() ? promptCapabilities : json::object();
+    const bool imageOk = caps.value("image", false);
+    const bool audioOk = caps.value("audio", false);
+    const bool embeddedOk = caps.value("embeddedContext", false);
+    constexpr long long kMaxImageBytes = 20LL * 1024 * 1024;
+    constexpr long long kMaxAudioBytes = 25LL * 1024 * 1024;
+    constexpr long long kMaxEmbeddedBytes = 12LL * 1024 * 1024;
+    constexpr long long kMaxTextBytes = 512LL * 1024;
+
+    for (const auto& item : attachments) {
+        if (!item.is_object()) continue;
+        std::string pathUtf8 = item.value("path", "");
+        if (pathUtf8.empty()) continue;
+        fs::path path = PathFromUtf8(pathUtf8);
+        std::string name = item.value("name", "");
+        if (name.empty()) name = PathToUtf8(path.filename());
+        std::string mime = item.value("mimeType", "");
+        if (mime.empty()) mime = AttachmentMimeType(path);
+        std::string kind = item.value("kind", "");
+        if (kind.empty()) kind = AttachmentKind(mime);
+        long long size = item.value("size", 0LL);
+        std::string uri = FileUriForPath(path);
+
+        if (kind == "image" && imageOk) {
+            std::string bytes = ReadFileCapped(path, kMaxImageBytes);
+            if (!bytes.empty()) {
+                blocks.push_back(json{
+                    {"type", "image"},
+                    {"mimeType", mime},
+                    {"data", Base64Encode(std::vector<unsigned char>(bytes.begin(), bytes.end()))},
+                    {"uri", uri},
+                });
+                continue;
+            }
+        }
+        if (kind == "audio" && audioOk) {
+            std::string bytes = ReadFileCapped(path, kMaxAudioBytes);
+            if (!bytes.empty()) {
+                blocks.push_back(json{
+                    {"type", "audio"},
+                    {"mimeType", mime},
+                    {"data", Base64Encode(std::vector<unsigned char>(bytes.begin(), bytes.end()))},
+                });
+                continue;
+            }
+        }
+        if (kind == "document" && IsOpenXmlDocument(path)) {
+            std::string text = ExtractOpenXmlText(path);
+            if (!text.empty()) {
+                if (embeddedOk) {
+                    blocks.push_back(json{
+                        {"type", "resource"},
+                        {"resource", json{
+                            {"uri", uri},
+                            {"mimeType", "text/plain"},
+                            {"text", text},
+                        }},
+                    });
+                } else {
+                    blocks.push_back(json{
+                        {"type", "text"},
+                        {"text", "\n\n--- Extracted text from " + name + " (" + mime + ") ---\n" +
+                                     text + "\n--- end of " + name + " ---\n"},
+                    });
+                }
+                continue;
+            }
+        }
+        if (embeddedOk && (kind == "text" || kind == "document")) {
+            if (kind == "text") {
+                std::string text = ReadFileCapped(path, 2LL * 1024 * 1024);
+                if (!text.empty()) {
+                    blocks.push_back(json{
+                        {"type", "resource"},
+                        {"resource", json{
+                            {"uri", uri},
+                            {"mimeType", mime},
+                            {"text", text},
+                        }},
+                    });
+                    continue;
+                }
+            } else {
+                std::string bytes = ReadFileCapped(path, kMaxEmbeddedBytes);
+                if (!bytes.empty()) {
+                    blocks.push_back(json{
+                        {"type", "resource"},
+                        {"resource", json{
+                            {"uri", uri},
+                            {"mimeType", mime},
+                            {"blob", Base64Encode(std::vector<unsigned char>(bytes.begin(), bytes.end()))},
+                        }},
+                    });
+                    continue;
+                }
+            }
+        }
+        if (kind == "text") {
+            std::string text = ReadFileCapped(path, kMaxTextBytes);
+            if (!text.empty()) {
+                blocks.push_back(json{
+                    {"type", "text"},
+                    {"text", "\n\n--- Attached file: " + name + " (" + mime + ") ---\n" +
+                                 text + "\n--- end of " + name + " ---\n"},
+                });
+                continue;
+            }
+        }
+        json link{
+            {"type", "resource_link"},
+            {"uri", uri},
+            {"name", name.empty() ? pathUtf8 : name},
+        };
+        if (!mime.empty()) link["mimeType"] = mime;
+        if (size > 0) link["size"] = size;
+        blocks.push_back(link);
+    }
+    return blocks;
+}
+
 bool IsPathInsideRepo(const fs::path& repoRoot, const std::string& candidateUtf8, fs::path& resolvedOut) {
     if (repoRoot.empty() || candidateUtf8.empty()) return false;
     std::error_code ec;
@@ -708,11 +1140,14 @@ struct AgentTaskManager::TaskState {
     std::string stopReason;
     std::string error;
     json steps = json::array();
+    json attachments = json::array();
     json pendingPermission = nullptr;
     json usage = nullptr;
     bool permissionAnswered = false;
     std::string permissionOutcome = "cancelled";
     std::string permissionOptionId;
+    std::string autoPermissionOptionId;
+    std::atomic<bool> autoApprove{false};
     AgentExtension extension;
     std::string selectedText;
     std::atomic<bool> cancelRequested{false};
@@ -771,7 +1206,9 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"stopReason", task.stopReason},
         {"error", task.error},
         {"steps", task.steps},
+        {"attachments", task.attachments},
         {"pendingPermission", task.pendingPermission},
+        {"autoApprove", task.autoApprove.load()},
         {"usage", task.usage},
     };
 }
@@ -785,7 +1222,8 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                                  const std::string& prompt, const std::string& filePath,
                                  const std::string& selectedText, const std::string& parentId,
                                  const std::string& threadId, const std::string& displayPrompt,
-                                 const json& mcpServers, const json& configValuesOverride) {
+                                 const json& mcpServers, const json& configValuesOverride,
+                                 bool autoApprove, const json& attachments) {
     if (!ext.enabled) {
         throw std::runtime_error(UiText("扩展 @" + ext.alias + " 尚未启用，请先在「扩展」页手动登录并启用。",
                                         "Extension @" + ext.alias + " is disabled. Enable and log in from the Extensions page first."));
@@ -806,6 +1244,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->parentId = parentId;
     task->threadId = threadId;
     task->mcpServers = mcpServers;
+    task->autoApprove.store(autoApprove);
     task->extension = ext;
     if (configValuesOverride.is_object()) {
         for (auto it = configValuesOverride.begin(); it != configValuesOverride.end(); ++it) {
@@ -819,6 +1258,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->updatedAt = task->createdAt;
     task->startedTick = static_cast<long long>(GetTickCount64());
     task->selectedText = selectedText;
+    task->attachments = NormalizeAttachments(attachments);
 
     json snapshot;
     {
@@ -834,7 +1274,8 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     return snapshot;
 }
 
-json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::string& prompt) {
+json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::string& prompt,
+                                   const json& attachments) {
     std::shared_ptr<TaskState> parent;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -868,8 +1309,11 @@ json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::stri
         "Follow-up request:\n" + Trim(prompt);
 
     std::string threadId = parent->threadId.empty() ? parent->id : parent->threadId;
+    json nextAttachments = NormalizeAttachments(attachments);
+    if (nextAttachments.empty()) nextAttachments = parent->attachments;
     return StartTask(parent->extension, parent->repoPath, context, parent->filePath,
-                     parent->selectedText, parent->id, threadId, Trim(prompt));
+                     parent->selectedText, parent->id, threadId, Trim(prompt),
+                     json::array(), json::object(), parent->autoApprove.load(), nextAttachments);
 }
 
 json AgentTaskManager::ListTasks() const {
@@ -899,6 +1343,19 @@ bool AgentTaskManager::RespondPermission(const std::string& taskId, const std::s
         task = FindTaskLocked(taskId);
     }
     if (!task) return false;
+    if (outcome == "auto") {
+        task->autoApprove.store(true);
+        {
+            std::lock_guard<std::mutex> plock(task->permMutex);
+            if (!task->permissionAnswered && !task->autoPermissionOptionId.empty()) {
+                task->permissionOutcome = "selected";
+                task->permissionOptionId = task->autoPermissionOptionId;
+                task->permissionAnswered = true;
+            }
+        }
+        task->permCv.notify_all();
+        return true;
+    }
     {
         std::lock_guard<std::mutex> plock(task->permMutex);
         task->permissionOutcome = (outcome == "selected") ? "selected" : "cancelled";
@@ -1064,6 +1521,14 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
 
+    json promptCapabilities = json::object();
+    if (initRes.contains("agentCapabilities") && initRes["agentCapabilities"].is_object()) {
+        const json& agentCaps = initRes["agentCapabilities"];
+        if (agentCaps.contains("promptCapabilities") && agentCaps["promptCapabilities"].is_object()) {
+            promptCapabilities = agentCaps["promptCapabilities"];
+        }
+    }
+
     int nextRequestId = 2;
     std::string methodId = PickAuthMethodId(initRes.value("authMethods", json::array()));
     if (!methodId.empty()) {
@@ -1201,6 +1666,12 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         fullPrompt += "\nUser instruction:\n" + task->prompt;
     }
 
+    json promptBlocks = json::array();
+    promptBlocks.push_back(json{{"type", "text"}, {"text", fullPrompt}});
+    for (const auto& block : BuildAttachmentBlocks(task->attachments, promptCapabilities)) {
+        promptBlocks.push_back(block);
+    }
+
     int promptReqId = nextRequestId++;
     json promptReq{
         {"jsonrpc", "2.0"},
@@ -1208,7 +1679,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         {"method", "session/prompt"},
         {"params", {
             {"sessionId", sessionId},
-            {"prompt", json::array({json{{"type", "text"}, {"text", fullPrompt}}})}
+            {"prompt", promptBlocks}
         }}
     };
     if (!proc.WriteJsonLine(promptReq)) {
@@ -1341,7 +1812,8 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     firstAllowId = options[0].value("optionId", "");
                 }
 
-                if (task->extension.permissionMode == "auto" && !firstAllowId.empty()) {
+                if ((task->extension.permissionMode == "auto" || task->autoApprove.load()) &&
+                    !firstAllowId.empty()) {
                     proc.WriteJsonLine(json{
                         {"jsonrpc", "2.0"},
                         {"id", rpcId},
@@ -1352,11 +1824,29 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
                         permTitle = params["toolCall"].value("title", params["toolCall"].value("name", "Permission required"));
                     }
+                    bool autoAnswered = false;
                     {
                         std::lock_guard<std::mutex> plock(task->permMutex);
                         task->permissionAnswered = false;
                         task->permissionOutcome = "cancelled";
                         task->permissionOptionId.clear();
+                        task->autoPermissionOptionId = firstAllowId;
+                        if (task->autoApprove.load() && !firstAllowId.empty()) {
+                            task->permissionOutcome = "selected";
+                            task->permissionOptionId = firstAllowId;
+                            task->permissionAnswered = true;
+                            autoAnswered = true;
+                        }
+                    }
+                    if (autoAnswered) {
+                        // Auto-takeover was enabled between the initial check and
+                        // the wait setup; answer without emitting a popup.
+                        proc.WriteJsonLine(json{
+                            {"jsonrpc", "2.0"},
+                            {"id", rpcId},
+                            {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", firstAllowId}}}}}
+                        });
+                        continue;
                     }
                     updateAndEmit("permission_required", [&]() {
                         task->status = "waiting_permission";

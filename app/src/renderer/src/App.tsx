@@ -252,22 +252,25 @@ export default function App() {
     if (!config || !selectedRepoPath || !pageVisible) return
     let disposed = false
     let timer = 0
-    let pendingHistory = false
+    let pendingScope: 'status' | 'bundle' = 'status'
 
-    const scheduleRefresh = (needsHistory: boolean) => {
-      pendingHistory = pendingHistory || needsHistory
+    const scheduleRefresh = (scope: 'status' | 'bundle') => {
+      if (scope === 'bundle') pendingScope = 'bundle'
       window.clearTimeout(timer)
       timer = window.setTimeout(() => {
         if (disposed) return
         const state = useAppStore.getState()
         if (state.selectedRepoPath !== selectedRepoPath) return
         if (state.loading.mutation || state.loading.repo) {
-          scheduleRefresh(false)
+          scheduleRefresh('status')
           return
         }
-        const history = pendingHistory && state.activePage === 'workspace'
-        pendingHistory = false
-        void state.refreshRepo({ history })
+        const scopeNow = pendingScope
+        pendingScope = 'status'
+        void state.refreshRepo({
+          history: scopeNow === 'bundle' && state.activePage === 'workspace',
+          scope: scopeNow
+        })
       }, 160)
     }
 
@@ -277,7 +280,7 @@ export default function App() {
         if (disposed || event.path !== selectedRepoPath) return
         const isGitOrHead =
           event.kind === 'git' || event.kind === 'head' || event.headChanged
-        scheduleRefresh(isGitOrHead)
+        scheduleRefresh(isGitOrHead ? 'bundle' : 'status')
       },
       () => {
         // EventSource automatically retries transient disconnects.
@@ -392,11 +395,12 @@ export default function App() {
         consume()
         setActivePage('terminal')
       }
-      if ((event.ctrlKey || event.metaKey) && /^Digit[1-6]$/.test(event.code)) {
+      const pageDigit = event.code.match(/^(?:Digit|Numpad)([1-6])$/)
+      if ((event.ctrlKey || event.metaKey) && pageDigit) {
         consume()
         const target = (
           ['repos', 'workspace', 'accounts', 'theme', 'settings', 'terminal'] as const
-        )[Number(event.code.slice(-1)) - 1]
+        )[Number(pageDigit[1]) - 1]
         setActivePage(target)
       }
     }

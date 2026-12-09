@@ -36,6 +36,7 @@ json Dispatch(const std::string& method, const json& params);
 int SelfTest();
 
 std::string PickPath(bool folder, bool imageOnly = false);
+std::vector<std::string> PickPaths(bool imageOnly = false);
 bool ShellOpen(const std::string& target);
 bool ShellOpenLocalPathSafe(const std::string& targetRaw);
 bool ShellOpenExternalHttpUrl(const std::string& urlRaw);

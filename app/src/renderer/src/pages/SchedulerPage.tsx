@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import type { AgentExtension, AgentTask } from '@/types/api'
+import type { AgentAttachment, AgentExtension, AgentTask } from '@/types/api'
 import {
   AGENT_MODEL_STALE_MS,
   configOptionValue,
@@ -26,6 +26,7 @@ import {
   selectableConfigOptions
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
+import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
 import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Switch, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -355,6 +356,7 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
   const setActivePage = useAppStore((state) => state.setActivePage)
   const [followOpen, setFollowOpen] = useState(false)
   const [followText, setFollowText] = useState('')
+  const [followAttachments, setFollowAttachments] = useState<AgentAttachment[]>([])
   const [followBusy, setFollowBusy] = useState(false)
   const [retryBusy, setRetryBusy] = useState(false)
   const running =
@@ -368,10 +370,11 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
     if (!followText.trim() || followBusy) return
     setFollowBusy(true)
     try {
-      const next = await followUpAgentTask(task.id, followText)
+      const next = await followUpAgentTask(task.id, followText, followAttachments)
       if (next) {
         setFollowOpen(false)
         setFollowText('')
+        setFollowAttachments([])
       }
     } finally {
       setFollowBusy(false)
@@ -387,6 +390,7 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
         prompt: task.prompt,
         repoPath: task.repoPath,
         filePath: task.filePath,
+        attachments: task.attachments,
         configValues: task.configValues
       })
     } finally {
@@ -405,6 +409,12 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
               <Badge variant="muted">
                 <Layers className="mr-1 h-3 w-3" />
                 {en ? 'Follow-up' : '追问'}
+              </Badge>
+            ) : null}
+            {task.autoApprove ? (
+              <Badge variant="success">
+                <ShieldCheck className="mr-1 h-3 w-3" />
+                {en ? 'Auto-takeover' : '自动接管'}
               </Badge>
             ) : null}
             {model ? (
@@ -497,6 +507,18 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
             <Button size="sm" variant="ghost" onClick={() => void respondAgentPermission(task.id, 'cancelled')}>
               {en ? 'Cancel' : '取消'}
             </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              title={
+                en
+                  ? 'Approve the current and all future permission requests for this task'
+                  : '自动确认当前及该任务后续的权限请求'
+              }
+              onClick={() => void respondAgentPermission(task.id, 'auto')}
+            >
+              {en ? 'Auto-takeover' : '自动接管'}
+            </Button>
           </div>
         </div>
       ) : null}
@@ -534,6 +556,12 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
                 onChange={(event) => setFollowText(event.target.value)}
                 placeholder={en ? 'Ask a follow-up about this task…' : '继续追问这个任务…'}
                 className="text-xs"
+              />
+              <AgentAttachmentPicker
+                value={followAttachments}
+                onChange={setFollowAttachments}
+                disabled={followBusy}
+                compact
               />
               <div className="flex justify-end gap-1.5">
                 <Button size="sm" variant="ghost" onClick={() => setFollowOpen(false)}>

@@ -894,7 +894,7 @@ LRESULT NativeApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             InvalidateRect(hwnd_, nullptr, FALSE);
             return 0;
         case WM_APP_WATCHER_EVENT:
-            RefreshSelectedRepo(wParam != 0);
+            RefreshSelectedRepo(wParam != 0, lParam != 0);
             return 0;
         case WM_APP_TERM_DATA:
             if (activePage_ == PageId::Terminal) InvalidateRect(hwnd_, nullptr, FALSE);
@@ -969,7 +969,11 @@ void NativeApp::SwitchWatcherTo(const std::string& repoPath) {
             RepoChangeEvent ev{};
             if (w->WaitForEvent(seq, ev, 500)) {
                 seq = ev.seq;
-                if (hwnd_ && IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP_WATCHER_EVENT, ev.headChanged ? 1 : 0, 0);
+                if (hwnd_ && IsWindow(hwnd_)) {
+                    const bool headChanged = ev.headChanged;
+                    const bool statusOnly = !headChanged && ev.kind == "worktree";
+                    PostMessageW(hwnd_, WM_APP_WATCHER_EVENT, headChanged ? 1 : 0, statusOnly ? 1 : 0);
+                }
             }
         }
     });
@@ -1105,83 +1109,139 @@ void NativeApp::CloseRepoTab(const std::string& repoPath) {
     }
 }
 
-void NativeApp::RefreshSelectedRepo(bool includeHistory) {
+void NativeApp::ApplyWorkingTreeStatus(const json& st) {
+    status_ = st;
+    diffCache_.clear();
+    files_.clear();
+    if (st.contains("files") && st["files"].is_array()) {
+        for (const auto& f : st["files"]) files_.push_back(f);
+    }
+    if (files_.empty()) {
+        selectedFileIndex_ = -1;
+        diffModel_ = DiffModel{};
+        return;
+    }
+    if (selectedFileIndex_ < 0 || selectedFileIndex_ >= static_cast<int>(files_.size())) selectedFileIndex_ = 0;
+    const auto& f = files_[static_cast<size_t>(selectedFileIndex_)];
+    bool hasUnstaged = f.value("unstaged", false) || f.value("untracked", false);
+    bool hasStaged = f.value("staged", false);
+    if (diffModeStaged_ && !hasStaged && hasUnstaged) diffModeStaged_ = false;
+    if (!diffModeStaged_ && !hasUnstaged && hasStaged) diffModeStaged_ = true;
+    LoadDiffForSelectedFile();
+}
+
+void NativeApp::RefreshSelectedRepo(bool includeHistory, bool statusOnly) {
     if (selectedRepoIndex_ < 0 || selectedRepoIndex_ >= static_cast<int>(repos_.size())) return;
     std::string repoPath = repos_[static_cast<size_t>(selectedRepoIndex_)].value("path", "");
+
+    if (statusOnly) {
+        if (fullRefreshInFlight_) {
+            statusRefreshQueued_ = true;
+            return;
+        }
+        const uint64_t epoch = repoEpoch_.load();
+        const uint64_t statusGen = ++statusEpoch_;
+        DispatchTask([this, repoPath, epoch, statusGen]() -> std::function<void()> {
+            try {
+                auto t0 = std::chrono::steady_clock::now();
+                json st = RepoStatusJson(repoPath);
+                auto t1 = std::chrono::steady_clock::now();
+                double syncMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+                return [this, repoPath, epoch, statusGen, st = std::move(st), syncMs]() {
+                    if (epoch != repoEpoch_.load() || statusGen != statusEpoch_) return;
+                    if (!CurrentRepo() || CurrentRepo()->value("path", "") != repoPath) return;
+                    lastSyncMs_ = syncMs;
+                    ApplyWorkingTreeStatus(st);
+                };
+            } catch (const std::exception& exc) {
+                std::wstring msg = Utf8ToWide(exc.what());
+                return [this, msg]() { ShowToast(msg, true); };
+            }
+        });
+        return;
+    }
+
     Config cfg = config_;
+    fullRefreshInFlight_ = true;
+    statusRefreshQueued_ = false;
     uint64_t epoch = ++repoEpoch_;
     std::string prevHistoryKey = lastHistoryKey_;
     busy_ = true;
 
     DispatchTask([this, repoPath, cfg, includeHistory, epoch, prevHistoryKey]() -> std::function<void()> {
-        auto t0 = std::chrono::steady_clock::now();
-        auto fInfo = std::async(std::launch::async, [&]() { return RepoInfoJson(repoPath, cfg, false); });
-        auto fStatus = std::async(std::launch::async, [&]() { return RepoStatusJson(repoPath); });
-        auto fWts = std::async(std::launch::async, [&]() { return RepoWorktreesJson(repoPath); });
-        auto fBranches = std::async(std::launch::async, [&]() { return RepoBranchesJson(repoPath); });
-        auto fStashes = std::async(std::launch::async, [&]() { return RepoStashesJson(repoPath); });
+        try {
+            auto t0 = std::chrono::steady_clock::now();
+            auto fInfo = std::async(std::launch::async, [&]() { return RepoInfoJson(repoPath, cfg, false); });
+            auto fStatus = std::async(std::launch::async, [&]() { return RepoStatusJson(repoPath); });
+            auto fWts = std::async(std::launch::async, [&]() { return RepoWorktreesJson(repoPath); });
+            auto fBranches = std::async(std::launch::async, [&]() { return RepoBranchesJson(repoPath); });
+            auto fStashes = std::async(std::launch::async, [&]() { return RepoStashesJson(repoPath); });
 
-        json info = fInfo.get();
-        json st = fStatus.get();
-        json wts = fWts.get();
-        json br = fBranches.get();
-        json sth = fStashes.get();
-        auto t1 = std::chrono::steady_clock::now();
-        double syncMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+            json info = fInfo.get();
+            json st = fStatus.get();
+            json wts = fWts.get();
+            json br = fBranches.get();
+            json sth = fStashes.get();
+            auto t1 = std::chrono::steady_clock::now();
+            double syncMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
-        std::string headKey = repoPath + "|" + info.value("lastCommitHash", "") + "|" + info.value("branch", "");
-        if (includeHistory && headKey != prevHistoryKey) {
-            DispatchTask([this, repoPath, epoch, headKey, lim = cfg.settings.historyLimit]() -> std::function<void()> {
-                json hist = RepoHistoryJson(repoPath, "all", std::min(lim, 250));
-                return [this, repoPath, epoch, headKey, hist = std::move(hist)]() {
-                    if (epoch != repoEpoch_.load() || !CurrentRepo() || CurrentRepo()->value("path", "") != repoPath) return;
-                    if (hist.contains("rows") && hist["rows"].is_array()) {
-                        historyRows_.clear();
-                        for (const auto& r : hist["rows"]) historyRows_.push_back(r);
-                        lastHistoryKey_ = headKey;
-                    }
-                };
-            });
+            std::string headKey = repoPath + "|" + info.value("lastCommitHash", "") + "|" + info.value("branch", "");
+            if (includeHistory && headKey != prevHistoryKey) {
+                DispatchTask([this, repoPath, epoch, headKey, lim = cfg.settings.historyLimit]() -> std::function<void()> {
+                    json hist = RepoHistoryJson(repoPath, "all", std::min(lim, 250));
+                    return [this, repoPath, epoch, headKey, hist = std::move(hist)]() {
+                        if (epoch != repoEpoch_.load() || !CurrentRepo() || CurrentRepo()->value("path", "") != repoPath) return;
+                        if (hist.contains("rows") && hist["rows"].is_array()) {
+                            historyRows_.clear();
+                            for (const auto& r : hist["rows"]) historyRows_.push_back(r);
+                            lastHistoryKey_ = headKey;
+                        }
+                    };
+                });
+            }
+
+            return [this, repoPath, epoch, info, st = std::move(st), wts = std::move(wts), br = std::move(br), sth = std::move(sth), syncMs]() {
+                if (epoch != repoEpoch_.load()) return;
+                fullRefreshInFlight_ = false;
+                busy_ = false;
+                if (!CurrentRepo() || CurrentRepo()->value("path", "") != repoPath) {
+                    statusRefreshQueued_ = false;
+                    return;
+                }
+                lastSyncMs_ = syncMs;
+                repos_[static_cast<size_t>(selectedRepoIndex_)] = info;
+                ApplyWorkingTreeStatus(st);
+                worktrees_.clear();
+                if (wts.contains("worktrees") && wts["worktrees"].is_array()) {
+                    for (const auto& w : wts["worktrees"]) worktrees_.push_back(w);
+                }
+                branches_.clear();
+                if (br.contains("branches") && br["branches"].is_array()) {
+                    for (const auto& b : br["branches"]) branches_.push_back(b);
+                }
+                stashes_.clear();
+                if (sth.contains("stashes") && sth["stashes"].is_array()) {
+                    for (const auto& s : sth["stashes"]) stashes_.push_back(s);
+                }
+                const bool queued = statusRefreshQueued_;
+                statusRefreshQueued_ = false;
+                if (queued) RefreshSelectedRepo(false, true);
+            };
+        } catch (const std::exception& exc) {
+            std::wstring msg = Utf8ToWide(exc.what());
+            return [this, msg, epoch]() {
+                if (epoch != repoEpoch_.load()) {
+                    ShowToast(msg, true);
+                    return;
+                }
+                fullRefreshInFlight_ = false;
+                busy_ = false;
+                const bool queued = statusRefreshQueued_;
+                statusRefreshQueued_ = false;
+                ShowToast(msg, true);
+                if (queued) RefreshSelectedRepo(false, true);
+            };
         }
-
-        return [this, repoPath, epoch, info, st, wts, br, sth, syncMs]() {
-            if (epoch != repoEpoch_.load() || !CurrentRepo() || CurrentRepo()->value("path", "") != repoPath) return;
-            busy_ = false;
-            lastSyncMs_ = syncMs;
-            repos_[static_cast<size_t>(selectedRepoIndex_)] = info;
-            status_ = st;
-            diffCache_.clear();
-
-            files_.clear();
-            if (st.contains("files") && st["files"].is_array()) {
-                for (const auto& f : st["files"]) files_.push_back(f);
-            }
-            worktrees_.clear();
-            if (wts.contains("worktrees") && wts["worktrees"].is_array()) {
-                for (const auto& w : wts["worktrees"]) worktrees_.push_back(w);
-            }
-            branches_.clear();
-            if (br.contains("branches") && br["branches"].is_array()) {
-                for (const auto& b : br["branches"]) branches_.push_back(b);
-            }
-            stashes_.clear();
-            if (sth.contains("stashes") && sth["stashes"].is_array()) {
-                for (const auto& s : sth["stashes"]) stashes_.push_back(s);
-            }
-
-            if (files_.empty()) {
-                selectedFileIndex_ = -1;
-                diffModel_ = DiffModel{};
-            } else {
-                if (selectedFileIndex_ < 0 || selectedFileIndex_ >= static_cast<int>(files_.size())) selectedFileIndex_ = 0;
-                const auto& f = files_[static_cast<size_t>(selectedFileIndex_)];
-                bool hasUnstaged = f.value("unstaged", false) || f.value("untracked", false);
-                bool hasStaged = f.value("staged", false);
-                if (diffModeStaged_ && !hasStaged && hasUnstaged) diffModeStaged_ = false;
-                if (!diffModeStaged_ && !hasUnstaged && hasStaged) diffModeStaged_ = true;
-                LoadDiffForSelectedFile();
-            }
-        };
     });
 }
 

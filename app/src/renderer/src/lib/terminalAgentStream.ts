@@ -171,6 +171,7 @@ export function attachTerminalAgentStream(
           })}${RESET}\r\n`
         )
       }
+      write(`${DIM}  ${tStatic('terminalAgentPermissionHint')}${RESET}\r\n`)
     }
   }
 

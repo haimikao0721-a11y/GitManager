@@ -1385,6 +1385,9 @@ json Dispatch(const std::string& method, const json& params) {
                                     params["configValues"].is_object()
                                 ? params["configValues"]
                                 : json::object();
+        json attachments = params.contains("attachments") && params["attachments"].is_array()
+                               ? params["attachments"]
+                               : json::array();
         if (!repoPath.empty()) {
             fs::path rp = PathFromUtf8(repoPath);
             std::error_code ec;
@@ -1394,9 +1397,12 @@ json Dispatch(const std::string& method, const json& params) {
         }
         for (const auto& ext : snapshot.agentExtensions) {
             if (IEquals(ext.id, idOrAlias) || IEquals(ext.alias, idOrAlias)) {
+                std::string parentId = S(params, "parentId");
+                std::string threadId = S(params, "threadId");
+                bool autoApprove = B(params, "autoApprove", false);
                 json task = AgentTaskManager::Instance().StartTask(
-                    ext, repoPath, prompt, filePath, selectedText, "", "", displayPrompt,
-                    mcpServers, configValues);
+                    ext, repoPath, prompt, filePath, selectedText, parentId, threadId, displayPrompt,
+                    mcpServers, configValues, autoApprove, attachments);
                 return json{{"task", task}};
             }
         }
@@ -1413,7 +1419,10 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.task.followUp") {
         std::string parentId = S(params, "id", S(params, "parentId"));
         std::string prompt = S(params, "prompt");
-        return json{{"task", AgentTaskManager::Instance().FollowUpTask(parentId, prompt)}};
+        json attachments = params.contains("attachments") && params["attachments"].is_array()
+                               ? params["attachments"]
+                               : json::array();
+        return json{{"task", AgentTaskManager::Instance().FollowUpTask(parentId, prompt, attachments)}};
     }
     if (method == "agent.task.get") {
         std::string id = S(params, "id");
@@ -1612,6 +1621,61 @@ std::string PickPath(bool folder, bool imageOnly) {
                     CoTaskMemFree(value);
                 }
                 item->Release();
+            }
+        }
+        dialog->Release();
+    }
+
+    if (initialized) CoUninitialize();
+    return result;
+}
+
+std::vector<std::string> PickPaths(bool imageOnly) {
+    HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    bool initialized = SUCCEEDED(init);
+
+    std::vector<std::string> result;
+    IFileOpenDialog* dialog = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                  IID_IFileOpenDialog, reinterpret_cast<void**>(&dialog));
+    if (SUCCEEDED(hr) && dialog) {
+        DWORD options = 0;
+        dialog->GetOptions(&options);
+        options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST |
+                   FOS_ALLOWMULTISELECT;
+        dialog->SetOptions(options);
+        if (imageOnly) {
+            static const COMDLG_FILTERSPEC kImageFiltersZh[] = {
+                {L"图片 (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg"},
+                {L"所有文件 (*.*)", L"*.*"},
+            };
+            static const COMDLG_FILTERSPEC kImageFiltersEn[] = {
+                {L"Images (*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg)",
+                 L"*.png;*.jpg;*.jpeg;*.webp;*.avif;*.gif;*.bmp;*.svg"},
+                {L"All Files (*.*)", L"*.*"},
+            };
+            dialog->SetFileTypes(2, IsEnglishUi() ? kImageFiltersEn : kImageFiltersZh);
+            dialog->SetFileTypeIndex(1);
+        }
+
+        hr = dialog->Show(GetForegroundWindow());
+        if (SUCCEEDED(hr)) {
+            IShellItemArray* items = nullptr;
+            if (SUCCEEDED(dialog->GetResults(&items)) && items) {
+                DWORD count = 0;
+                items->GetCount(&count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* item = nullptr;
+                    if (FAILED(items->GetItemAt(i, &item)) || !item) continue;
+                    PWSTR value = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &value)) && value) {
+                        result.push_back(WideToUtf8(value));
+                        CoTaskMemFree(value);
+                    }
+                    item->Release();
+                }
+                items->Release();
             }
         }
         dialog->Release();

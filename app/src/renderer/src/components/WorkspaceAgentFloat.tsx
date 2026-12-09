@@ -18,6 +18,8 @@ import {
   selectableConfigOptions
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
+import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import type { AgentAttachment } from '@/types/api'
 import { Badge, Button, Kbd, Spinner, Switch, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -49,6 +51,7 @@ export function WorkspaceAgentFloat() {
   const [prompt, setPrompt] = useState('')
   const [attachCommit, setAttachCommit] = useState(true)
   const [attachFile, setAttachFile] = useState(true)
+  const [attachments, setAttachments] = useState<AgentAttachment[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [taskConfig, setTaskConfig] = useState<Record<string, string>>({})
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -153,10 +156,12 @@ export function WorkspaceAgentFloat() {
         prompt: fullPrompt,
         repoPath: selectedRepoPath,
         filePath: attachFile && selectedWorkFile?.path ? selectedWorkFile.path : '',
+        attachments,
         configValues: taskConfig
       })
       if (task) {
         setPrompt('')
+        setAttachments([])
         setAgentDrawerOpen(true)
       }
     } finally {
@@ -351,6 +356,12 @@ export function WorkspaceAgentFloat() {
                   void handleSend()
                 }
               }}
+            />
+
+            <AgentAttachmentPicker
+              value={attachments}
+              onChange={setAttachments}
+              disabled={submitting}
             />
 
             <div className="flex items-center justify-between gap-2">

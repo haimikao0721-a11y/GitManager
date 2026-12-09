@@ -1,6 +1,48 @@
 /** Match `@alias rest…` only at the start of a shell line. */
 const AT_LINE = /^@([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/
 
+/**
+ * Approximate the number of terminal cells a code point occupies. Locally
+ * echoed input (agent / slash capture) must erase the full width on
+ * backspace; otherwise deleting a CJK glyph leaves a stray space behind.
+ */
+function codePointWidth(ch: string): number {
+  const code = ch.codePointAt(0) ?? 0
+  if (code === 0) return 0
+  if (
+    (code >= 0x0300 && code <= 0x036f) ||
+    (code >= 0x200b && code <= 0x200f) ||
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    code === 0x200d
+  ) {
+    return 0
+  }
+  if (
+    (code >= 0x1100 && code <= 0x115f) ||
+    code === 0x2329 ||
+    code === 0x232a ||
+    (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe10 && code <= 0xfe19) ||
+    (code >= 0xfe30 && code <= 0xfe6f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1faff) ||
+    (code >= 0x20000 && code <= 0x3fffd)
+  ) {
+    return 2
+  }
+  return 1
+}
+
+function eraseLastCaptured(buffer: string): { buffer: string; erased: string } {
+  if (buffer.length === 0) return { buffer, erased: '' }
+  const chars = Array.from(buffer)
+  const erased = chars.pop() ?? ''
+  return { buffer: chars.join(''), erased }
+}
+
 export function matchAgentAtLine(
   line: string
 ): { alias: string; prompt: string } | null {
@@ -179,8 +221,12 @@ export function createTerminalAtRouter(options: {
       if (ch === '\x7f' || ch === '\b') {
         if (capturing) {
           if (buffer.length > 0) {
-            buffer = buffer.slice(0, -1)
-            options.echoLocal('\b \b')
+            const { buffer: nextBuffer, erased } = eraseLastCaptured(buffer)
+            buffer = nextBuffer
+            const width = Math.max(1, codePointWidth(erased))
+            options.echoLocal(
+              `${'\b'.repeat(width)}${' '.repeat(width)}${'\b'.repeat(width)}`
+            )
             if (buffer.length === 0) {
               capturing = false
             }

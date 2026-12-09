@@ -179,12 +179,14 @@ Content-Type: application/json
 | `extensions.delete` | `{id}` | 删除自定义扩展 |
 | `extensions.probeAcp` | `{id\|alias, cwd?}` | ACP `initialize`/`authenticate` 探测 |
 | `extensions.models` | `{id\|alias, cwd?}` | 拉取 `session/new` 的 `configOptions`（模型等） |
-| `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, configValues?}` | 新建后台 ACP 任务 |
-| `agent.task.followUp` | `{parentId, prompt}` | 在同线程追问 |
+| `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, attachments?, configValues?}` | 新建后台 ACP 任务 |
+| `agent.task.followUp` | `{parentId, prompt, attachments?}` | 在同线程追问（未传附件时继承上一轮） |
 | `agent.task.list` | – | `{tasks}` |
 | `agent.task.get` | `{id}` | 单个任务快照 |
 | `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission` |
 | `agent.task.cancel` | `{id}` | 取消任务 |
+
+`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
 
 任务状态：`queued` / `running` / `waiting_permission` / `completed` / `failed` / `cancelled`。桌面 GUI（Cursor Desktop 等）请用 `POST /app/openEditor`，不要当作 ACP 会话。
 

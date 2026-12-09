@@ -182,6 +182,16 @@ export interface AgentPermissionOption {
   kind: string
 }
 
+export type AgentAttachmentKind = 'image' | 'audio' | 'video' | 'document' | 'text' | 'file'
+
+export interface AgentAttachment {
+  path: string
+  name?: string
+  mimeType?: string
+  kind?: AgentAttachmentKind
+  size?: number
+}
+
 export interface AgentTask {
   id: string
   alias: string
@@ -199,10 +209,12 @@ export interface AgentTask {
   stopReason: string
   error: string
   steps: AgentTaskStep[]
+  attachments?: AgentAttachment[]
   pendingPermission: {
     title: string
     options: AgentPermissionOption[]
   } | null
+  autoApprove?: boolean
   parentId?: string
   threadId?: string
   configValues?: Record<string, string>

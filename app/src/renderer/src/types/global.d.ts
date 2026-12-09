@@ -17,6 +17,10 @@ export interface ElectronApi {
     filters?: Array<{ name: string; extensions: string[] }>,
     imageOnly?: boolean
   ): Promise<string | null>
+  pickFiles(
+    filters?: Array<{ name: string; extensions: string[] }>,
+    imageOnly?: boolean
+  ): Promise<string[]>
   uploadBackground(file: File): Promise<{ config: unknown; fileName: string }>
   uploadTerminalBackground(file: File): Promise<{ config: unknown; fileName: string }>
   resolveBackgroundUrl(url: string): Promise<ResolvedBackgroundMedia>

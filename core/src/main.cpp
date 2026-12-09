@@ -478,6 +478,16 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         }
         JsonReply(res, json{{"path", PickPath(false, imageOnly)}});
     });
+    server.Post("/dialog/files", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, true)) return;
+        bool imageOnly = false;
+        try {
+            json body = ParseBody(req);
+            imageOnly = body.value("imageOnly", false);
+        } catch (...) {
+        }
+        JsonReply(res, json{{"paths", PickPaths(imageOnly)}});
+    });
     server.Post("/app/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
         try {

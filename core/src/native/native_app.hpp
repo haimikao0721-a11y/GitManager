@@ -273,7 +273,8 @@ private:
     void SelectRepo(const std::string& repoPath);
     void SelectRepoIndex(int index);
     void CloseRepoTab(const std::string& repoPath);
-    void RefreshSelectedRepo(bool includeHistory = true);
+    void RefreshSelectedRepo(bool includeHistory = true, bool statusOnly = false);
+    void ApplyWorkingTreeStatus(const json& status);
     void LoadDiffForSelectedFile();
     void LoadCommitDetails(const std::string& hash);
     void LoadCommitFileDiff(const std::string& hash, const std::string& file);
@@ -443,6 +444,9 @@ private:
     std::vector<json> historyRows_;
     std::string lastHistoryKey_;
     std::atomic<uint64_t> repoEpoch_{0};
+    bool fullRefreshInFlight_ = false;
+    bool statusRefreshQueued_ = false;
+    uint64_t statusEpoch_ = 0;
     std::atomic<uint64_t> diffEpoch_{0};
 
     // Accounts / Repos / Settings / Env / Theme Page Draft State

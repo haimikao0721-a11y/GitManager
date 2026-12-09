@@ -21,6 +21,8 @@ import {
   selectableConfigOptions
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
+import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import type { AgentAttachment } from '@/types/api'
 import { Badge, Button, Card, Dialog, Kbd, Spinner, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -55,10 +57,12 @@ export function AgentDispatchPanel() {
 
   const [input, setInput] = useState('')
   const [attachFile, setAttachFile] = useState(true)
+  const [attachments, setAttachments] = useState<AgentAttachment[]>([])
   const [submitting, setSubmitting] = useState(false)
   const [dispatchConfig, setDispatchConfig] = useState<Record<string, string>>({})
   const [followUpTaskId, setFollowUpTaskId] = useState('')
   const [followUpText, setFollowUpText] = useState('')
+  const [followUpAttachments, setFollowUpAttachments] = useState<AgentAttachment[]>([])
   const [followUpBusy, setFollowUpBusy] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
 
@@ -128,10 +132,12 @@ export function AgentDispatchPanel() {
         prompt: parsed.prompt,
         repoPath: selectedRepoPath,
         filePath: attachFile && selectedWorkFile?.path ? selectedWorkFile.path : '',
+        attachments,
         configValues: dispatchConfig
       })
       if (task) {
         setInput('')
+        setAttachments([])
         setAgentDrawerOpen(true)
       }
     } finally {
@@ -143,10 +149,11 @@ export function AgentDispatchPanel() {
     if (!followUpText.trim() || followUpBusy) return
     setFollowUpBusy(true)
     try {
-      const task = await followUpAgentTask(taskId, followUpText)
+      const task = await followUpAgentTask(taskId, followUpText, followUpAttachments)
       if (task) {
         setFollowUpTaskId('')
         setFollowUpText('')
+        setFollowUpAttachments([])
       }
     } finally {
       setFollowUpBusy(false)
@@ -291,6 +298,12 @@ export function AgentDispatchPanel() {
                 className="code-font text-xs"
               />
 
+              <AgentAttachmentPicker
+                value={attachments}
+                onChange={setAttachments}
+                disabled={submitting}
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3 text-[11px] text-[var(--muted)]">
                   {selectedWorkFile?.path ? (
@@ -405,6 +418,12 @@ export function AgentDispatchPanel() {
                               执行中
                             </Badge>
                           )}
+                          {task.autoApprove ? (
+                            <Badge variant="success">
+                              <ShieldCheck className="mr-1 h-3 w-3" />
+                              {t('agentPermissionAutoTakeoverShort')}
+                            </Badge>
+                          ) : null}
                           {task.configValues?.model ? (
                             <span
                               className="code-font min-w-0 truncate text-[10px] text-[var(--faint)]"
@@ -484,6 +503,14 @@ export function AgentDispatchPanel() {
                           >
                             {t('cancel')}
                           </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            title={t('agentPermissionAutoTakeover')}
+                            onClick={() => void respondAgentPermission(task.id, 'auto')}
+                          >
+                            {t('agentPermissionAutoTakeoverShort')}
+                          </Button>
                         </div>
                       </div>
                     ) : null}
@@ -522,6 +549,12 @@ export function AgentDispatchPanel() {
                               placeholder={t('agentFollowUpPlaceholder')}
                               className="text-xs"
                             />
+                            <AgentAttachmentPicker
+                              value={followUpAttachments}
+                              onChange={setFollowUpAttachments}
+                              disabled={followUpBusy}
+                              compact
+                            />
                             <div className="flex items-center justify-end gap-1.5">
                               <Button
                                 size="sm"
@@ -529,6 +562,7 @@ export function AgentDispatchPanel() {
                                 onClick={() => {
                                   setFollowUpTaskId('')
                                   setFollowUpText('')
+                                  setFollowUpAttachments([])
                                 }}
                               >
                                 {t('cancel')}
@@ -557,6 +591,7 @@ export function AgentDispatchPanel() {
                               onClick={() => {
                                 setFollowUpTaskId(task.id)
                                 setFollowUpText('')
+                                setFollowUpAttachments([])
                               }}
                             >
                               {t('agentFollowUpBtn')}

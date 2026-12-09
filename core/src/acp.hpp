@@ -28,8 +28,11 @@ public:
                    const std::string& parentId = {}, const std::string& threadId = {},
                    const std::string& displayPrompt = {},
                    const json& mcpServers = json::array(),
-                   const json& configValuesOverride = json::object());
-    json FollowUpTask(const std::string& parentId, const std::string& prompt);
+                   const json& configValuesOverride = json::object(),
+                   bool autoApprove = false,
+                   const json& attachments = json::array());
+    json FollowUpTask(const std::string& parentId, const std::string& prompt,
+                      const json& attachments = json::array());
     json ListTasks() const;
     json GetTask(const std::string& id) const;
     bool RespondPermission(const std::string& taskId, const std::string& outcome,

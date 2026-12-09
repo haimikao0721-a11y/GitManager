@@ -80,6 +80,10 @@ function createHttpApi(): ElectronApi {
       const result = await post<{ path: string }>('/dialog/file', { imageOnly })
       return result.path || null
     },
+    pickFiles: async (_filters, imageOnly = false) => {
+      const result = await post<{ paths: string[] }>('/dialog/files', { imageOnly })
+      return Array.isArray(result.paths) ? result.paths.filter(Boolean) : []
+    },
     resolveBackgroundUrl: (url) =>
       window.api.invoke<ResolvedBackgroundMedia>('appearance.resolveBackgroundUrl', { url }),
     uploadBackground: async (file: File) => {
@@ -327,6 +331,10 @@ function createWebView2Api(): ElectronApi {
     pickFile: async (_filters, imageOnly = false) => {
       const r = await callNative<{ path: string }>({ type: 'dialog.file', imageOnly })
       return r.path || null
+    },
+    pickFiles: async (_filters, imageOnly = false) => {
+      const r = await callNative<{ paths: string[] }>({ type: 'dialog.files', imageOnly })
+      return Array.isArray(r.paths) ? r.paths.filter(Boolean) : []
     },
     resolveBackgroundUrl: (url) =>
       window.api.invoke<ResolvedBackgroundMedia>('appearance.resolveBackgroundUrl', { url }),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import type { AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
+import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { TerminalLayoutRect } from '@/lib/terminalLayout'
@@ -21,7 +21,25 @@ import {
   type FusionLevel
 } from '@/lib/agentFusion'
 import { sanitizeTerminalText } from '@/lib/terminalMarkdown'
-import { formatModelLabel } from '@/lib/agentConfig'
+import {
+  buildHandoffContext as buildThreadHandoffContext,
+  clearThreadSnapshot,
+  collectThreadTasks,
+  compactThread,
+  consumeCompactionEvent,
+  estimateTokens,
+  formatCompactionNotice,
+  getThreadSnapshot,
+  MANUAL_KEEP_TURNS,
+  threadIdOf
+} from '@/lib/agentContext'
+import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
+import {
+  findConfigOption,
+  flattenOptionValues,
+  formatModelLabel
+} from '@/lib/agentConfig'
+import type { AgentConfigOption } from '@/types/api'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -374,8 +392,10 @@ export function TerminalPane({
     let disposed = false
     let followUpReady = false
     let followUpTask: AgentTask | null = null
+    let activeTask: AgentTask | null = null
     let pendingAlias: string | null = null
     let handoffContext = ''
+    let pendingAttachments: AgentAttachment[] = []
     let fusionLevel: FusionLevel | null = null
     let fusionRunId: string | null = null
     let fusionCleanup: (() => void) | null = null
@@ -384,6 +404,7 @@ export function TerminalPane({
 
     const printAliasPrompt = (alias: string, withHint = true) => {
       agentModeRef.current = true
+      activeTask = null
       pendingAlias = alias
       fusionLevel = null
       fusionRunId = null
@@ -395,10 +416,12 @@ export function TerminalPane({
         )
       }
       writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+      if (activeRef.current) term.focus()
     }
 
     const printFollowUpPrompt = (task: AgentTask, withHint = true) => {
       agentModeRef.current = true
+      activeTask = task
       followUpTask = task
       pendingAlias = null
       handoffContext = ''
@@ -411,6 +434,7 @@ export function TerminalPane({
         writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHint')}\x1b[0m\r\n`)
       }
       writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m `)
+      if (activeRef.current) term.focus()
     }
 
     interface TerminalSession {
@@ -604,22 +628,8 @@ export function TerminalPane({
       reprintAgentPrompt()
     }
 
-    const buildHandoffContext = (session: TerminalSession): string => {
-      const chunks: string[] = []
-      const recent = [...session.tasks].reverse().slice(-8)
-      for (const task of recent) {
-        const output = sanitizeTerminalText(task.outputText ?? '')
-          .trim()
-          .slice(-3000)
-        const prompt = sanitizeTerminalText(task.prompt)
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 800)
-        chunks.push(`User: ${prompt}\nAssistant: ${output || '(no text output)'}`)
-      }
-      let body = chunks.join('\n\n')
-      if (body.length > 14000) body = body.slice(-14000)
-      return `You are taking over an existing conversation from @${session.alias} in the same repository. Continue the work with your own capabilities and do not repeat this context verbatim.\n\nConversation context:\n${body}`
+    const buildHandoffContext = (session: TerminalSession, targetAlias: string): string => {
+      return buildThreadHandoffContext(session.tasks, targetAlias)
     }
 
     const printHandoffPrompt = (alias: string) => {
@@ -628,11 +638,13 @@ export function TerminalPane({
       followUpReady = true
       atRouter?.reset()
       writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+      if (activeRef.current) term.focus()
     }
 
     let fusionHintShown = false
     const printFusionPrompt = (level: FusionLevel, runId: string | null = null) => {
       agentModeRef.current = true
+      activeTask = null
       fusionLevel = level
       fusionRunId = runId
       pendingAlias = null
@@ -645,6 +657,7 @@ export function TerminalPane({
         writeLocal(`\r\n\x1b[2m${t('terminalFusionPromptHint')}\x1b[0m\r\n`)
       }
       writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m `)
+      if (activeRef.current) term.focus()
     }
 
     const runFusion = async (level: FusionLevel, goal: string) => {
@@ -654,6 +667,7 @@ export function TerminalPane({
         return
       }
       agentModeRef.current = true
+      activeTask = null
       fusionLevel = level
       fusionRunId = null
       followUpReady = false
@@ -753,6 +767,11 @@ export function TerminalPane({
         return
       }
       const parts = raw.split(/\s+/)
+      const flag = (parts[0] ?? '').toLowerCase()
+      if (flag === '-model' || flag === '--model' || flag === 'model') {
+        void handleConfigCommand('model', parts.slice(1).join(' ').trim())
+        return
+      }
       const explicit = normalizeFusionLevel(parts[0] ?? '')
       const goal = (explicit ? parts.slice(1).join(' ') : raw).trim()
       if (!goal) {
@@ -766,6 +785,216 @@ export function TerminalPane({
       }
       const level = explicit ?? estimateFusionLevel(goal)
       void runFusion(level, goal)
+    }
+
+    const currentSessionAlias = (): string | null => {
+      const alias = pendingAlias ?? followUpTask?.alias ?? null
+      return alias ? alias.replace(/^@/, '').toLowerCase() : null
+    }
+
+    const restoreTerminalPrompt = () => {
+      if (pendingAlias || followUpTask || fusionLevel) reprintAgentPrompt()
+      else writePty('\r')
+    }
+
+    const findOptionByKind = (
+      options: AgentConfigOption[] | undefined,
+      kind: 'model' | 'effort'
+    ): AgentConfigOption | undefined => {
+      if (!options) return undefined
+      if (kind === 'model') {
+        return (
+          findConfigOption(options, 'model') ??
+          options.find((option) =>
+            /model/.test(
+              `${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase()
+            )
+          )
+        )
+      }
+      return options.find((option) =>
+        /think|reason/.test(
+          `${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase()
+        )
+      )
+    }
+
+    const configValueLabel = (value: { value: string; name: string }): string => {
+      const formatted = formatModelLabel(value.value) || value.value
+      return value.name && value.name !== value.value
+        ? `${value.name} (${formatted})`
+        : formatted
+    }
+
+    const displayCurrentConfig = (
+      ext: { id: string; configValues?: Record<string, string> },
+      kind: 'model' | 'effort'
+    ): string => {
+      const options = useAppStore.getState().extensionModels[ext.id]
+      const option = findOptionByKind(options, kind)
+      const raw =
+        (option && (ext.configValues?.[option.id] || option.currentValue)) ||
+        (kind === 'model' ? ext.configValues?.model : '') ||
+        ''
+      if (!raw) return ''
+      return kind === 'model' ? formatModelLabel(raw) : raw
+    }
+
+    const ensureExtOptions = async (ext: {
+      id: string
+      alias: string
+    }): Promise<AgentConfigOption[] | undefined> => {
+      let state = useAppStore.getState()
+      if (state.extensionModels[ext.id]) return state.extensionModels[ext.id]
+      writeLocal(
+        `\r\n\x1b[2m[${t('terminalConfigLoading', { alias: ext.alias })}]\x1b[0m\r\n`
+      )
+      await state.loadExtensionModels(ext.id, true)
+      if (disposed) return undefined
+      state = useAppStore.getState()
+      return state.extensionModels[ext.id]
+    }
+
+    const printTerminalDocs = () => {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalAgentHelpTitle')} ──\x1b[0m\r\n`
+      )
+      for (const line of t('terminalAgentHelpBody').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+
+    const handleConfigCommand = async (
+      kind: 'model' | 'effort',
+      argText: string
+    ) => {
+      const kindLabel =
+        kind === 'model'
+          ? t('terminalConfigKindModel')
+          : t('terminalConfigKindEffort')
+      const usage =
+        kind === 'model'
+          ? t('terminalConfigModelUsage')
+          : t('terminalConfigEffortUsage')
+      let text = argText.trim()
+      let alias = currentSessionAlias()
+      if (text.startsWith('@')) {
+        const parsed = text.match(/^@([a-zA-Z0-9_-]+)\s*([\s\S]*)$/)
+        if (parsed) {
+          alias = parsed[1].toLowerCase()
+          text = parsed[2].trim()
+        }
+      }
+      const enabled = (useAppStore.getState().config?.agentExtensions ?? []).filter(
+        (ext) => ext.enabled
+      )
+      if (!alias) {
+        writeLocal(
+          `\r\n\x1b[36m── ${t('terminalConfigAllTitle')} ──\x1b[0m\r\n`
+        )
+        if (enabled.length === 0) {
+          writeLocal(`\x1b[2m${t('terminalConfigNoAgent')}\x1b[0m\r\n`)
+        } else {
+          for (const ext of enabled) {
+            const current = displayCurrentConfig(ext, kind) || '—'
+            writeLocal(`\x1b[2m  @${ext.alias} · ${current}\x1b[0m\r\n`)
+          }
+        }
+        writeLocal(
+          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const ext = enabled.find((item) => item.alias.toLowerCase() === alias)
+      if (!ext) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalConfigUnknownAgent', {
+            alias
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const options = await ensureExtOptions(ext)
+      if (disposed) return
+      const option = findOptionByKind(options, kind)
+      const values = option ? flattenOptionValues(option.options) : []
+      if (!option || values.length === 0) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalConfigNoOption', {
+            alias: ext.alias,
+            kind: kindLabel
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const current = ext.configValues?.[option.id] || option.currentValue || ''
+      if (!text) {
+        writeLocal(
+          `\r\n\x1b[36m── ${t('terminalConfigTitle', {
+            kind: kindLabel,
+            alias: ext.alias
+          })} ──\x1b[0m\r\n`
+        )
+        values.forEach((value, index) => {
+          const marker = value.value === current ? '\x1b[32m●\x1b[0m' : ' '
+          writeLocal(
+            `\x1b[2m  ${index + 1}. ${marker} ${configValueLabel(value)}\x1b[0m\r\n`
+          )
+        })
+        writeLocal(
+          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      let chosen: (typeof values)[number] | undefined
+      if (/^\d+$/.test(text)) {
+        chosen = values[Number(text) - 1]
+      }
+      if (!chosen) {
+        const needle = text.toLowerCase()
+        chosen =
+          values.find(
+            (value) =>
+              value.value.toLowerCase() === needle ||
+              value.name.toLowerCase() === needle
+          ) ??
+          values.find((value) =>
+            `${value.value} ${value.name}`.toLowerCase().includes(needle)
+          )
+      }
+      if (!chosen) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalConfigInvalid', {
+            kind: kindLabel,
+            value: text
+          })}]\x1b[0m\r\n`
+        )
+        writeLocal(
+          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      await useAppStore.getState().saveExtension(
+        {
+          ...ext,
+          configValues: { ...(ext.configValues ?? {}), [option.id]: chosen.value }
+        },
+        true
+      )
+      if (disposed) return
+      writeLocal(
+        `\r\n\x1b[32m[${t('terminalConfigSet', {
+          alias: ext.alias,
+          kind: kindLabel,
+          value: configValueLabel(chosen)
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
     }
 
     const selectSession = (target: string, handoffAlias?: string) => {
@@ -807,6 +1036,7 @@ export function TerminalPane({
         const level = run.fusion?.level ?? 'standard'
         const rounds = run.rounds ?? []
         agentModeRef.current = true
+        activeTask = null
         fusionLevel = level
         fusionRunId = run.id
         followUpTask = null
@@ -850,7 +1080,8 @@ export function TerminalPane({
           reprintAgentPrompt()
           return
         }
-        handoffContext = buildHandoffContext(session)
+        handoffContext = buildHandoffContext(session, wanted)
+        activeTask = session.latest
         followUpTask = session.latest
         pendingAlias = null
         fusionLevel = null
@@ -932,8 +1163,10 @@ export function TerminalPane({
       cachedSessionItems = []
       agentModeRef.current = false
       followUpReady = false
+      activeTask = null
       followUpTask = null
       pendingAlias = null
+      pendingAttachments = []
       handoffContext = ''
       fusionLevel = null
       fusionRunId = null
@@ -982,8 +1215,141 @@ export function TerminalPane({
       selectSession(text)
     }
 
+    const attachmentSummary = () =>
+      pendingAttachments.map((item) => item.name || item.path).join(', ')
+
+    const printPendingAttachments = () => {
+      if (pendingAttachments.length === 0) {
+        writeLocal(
+          `\r\n\x1b[2m[${t('terminalAgentAttachEmpty')}]\x1b[0m\r\n`
+        )
+        return
+      }
+      writeLocal(
+        `\r\n\x1b[36m[${t('terminalAgentAttachList', {
+          count: String(pendingAttachments.length),
+          files: attachmentSummary()
+        })}]\x1b[0m\r\n`
+      )
+    }
+
+    const parseAttachPaths = (text: string): string[] => {
+      const paths: string[] = []
+      const pattern = /"([^"]+)"|'([^']+)'|([^\s]+)/g
+      let match: RegExpExecArray | null
+      while ((match = pattern.exec(text)) !== null) {
+        paths.push(match[1] || match[2] || match[3] || '')
+      }
+      return paths.filter(Boolean)
+    }
+
+    const handleAttachCommand = async (argText: string) => {
+      const text = argText.trim()
+      if (/^(clear|reset|detach)$/i.test(text)) {
+        pendingAttachments = []
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      let paths: string[] = []
+      if (!text) {
+        try {
+          paths = await window.api.pickFiles()
+        } catch {
+          paths = []
+        }
+        if (disposed) return
+      } else {
+        const state = useAppStore.getState()
+        const base = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+        paths = parseAttachPaths(text).map((item) => {
+          if (/^[a-zA-Z]:[\\/]/.test(item) || item.startsWith('\\\\') || item.startsWith('/')) {
+            return item
+          }
+          return base ? `${base}\\${item}` : item
+        })
+      }
+      if (paths.length === 0) {
+        writeLocal(
+          `\r\n\x1b[2m[${t('terminalAgentAttachNone')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      pendingAttachments = mergeAttachments(pendingAttachments, paths)
+      writeLocal(
+        `\r\n\x1b[32m[${t('terminalAgentAttachAdded', {
+          count: String(paths.length),
+          files: paths.map((item) => attachmentFromPath(item).name || item).join(', ')
+        })}]\x1b[0m\r\n`
+      )
+      reprintAgentPrompt()
+    }
+
+    const handleCompactCommand = (argText: string) => {
+      const text = argText.trim().toLowerCase()
+      const target = followUpTask
+      const threadId = threadIdOf(target)
+      if (!threadId) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalAgentCompactNoSession')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      if (text === 'clear' || text === 'reset') {
+        clearThreadSnapshot(threadId)
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalAgentCompactCleared')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      const state = useAppStore.getState()
+      const tasks = collectThreadTasks(state.agentTasks, threadId)
+      if (tasks.length === 0) {
+        writeLocal(`\r\n\x1b[2m[${t('terminalAgentCompactEmpty')}]\x1b[0m\r\n`)
+        reprintAgentPrompt()
+        return
+      }
+      const before = getThreadSnapshot(threadId)
+      let snapshot
+      try {
+        snapshot = compactThread(tasks, {
+          keep: MANUAL_KEEP_TURNS,
+          repoPath: target?.repoPath,
+          manual: true
+        })
+      } catch {
+        writeLocal(`\r\n\x1b[2m[${t('terminalAgentCompactEmpty')}]\x1b[0m\r\n`)
+        reprintAgentPrompt()
+        return
+      }
+      const foldedNow = snapshot.turns - (before?.turns ?? 0)
+      const event = consumeCompactionEvent(threadId)
+      if (foldedNow <= 0) {
+        writeLocal(
+          `\r\n\x1b[2m[${t('terminalAgentCompactNothing')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
+      const notice = event
+        ? formatCompactionNotice(event)
+        : t('terminalAgentCompactManual', {
+            folded: String(foldedNow),
+            total: String(snapshot.turns),
+            tokens: String(estimateTokens(snapshot.digest))
+          })
+      writeLocal(`\r\n\x1b[32m[${notice}]\x1b[0m\r\n`)
+      reprintAgentPrompt()
+    }
+
     const attachTaskStream = (task: AgentTask) => {
       agentModeRef.current = true
+      activeTask = task
       followUpReady = false
       pendingAlias = null
       rendererCleanups.push(
@@ -1006,13 +1372,16 @@ export function TerminalPane({
       agentModeRef.current = true
       followUpReady = false
       const parent = followUpTask
+      const extraAttachments = pendingAttachments
+      pendingAttachments = []
       const request =
         fromFollowUp && parent
-          ? state.followUpAgentTask(parent.id, prompt)
+          ? state.followUpAgentTask(parent.id, prompt, extraAttachments)
           : state.startAgentTask({
               aliasOrId: alias,
               prompt,
               repoPath: tab.repoPath || state.selectedRepoPath,
+              attachments: extraAttachments,
               displayPrompt
             })
       writeLocal(
@@ -1031,14 +1400,24 @@ export function TerminalPane({
           return
         }
         attachTaskStream(task)
+        if (fromFollowUp && parent) {
+          const event = consumeCompactionEvent(threadIdOf(parent))
+          if (event) {
+            writeLocal(
+              `\r\n\x1b[2m[${formatCompactionNotice(event)}]\x1b[0m\r\n`
+            )
+          }
+        }
       })
     }
 
     const exitFollowUp = () => {
       agentModeRef.current = false
       followUpReady = false
+      activeTask = null
       followUpTask = null
       pendingAlias = null
+      pendingAttachments = []
       handoffContext = ''
       fusionLevel = null
       fusionRunId = null
@@ -1053,6 +1432,22 @@ export function TerminalPane({
       writePty('\r')
     }
 
+    const findPendingPermissionTask = (): AgentTask | null => {
+      const state = useAppStore.getState()
+      for (const candidate of [activeTask, followUpTask]) {
+        if (!candidate) continue
+        const latest =
+          state.agentTasks.find((task) => task.id === candidate.id) ?? candidate
+        if (latest.status === 'waiting_permission' && latest.pendingPermission) {
+          return latest
+        }
+      }
+      return null
+    }
+
+    const isPermissionCommand = (line: string) =>
+      /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(line)
+
     const handleFollowUpLine = (line: string) => {
       const text = line.trim()
       if (!text) {
@@ -1065,6 +1460,62 @@ export function TerminalPane({
         exitFollowUp()
         return
       }
+      const pendingTask = findPendingPermissionTask()
+      if (pendingTask) {
+        const options = pendingTask.pendingPermission?.options ?? []
+        const approveMatch = text.match(/^\/(?:approve|allow|yes)(?:\s+(\d+))?$/i)
+        if (approveMatch || /^\d+$/.test(text)) {
+          const raw = approveMatch?.[1] ?? (/^\d+$/.test(text) ? text : '')
+          const index = raw ? Number(raw) - 1 : -1
+          const chosen =
+            index >= 0
+              ? options[index]
+              : options.find((opt) => opt.kind.startsWith('allow')) ?? options[0]
+          if (!chosen) {
+            writeLocal(
+              `\r\n\x1b[33m[${t('terminalAgentPermissionBadOption', {
+                index: raw || '1'
+              })}]\x1b[0m\r\n`
+            )
+            reprintAgentPrompt()
+            return
+          }
+          void useAppStore
+            .getState()
+            .respondAgentPermission(pendingTask.id, 'selected', chosen.optionId)
+          writeLocal(
+            `\r\n\x1b[32m[${t('terminalAgentPermissionApproved', {
+              option: chosen.name || chosen.optionId
+            })}]\x1b[0m\r\n`
+          )
+          reprintAgentPrompt()
+          return
+        }
+        if (/^\/(?:auto|takeover)$/i.test(text)) {
+          void useAppStore.getState().respondAgentPermission(pendingTask.id, 'auto')
+          writeLocal(
+            `\r\n\x1b[32m[${t('terminalAgentPermissionAuto')}]\x1b[0m\r\n`
+          )
+          reprintAgentPrompt()
+          return
+        }
+        if (/^\/(?:deny|reject|no)$/i.test(text)) {
+          void useAppStore.getState().respondAgentPermission(pendingTask.id, 'cancelled')
+          writeLocal(
+            `\r\n\x1b[33m[${t('terminalAgentPermissionDenied')}]\x1b[0m\r\n`
+          )
+          reprintAgentPrompt()
+          return
+        }
+      } else if (
+        /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(text)
+      ) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalAgentPermissionNotFound')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
       const fusionMatch = text.match(/^\/fusion(?:\s+(.*))?$/i)
       if (fusionMatch) {
         handleFusionCommand(fusionMatch[1] ?? '')
@@ -1075,14 +1526,47 @@ export function TerminalPane({
         handleSessionCommand(sessionMatch[1] ?? '')
         return
       }
+      const compactMatch = text.match(/^\/compact(?:\s+(.*))?$/i)
+      if (compactMatch) {
+        handleCompactCommand(compactMatch[1] ?? '')
+        return
+      }
+      const modelsMatch = text.match(/^\/models(?:\s+(.*))?$/i)
+      if (modelsMatch) {
+        void handleConfigCommand('model', modelsMatch[1] ?? '')
+        return
+      }
+      const effortMatch = text.match(/^\/effort(?:\s+(.*))?$/i)
+      if (effortMatch) {
+        void handleConfigCommand('effort', effortMatch[1] ?? '')
+        return
+      }
+      if (/^\/(?:docs|help)(?:\s|$)/i.test(text)) {
+        printTerminalDocs()
+        reprintAgentPrompt()
+        return
+      }
+      const attachMatch = text.match(/^\/attach(?:\s+(.*))?$/i)
+      if (attachMatch) {
+        void handleAttachCommand(attachMatch[1] ?? '')
+        return
+      }
+      if (/^\/attachments?(?:\s|$)/i.test(text)) {
+        printPendingAttachments()
+        reprintAgentPrompt()
+        return
+      }
+      if (/^\/detach(?:\s|$)/i.test(text)) {
+        pendingAttachments = []
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
+        )
+        reprintAgentPrompt()
+        return
+      }
       if (pendingAlias) {
         if (text === '/think' && followUpTask) {
           writeTerminalThought(followUpTask, writeLocal)
-          reprintAgentPrompt()
-          return
-        }
-        if (text === '/help') {
-          writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
           reprintAgentPrompt()
           return
         }
@@ -1108,11 +1592,6 @@ export function TerminalPane({
       }
       if (text === '/think') {
         writeTerminalThought(followUpTask, writeLocal)
-        reprintAgentPrompt()
-        return
-      }
-      if (text === '/help') {
-        writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHelp')}\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1157,16 +1636,62 @@ export function TerminalPane({
     }
 
     const handleShellSlashCommand = (line: string) => {
+      if (isPermissionCommand(line)) {
+        handleFollowUpLine(line)
+        if (!pendingAlias && !followUpTask && !fusionLevel) writePty('\r')
+        return
+      }
+      const isManaged =
+        /^\/fusion(?:\s|$)/i.test(line) ||
+        /^\/sessions?(?:\s|$)/i.test(line) ||
+        /^\/compact(?:\s|$)/i.test(line) ||
+        /^\/models(?:\s|$)/i.test(line) ||
+        /^\/effort(?:\s|$)/i.test(line) ||
+        /^\/attach(?:\s|$)/i.test(line) ||
+        /^\/attachments?(?:\s|$)/i.test(line) ||
+        /^\/detach(?:\s|$)/i.test(line) ||
+        /^\/(?:docs|help)(?:\s|$)/i.test(line)
+      if (findPendingPermissionTask() && !isManaged) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionHint')}]\x1b[0m\r\n`)
+        reprintAgentPrompt()
+        return
+      }
       const isClear = /^\/sessions?\s+(clear|reset)\b/i.test(line)
       const fusion = line.match(/^\/fusion(?:\s+(.*))?$/i)
+      const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
+      const compact = line.match(/^\/compact(?:\s+(.*))?$/i)
+      const models = line.match(/^\/models(?:\s+(.*))?$/i)
+      const effort = line.match(/^\/effort(?:\s+(.*))?$/i)
+      const attach = line.match(/^\/attach(?:\s+(.*))?$/i)
+      let asyncHandled = false
       if (fusion) {
         handleFusionCommand(fusion[1] ?? '')
-      } else {
-        const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
-        if (!session) return
+      } else if (session) {
         handleSessionCommand(session[1] ?? '')
+      } else if (compact) {
+        handleCompactCommand(compact[1] ?? '')
+      } else if (models) {
+        asyncHandled = true
+        void handleConfigCommand('model', models[1] ?? '')
+      } else if (effort) {
+        asyncHandled = true
+        void handleConfigCommand('effort', effort[1] ?? '')
+      } else if (attach) {
+        asyncHandled = true
+        void handleAttachCommand(attach[1] ?? '')
+      } else if (/^\/attachments?(?:\s|$)/i.test(line)) {
+        printPendingAttachments()
+      } else if (/^\/detach(?:\s|$)/i.test(line)) {
+        pendingAttachments = []
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
+        )
+      } else if (/^\/(?:docs|help)(?:\s|$)/i.test(line)) {
+        printTerminalDocs()
+      } else {
+        return
       }
-      if (!isClear && !pendingAlias && !followUpTask && !fusionLevel) {
+      if (!asyncHandled && !isClear && !pendingAlias && !followUpTask && !fusionLevel) {
         // The command printed plain output at the shell prompt; ask the shell
         // for a fresh prompt so the cursor is usable again.
         writePty('\r')
@@ -1175,12 +1700,22 @@ export function TerminalPane({
 
     const isSlashCommand = (line: string) => {
       if (!line.startsWith('/')) return false
+      if (line === '/' && findPendingPermissionTask()) return true
+      if (isPermissionCommand(line)) return true
+      if (findPendingPermissionTask()) return true
       const lower = line.toLowerCase()
       return (
         /^\/fusion(?:\s|$)/i.test(line) ||
         /^\/sessions?(?:\s|$)/i.test(line) ||
-        ['/fusion', '/session', '/sessions'].some((command) =>
-          command.startsWith(lower)
+        /^\/compact(?:\s|$)/i.test(line) ||
+        /^\/models(?:\s|$)/i.test(line) ||
+        /^\/effort(?:\s|$)/i.test(line) ||
+        /^\/attach(?:\s|$)/i.test(line) ||
+        /^\/attachments?(?:\s|$)/i.test(line) ||
+        /^\/detach(?:\s|$)/i.test(line) ||
+        /^\/(?:docs|help)(?:\s|$)/i.test(line) ||
+        ['/fusion', '/session', '/sessions', '/compact', '/models', '/effort', '/attach', '/attachments', '/detach', '/docs', '/help'].some(
+          (command) => command.startsWith(lower)
         )
       )
     }

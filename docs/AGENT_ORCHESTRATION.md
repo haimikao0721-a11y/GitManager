@@ -72,6 +72,17 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 | `@claude` | `claude-agent-acp` | Claude Code ACP 适配（默认不自动探测） |
 | `@agy` / `@dsh` / `@devin` | 各官方 CLI | 见扩展页描述 |
 
+## 会话上下文与压缩
+
+每次 ACP 任务都是独立子进程 + `session/new`，因此「会话」在本项目里是**同一 `threadId` 的任务链**，而不是某个 ACP 进程内的长连接。追问、跨 ACP 交接时由客户端合成一次有界上下文再注入，避免无限累加：
+
+- **统一会话**：同一线程的所有轮次归到同一 `threadId`；`/session` 切换就是切换线程。
+- **有界注入**：注入内容 = 稳定事实（仓库/ACP/模型/涉及文件） + 较早轮次的压缩摘要 + 最近若干轮原文 + 本次用户请求（始终原文保留）。
+- **自动压缩**：当 ACP 通过 `session/update` 的 `usage_update` 报告 `used / size ≥ 80%`（阈值 `AUTO_COMPACT_RATIO`），或未压缩轮次超过上限时，在下一轮开始前折叠较早轮次为摘要。`size` 由各模型自带，因此不同 ACP/模型自动适配各自窗口。
+- **手动压缩**：`/compact` 立即折叠较早轮次并打印摘要规模；`/compact clear` 清除该线程摘要。
+- **持久化**：压缩摘要按 `threadId` 存于本地，历史任务被裁剪后仍可继续；切换 ACP 或重启后仍保持正确上下文。
+- **跨 ACP 交接**：`/session <序号> @别名` 用同一套有界上下文生成接管提示，目标 ACP 不必重复原文。
+
 ## RPC 入口（摘要）
 
 | 方法 | 作用 |

@@ -713,6 +713,11 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
         replyOk(json{{"path", PickPath(false, imageOnly)}});
         return;
     }
+    if (kind == "dialog.files") {
+        bool imageOnly = msg.value("imageOnly", false);
+        replyOk(json{{"paths", PickPaths(imageOnly)}});
+        return;
+    }
     if (kind == "app.uploadBackground" || kind == "app.uploadTerminalBackground") {
         bool isTerm = (kind == "app.uploadTerminalBackground");
         std::string b64 = msg.value("base64", "");

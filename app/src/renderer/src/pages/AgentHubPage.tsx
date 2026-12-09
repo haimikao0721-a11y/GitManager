@@ -20,6 +20,8 @@ import {
   selectableConfigOptions
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
+import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import type { AgentAttachment } from '@/types/api'
 import { Badge, Button, Card, EmptyState, Spinner, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { ExtensionsPage } from '@/pages/ExtensionsPage'
@@ -56,6 +58,7 @@ function Workbench() {
   const [alias, setAlias] = useState('')
   const [prompt, setPrompt] = useState('')
   const [attachFile, setAttachFile] = useState(true)
+  const [attachments, setAttachments] = useState<AgentAttachment[]>([])
   const [sending, setSending] = useState(false)
   const [taskConfig, setTaskConfig] = useState<Record<string, string>>({})
   const [filter, setFilter] = useState<'all' | 'running' | 'completed' | 'failed'>('all')
@@ -143,9 +146,13 @@ function Workbench() {
         prompt: prompt.trim(),
         repoPath: selectedRepoPath,
         filePath: attachFile && selectedWorkFile?.path ? selectedWorkFile.path : '',
+        attachments,
         configValues: taskConfig
       })
-      if (task) setPrompt('')
+      if (task) {
+        setPrompt('')
+        setAttachments([])
+      }
     } finally {
       setSending(false)
     }
@@ -292,6 +299,8 @@ function Workbench() {
           }
           className="text-sm leading-6"
         />
+
+        <AgentAttachmentPicker value={attachments} onChange={setAttachments} />
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[11px] text-[var(--faint)]">
