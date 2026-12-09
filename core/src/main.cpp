@@ -490,6 +490,9 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             json params = request.value("params", json::object());
             json result = Dispatch(method, params);
             JsonReply(res, json{{"id", id}, {"ok", true}, {"result", result}});
+        } catch (const RpcError& error) {
+            JsonReply(res, json{{"id", id}, {"ok", false},
+                                {"error", json{{"code", error.Code()}, {"message", error.what()}}}});
         } catch (const std::exception& error) {
             JsonReply(res, json{{"id", id}, {"ok", false},
                                 {"error", json{{"code", "error"}, {"message", error.what()}}}});
@@ -1160,6 +1163,12 @@ int main(int argc, char** argv) {
             json params = request.value("params", json::object());
             json result = Dispatch(method, params);
             WriteResponse(json{{"id", id}, {"ok", true}, {"result", result}});
+        } catch (const RpcError& error) {
+            WriteResponse(json{
+                {"id", id},
+                {"ok", false},
+                {"error", json{{"code", error.Code()}, {"message", error.what()}}},
+            });
         } catch (const std::exception& error) {
             WriteResponse(json{
                 {"id", id},

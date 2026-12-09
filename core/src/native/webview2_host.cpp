@@ -696,9 +696,12 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
             try {
                 json result = Dispatch(method, params);
                 PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", result}});
+            } catch (const RpcError& exc) {
+                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                  {"error", json{{"code", exc.Code()}, {"message", exc.what()}}}});
             } catch (const std::exception& exc) {
                 PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
-                                  {"error", json{{"message", exc.what()}}}});
+                                  {"error", json{{"code", "error"}, {"message", exc.what()}}}});
             }
         }).detach();
         return;

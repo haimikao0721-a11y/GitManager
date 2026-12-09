@@ -59,8 +59,9 @@ bool IsSafeGitArg(const std::string& value) {
 
 void RequireSafeGitArg(const std::string& value, const char* labelZh, const char* labelEn) {
     if (!IsSafeGitArg(value)) {
-        throw std::runtime_error(UiText(std::string("非法的") + labelZh + "：" + value,
-                                        std::string("Invalid ") + labelEn + ": " + value));
+        throw RpcError("invalid_params",
+                       UiText(std::string("非法的") + labelZh + "：" + value,
+                              std::string("Invalid ") + labelEn + ": " + value));
     }
 }
 
@@ -159,16 +160,20 @@ void SaveConfigLockedOrThrow() {
 
 
 void EnsureRepo(const std::string& path) {
-    if (path.empty()) throw std::runtime_error(UiText("仓库路径为空。", "Repository path is empty."));
+    if (path.empty()) {
+        throw RpcError("repo_invalid", UiText("仓库路径为空。", "Repository path is empty."));
+    }
     fs::path repo = PathFromUtf8(path);
     std::error_code ec;
     if (!fs::exists(repo, ec) || !fs::is_directory(repo, ec)) {
-        throw std::runtime_error(UiText("仓库路径不存在：" + path,
-                                        "Repository path does not exist: " + path));
+        throw RpcError("repo_invalid",
+                       UiText("仓库路径不存在：" + path,
+                              "Repository path does not exist: " + path));
     }
     if (!fs::exists(repo / L".git", ec)) {
-        throw std::runtime_error(UiText("不是 Git 仓库：" + path,
-                                        "Not a Git repository: " + path));
+        throw RpcError("repo_invalid",
+                       UiText("不是 Git 仓库：" + path,
+                              "Not a Git repository: " + path));
     }
 }
 
@@ -1338,7 +1343,8 @@ json Dispatch(const std::string& method, const json& params) {
                     return json{{"statuses", json::array({DetectAgentExtension(ext)})}};
                 }
             }
-            throw std::runtime_error(UiText("未找到扩展：" + targetId, "Extension not found: " + targetId));
+            throw RpcError("extension_not_found",
+                           UiText("未找到扩展：" + targetId, "Extension not found: " + targetId));
         }
         return json{{"statuses", DetectAgentExtensions(snapshot)}};
     }
@@ -1396,7 +1402,8 @@ json Dispatch(const std::string& method, const json& params) {
                 return ProbeAgentAcp(ext, cwd);
             }
         }
-        throw std::runtime_error(UiText("未找到扩展：" + id, "Extension not found: " + id));
+        throw RpcError("extension_not_found",
+                       UiText("未找到扩展：" + id, "Extension not found: " + id));
     }
     if (method == "extensions.models") {
         Config snapshot = SnapshotConfig();
@@ -1407,7 +1414,8 @@ json Dispatch(const std::string& method, const json& params) {
                 return ProbeAgentAcp(ext, cwd, true);
             }
         }
-        throw std::runtime_error(UiText("未找到扩展：" + id, "Extension not found: " + id));
+        throw RpcError("extension_not_found",
+                       UiText("未找到扩展：" + id, "Extension not found: " + id));
     }
     if (method == "mcp.info") {
         return McpBridge::Instance().Info(S(params, "coordinatorId"), S(params, "repoPath"));
@@ -1449,7 +1457,8 @@ json Dispatch(const std::string& method, const json& params) {
                 return json{{"task", task}};
             }
         }
-        throw std::runtime_error(UiText("未找到扩展 @" + idOrAlias, "Extension not found: @" + idOrAlias));
+        throw RpcError("extension_not_found",
+                       UiText("未找到扩展 @" + idOrAlias, "Extension not found: @" + idOrAlias));
     }
     if (method == "agent.task.list") {
         return json{{"tasks", AgentTaskManager::Instance().ListTasks()}};
@@ -1470,7 +1479,7 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.task.get") {
         std::string id = S(params, "id");
         json task = AgentTaskManager::Instance().GetTask(id);
-        if (task.is_null()) throw std::runtime_error(UiText("任务不存在。", "Task not found."));
+        if (task.is_null()) throw RpcError("task_not_found", UiText("任务不存在。", "Task not found."));
         return json{{"task", task}};
     }
     if (method == "agent.task.permission") {
@@ -1485,7 +1494,8 @@ json Dispatch(const std::string& method, const json& params) {
         return json{{"ok", AgentTaskManager::Instance().CancelTask(id)}};
     }
 
-    throw std::runtime_error(UiText("未知方法：" + method, "Unknown method: " + method));
+    throw RpcError("method_not_found",
+                   UiText("未知方法：" + method, "Unknown method: " + method));
 }
 
 int SelfTest() {

@@ -8,10 +8,22 @@
 
 #include <atomic>
 #include <mutex>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gs {
+
+class RpcError : public std::runtime_error {
+public:
+    RpcError(std::string code, std::string message)
+        : std::runtime_error(std::move(message)), code_(std::move(code)) {}
+    const std::string& Code() const { return code_; }
+
+private:
+    std::string code_;
+};
 
 extern Config g_config;
 extern std::mutex g_configMutex;

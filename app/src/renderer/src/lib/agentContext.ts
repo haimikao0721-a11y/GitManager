@@ -206,7 +206,10 @@ function mergePinned(previous: string, next: string): string {
 function digestLine(task: AgentTask): string {
   const model = String(task.configValues?.model ?? '')
   const user = oneLine(task.prompt ?? '', 500)
-  const assistant = oneLine(task.outputText ?? '', 700) || '(no text output)'
+  const output = task.outputText ?? ''
+  const assistant =
+    oneLine(output.length > 1600 ? output.slice(-1600) : output, 900) ||
+    '(no text output)'
   const tools = unique((task.steps ?? []).map((step) => step.title))
     .slice(0, 4)
     .join('; ')
@@ -329,7 +332,9 @@ interface BuildContextParams {
 function formatRecentTurn(task: AgentTask): string {
   const model = String(task.configValues?.model ?? '')
   const user = task.prompt ?? ''
-  const assistant = task.outputText ?? ''
+  const fullAssistant = task.outputText ?? ''
+  const assistant =
+    fullAssistant.length > 12000 ? fullAssistant.slice(-12000) : fullAssistant
   const tools = unique((task.steps ?? []).map((step) => step.title)).slice(0, 6)
   const parts = [
     `### Turn @${task.alias}${model ? ` (${model})` : ''} — ${task.status}`,
