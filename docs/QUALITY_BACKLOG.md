@@ -38,11 +38,12 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   remains open.
 - [~] P1-09 Auto-continue is bounded and configurable via execution style; turn
   boundaries are still merged into one task output.
-- [ ] P1-10 Preserve richer decisions/TODOs in compacted context.
+- [~] P1-10 Digest/recent turns now keep the tail of long output; explicit
+  decision/TODO extraction remains open.
 - [~] P1-11 Add OS notifications for completed/failed/permission events; tray
   and background daemon remain open.
 - [x] P1-12 Append-only agent audit log with permission and lifecycle events.
-- [ ] P1-13 Structured RPC error codes.
+- [x] P1-13 Structured RPC error codes for HTTP, stdio and WebView2 transports.
 - [x] P1-14 Log rotation.
 - [x] P1-15 Architecture/protocol docs updated; contributing/testing guide open.
 - [x] P1-16 Data directory remains visible in Settings and documented.
