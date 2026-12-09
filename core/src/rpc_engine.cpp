@@ -1,5 +1,6 @@
 #include "rpc_engine.hpp"
 #include "rpc_methods.generated.hpp"
+#include "rpc_params.generated.hpp"
 #include "mcp_bridge.hpp"
 #include "acp.hpp"
 #include "version.hpp"
@@ -541,6 +542,10 @@ json Dispatch(const std::string& method, const json& params) {
     if (!IsKnownRpcMethod(method)) {
         throw RpcError("method_not_found",
                        UiText("未知方法：" + method, "Unknown method: " + method));
+    }
+    std::string paramError;
+    if (!ValidateRpcParams(method, params, paramError)) {
+        throw RpcError("invalid_params", paramError);
     }
     auto bindRepoAccount = [&](const std::string& repoPath, const std::string& accountId) -> Config {
         std::string key = NormalizeRepoKey(repoPath);

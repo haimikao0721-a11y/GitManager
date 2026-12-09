@@ -1460,6 +1460,19 @@ def main() -> int:
                 }
             )
             core.rpc("config.save", {"config": agent_cfg})
+            invalid = core.post_json(
+                "/rpc",
+                {
+                    "id": 1,
+                    "method": "agent.task.start",
+                    "params": {"alias": "mock"},
+                },
+            )
+            check(
+                invalid.get("ok") is False
+                and (invalid.get("error") or {}).get("code") == "invalid_params",
+                "RPC required-parameter validation rejects missing prompt",
+            )
             started = core.rpc(
                 "agent.task.start",
                 {

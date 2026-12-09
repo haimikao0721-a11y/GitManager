@@ -26,9 +26,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [~] P1-01 Default runtime no longer falls back to Direct2D; it launches the
   same React UI in Edge/Chrome. Direct2D remains available via `--d2d` until
   the legacy code is deleted.
-- [~] P1-02 Generated RPC method contract (C++ whitelist, TS `RpcMethod`,
-  docs with inferred parameter types) and runtime method validation; required
-  parameter schemas and runtime validation remain open.
+- [x] P1-02 Generated RPC method contract (C++ whitelist + required/type
+  validation, TS `RpcMethod`, parameter reference docs) and runtime validation.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
 - [~] Terminal state/actions moved into `store/terminalSlice.ts` and agent
   storage helpers into `store/agentStorage.ts`; agent/repo action slices still

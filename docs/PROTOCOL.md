@@ -23,7 +23,7 @@ Content-Type: application/json
 {"id":1,"ok":false,"error":{"code":"method_not_found","message":"..."}}
 ```
 
-稳定错误码包括 `method_not_found`、`extension_not_found`、`task_not_found`、`repo_invalid`、`invalid_params` 和兜底的 `error`。完整方法清单由 `tools/pipeline/rpc_schema.py` 生成，见 [RPC_REFERENCE.generated.md](RPC_REFERENCE.generated.md)；构建会在清单过期时失败。
+稳定错误码包括 `method_not_found`、`extension_not_found`、`task_not_found`、`repo_invalid`、`invalid_params` 和兜底的 `error`。完整方法清单、推断参数类型和必填项由 `tools/pipeline/rpc_schema.py` 生成，见 [RPC_REFERENCE.generated.md](RPC_REFERENCE.generated.md)；构建会在清单过期时失败。`Dispatch` 会在进入具体处理前校验必填参数和顶层类型。
 
 ## 系统 / 配置
 
