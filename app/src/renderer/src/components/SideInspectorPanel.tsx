@@ -476,6 +476,7 @@ export function SideInspectorPanel({
             <Button
               variant="ghost"
               size="icon"
+              aria-label={isExpanded ? t('restoreInspectorWidth') : t('expandInspectorWidth')}
               className="h-7 w-7"
               onClick={() => setInspectorWidth(isExpanded ? 380 : 580)}
             >
@@ -483,7 +484,13 @@ export function SideInspectorPanel({
             </Button>
           </Tooltip>
           <Tooltip content={t('collapseInspectorTooltip')}>
-            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setInspectorOpen(false)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('collapseInspectorTooltip')}
+              className="h-7 w-7"
+              onClick={() => setInspectorOpen(false)}
+            >
               <X className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
@@ -729,7 +736,12 @@ function CommitTab({
                   {commitHash}
                 </code>
                 <Tooltip content={copied ? t('copied') : t('copy')}>
-                  <Button size="icon" variant="ghost" onClick={() => void copy()}>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    aria-label={copied ? t('copied') : t('copy')}
+                    onClick={() => void copy()}
+                  >
                     {copied ? (
                       <Check className="h-3.5 w-3.5 text-[var(--success)]" />
                     ) : (
@@ -742,6 +754,7 @@ function CommitTab({
                     <Button
                       size="icon"
                       variant="ghost"
+                      aria-label={t('openOnGithub')}
                       onClick={() => window.api.openExternal(`${webUrl}/commit/${commitHash}`)}
                     >
                       <ExternalLink className="h-3.5 w-3.5" />

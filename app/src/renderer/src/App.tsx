@@ -4,7 +4,7 @@ import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
 import { TitleBar } from '@/components/TitleBar'
 import { Sidebar } from '@/components/Sidebar'
-import { Button, Card } from '@/components/ui'
+import { Button, Card, Dialog } from '@/components/ui'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
 import { subscribeAgentTaskEvents, subscribeRepoEvents } from '@/lib/api'
@@ -121,6 +121,7 @@ class PageErrorBoundary extends Component<
 export default function App() {
   const { t } = useI18n()
   const config = useAppStore((state) => state.config)
+  const system = useAppStore((state) => state.system)
   const loading = useAppStore((state) => state.loading)
   const bootError = useAppStore((state) => state.bootError)
   const activePage = useAppStore((state) => state.activePage)
@@ -160,6 +161,22 @@ export default function App() {
   const [terminalMounted, setTerminalMounted] = useState(
     () => activePage === 'terminal' || terminalTabsCount > 0
   )
+  const [welcomeOpen, setWelcomeOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem('gitmanager.onboarded.v1') !== '1'
+    } catch {
+      return true
+    }
+  })
+
+  const closeWelcome = () => {
+    setWelcomeOpen(false)
+    try {
+      window.localStorage.setItem('gitmanager.onboarded.v1', '1')
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }
 
   useEffect(() => {
     if ((activePage === 'terminal' || terminalTabsCount > 0) && !terminalMounted) {
@@ -487,11 +504,19 @@ export default function App() {
           : 'relative flex h-full flex-col bg-[var(--bg)]'
       }
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[200] focus:rounded-md focus:border focus:border-[var(--accent-border)] focus:bg-[var(--bg-elevated)] focus:px-3 focus:py-2 focus:text-xs focus:text-[var(--text)]"
+      >
+        {t('skipToContent')}
+      </a>
       {hasBackground ? <BackgroundLayer /> : null}
       {immersiveTerminal ? null : <TitleBar />}
       <div className="relative z-10 flex min-h-0 flex-1">
         {immersiveTerminal ? null : <Sidebar />}
         <main
+          id="main-content"
+          tabIndex={-1}
           aria-label={t('appName')}
           className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
         >
@@ -586,6 +611,36 @@ export default function App() {
           <EnvSetupDialog />
         </Suspense>
       ) : null}
+      <Dialog
+        open={welcomeOpen && Boolean(config)}
+        onOpenChange={(open) => {
+          if (!open) closeWelcome()
+        }}
+        title={t('welcomeTitle')}
+        description={t('welcomeDesc')}
+        footer={
+          <Button variant="primary" onClick={closeWelcome}>
+            {t('welcomeStart')}
+          </Button>
+        }
+      >
+        <div className="space-y-3 text-xs leading-5 text-[var(--muted)]">
+          <div>
+            <div className="font-medium text-[var(--text)]">{t('welcomeDataDirTitle')}</div>
+            <div className="code-font mt-0.5 break-all text-[11px]">
+              {system?.dataDir || '-'}
+            </div>
+          </div>
+          <div>
+            <div className="font-medium text-[var(--text)]">{t('welcomeTerminalTitle')}</div>
+            <div className="mt-0.5">{t('welcomeTerminalDesc')}</div>
+          </div>
+          <div>
+            <div className="font-medium text-[var(--text)]">{t('welcomeAgentTitle')}</div>
+            <div className="mt-0.5">{t('welcomeAgentDesc')}</div>
+          </div>
+        </div>
+      </Dialog>
       {agentDispatchOpen || agentDrawerOpen ? (
         <Suspense fallback={null}>
           <AgentDispatchPanel />

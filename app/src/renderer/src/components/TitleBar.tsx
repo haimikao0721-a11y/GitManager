@@ -55,6 +55,7 @@ export function TitleBar() {
             variant="ghost"
             size="icon"
             className="titlebar-no-drag"
+            aria-label={t('scanRepos')}
             loading={loading.scan}
             onClick={() => scanRepos()}
           >
@@ -77,6 +78,7 @@ export function TitleBar() {
             variant="ghost"
             size="icon"
             className="titlebar-no-drag text-[var(--muted)] hover:text-[var(--danger)]"
+            aria-label={t('quit')}
             onClick={() => window.api.quit()}
           >
             <LogOut className="h-3.5 w-3.5" />

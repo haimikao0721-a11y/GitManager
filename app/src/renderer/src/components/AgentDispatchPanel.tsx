@@ -415,7 +415,7 @@ export function AgentDispatchPanel() {
                   task.status === 'running' ||
                   task.status === 'waiting_permission'
                 return (
-                  <Card key={task.id} className="space-y-2 p-3">
+                  <Card key={task.id} className="content-auto space-y-2 p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">

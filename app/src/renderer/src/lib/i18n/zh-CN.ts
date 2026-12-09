@@ -2,6 +2,15 @@
 
 export const zhCN = {
   appName: 'Git管理器',
+  skipToContent: '跳到主要内容',
+  welcomeTitle: '欢迎使用 Git管理器',
+  welcomeDesc: '终端、Git 工作区和多 ACP Agent 在同一个窗口里协作。',
+  welcomeDataDirTitle: '数据目录',
+  welcomeTerminalTitle: '终端',
+  welcomeTerminalDesc: '标签和分屏会自动保存；支持搜索、链接、WSL/Git Bash 和 Agent 直连。',
+  welcomeAgentTitle: 'Agent 执行',
+  welcomeAgentDesc: '输入框下方可选择协作/自动/无人值守；自动模式会接管安全权限，破坏性操作仍会询问。',
+  welcomeStart: '开始使用',
   booting: '启动中',
   bootErrorTitle: '无法启动核心',
   pageErrorTitle: '页面加载出错',

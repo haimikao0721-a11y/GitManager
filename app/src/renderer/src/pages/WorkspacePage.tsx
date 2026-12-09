@@ -898,6 +898,7 @@ export function WorkspacePage() {
             <Button
               variant="ghost"
               size="icon"
+              aria-label={t('refresh')}
               loading={loading.repo || loading.history}
               onClick={async () => {
                 await refreshRepo({ history: true })
@@ -911,18 +912,29 @@ export function WorkspacePage() {
             <Button
               variant="ghost"
               size="icon"
+              aria-label={t('editorTooltip')}
               onClick={() => window.api.openEditor(repo.path, config?.settings.editor)}
             >
               <Code2 className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
           <Tooltip content={t('terminalPageTitle')}>
-            <Button variant="ghost" size="icon" onClick={() => setActivePage('terminal')}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('terminalPageTitle')}
+              onClick={() => setActivePage('terminal')}
+            >
               <Terminal className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
           <Tooltip content={t('openFolderTooltip')}>
-            <Button variant="ghost" size="icon" onClick={() => window.api.openPath(repo.path)}>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t('openFolderTooltip')}
+              onClick={() => window.api.openPath(repo.path)}
+            >
               <FolderOpen className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>

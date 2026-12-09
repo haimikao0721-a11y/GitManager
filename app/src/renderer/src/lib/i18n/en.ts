@@ -2,6 +2,15 @@ import type { Messages } from './types'
 
 export const en: Messages = {
   appName: 'Git Manager',
+  skipToContent: 'Skip to main content',
+  welcomeTitle: 'Welcome to Git Manager',
+  welcomeDesc: 'Terminal, Git workspace and multiple ACP agents share one window.',
+  welcomeDataDirTitle: 'Data folder',
+  welcomeTerminalTitle: 'Terminal',
+  welcomeTerminalDesc: 'Tabs and splits are restored automatically; search, links, WSL/Git Bash and agent dispatch are built in.',
+  welcomeAgentTitle: 'Agent execution',
+  welcomeAgentDesc: 'Choose Collaborate/Auto/Unattended under the composer. Auto takes over safe permissions but still asks for destructive actions.',
+  welcomeStart: 'Get started',
   booting: 'Starting up',
   bootErrorTitle: 'Failed to start core',
   pageErrorTitle: 'Failed to render page',

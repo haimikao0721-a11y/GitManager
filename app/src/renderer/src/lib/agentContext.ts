@@ -203,6 +203,16 @@ function mergePinned(previous: string, next: string): string {
   return Array.from(lines).filter(Boolean).join('\n')
 }
 
+function extractTodoSignals(output: string): string {
+  const lines = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) =>
+      /(?:TODO|FIXME|Next steps?|Remaining|Follow[- ]?up|待办|后续|尚未|剩下|下一步)/i.test(line)
+    )
+  return unique(lines).slice(-4).map((line) => oneLine(line, 180)).join('; ')
+}
+
 function digestLine(task: AgentTask): string {
   const model = String(task.configValues?.model ?? '')
   const user = oneLine(task.prompt ?? '', 500)
@@ -213,8 +223,10 @@ function digestLine(task: AgentTask): string {
   const tools = unique((task.steps ?? []).map((step) => step.title))
     .slice(0, 4)
     .join('; ')
+  const todo = extractTodoSignals(output)
   let line = `- @${task.alias}${model ? ` (${model})` : ''}: user "${user}" -> ${assistant}`
   if (tools) line += ` [tools: ${oneLine(tools, 220)}]`
+  if (todo) line += ` [todo: ${todo}]`
   if (task.status !== 'completed') {
     line += ` {${task.status}${task.error ? `: ${oneLine(task.error, 160)}` : ''}}`
   }
