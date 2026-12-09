@@ -65,8 +65,10 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [~] P2-02 Mock ACP integration coverage added (180 checks); frontend/E2E and
   coverage gates remain open.
 - [x] P2-03 CodeQL workflow added.
-- [ ] P2-04 Enable signed releases.
-- [ ] P2-05 Auto-update.
+- [ ] P2-04 Enable signed releases (blocked on SignPath secrets; see
+  `docs/RELEASE_BLOCKERS.md`).
+- [ ] P2-05 Auto-update (blocked on signing keypair + HTTPS endpoint; see
+  `docs/RELEASE_BLOCKERS.md`).
 - [~] P2-06 Unhandled exceptions are appended to `logs/crash.log`; minidumps
   and a diagnostics bundle remain open.
 - [ ] P2-07 Commercial licensing/brand boundary (MIT code stays public).
