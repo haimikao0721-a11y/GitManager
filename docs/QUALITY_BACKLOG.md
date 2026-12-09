@@ -32,8 +32,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [~] Terminal state/actions moved into `store/terminalSlice.ts` and agent
   storage helpers into `store/agentStorage.ts`; agent/repo action slices still
   live in `store/app.ts`.
-- [~] P1-05 Terminal search extracted to `TerminalSearchBar.tsx`; TerminalPane /
-  WorkspacePage and lint/format tooling remain open.
+- [~] Terminal search, tab bar and Workspace branch/file components extracted;
+  TerminalPane internals and lint/format tooling remain open.
 - [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
   when the core process is gone. A true daemon for app-close persistence is open.
 - [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and

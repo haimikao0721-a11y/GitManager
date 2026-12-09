@@ -28,6 +28,7 @@ import {
 } from '@/components/TerminalPane'
 import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
 import { backgroundMediaUrl, resolveOpaqueTerminalChrome } from '@/lib/appearance'
+import { TerminalTabBar } from '@/components/TerminalTabBar'
 import {
   colorWithAlpha,
   normalizeTerminalAppearance,
@@ -775,68 +776,19 @@ export function TerminalPage({ active }: { active: boolean }) {
         </div>
       </header>
 
-      <div className="flex min-h-0 shrink-0 items-center gap-1 overflow-x-auto border-b border-[var(--border)] bg-[var(--bg-elevated)] px-2 py-1.5">
-        {repoTabs.map((tab) => {
-          const selected = tab.id === activeTab?.id
-          return (
-            <div
-              key={tab.id}
-              className={cn(
-                'flex shrink-0 items-center rounded-md border transition-colors',
-                selected
-                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]'
-                  : 'border-transparent hover:bg-[var(--panel-soft)]'
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  if (Date.now() - dragClickGuardRef.current < 250) return
-                  activateTerminal(tab.id)
-                }}
-                onPointerDown={(event) => startTabDrag(event, tab.id)}
-                className="focus-ring group flex h-7 min-w-0 cursor-grab items-center gap-1.5 rounded-l-md px-2 text-[11px] active:cursor-grabbing"
-                title={`${tab.title} · ${tab.shell} · ${tab.cwd}\n${t('terminalDragHint')}`}
-              >
-                <GripVertical className="h-3 w-3 shrink-0 text-[var(--faint)] opacity-50 transition-opacity group-hover:opacity-100" />
-                <span
-                  className={cn(
-                    'h-1.5 w-1.5 shrink-0 rounded-full',
-                    tab.running ? 'bg-[var(--success)]' : 'bg-[var(--faint)]'
-                  )}
-                />
-                <span className={cn('truncate', selected ? 'text-[var(--text-strong)]' : 'text-[var(--muted)]')}>
-                  {tab.title}
-                </span>
-                {!tab.running ? (
-                  <span className="text-[9px] text-[var(--faint)]">{t('terminalExited')}</span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                aria-label={t('terminalClose')}
-                title={t('terminalClose')}
-                onClick={() => void closeTerminalTab(tab.id)}
-                className="focus-ring mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--faint)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )
-        })}
-        <Tooltip content={t('terminalNew')}>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label={t('terminalNew')}
-            disabled={repoTabs.length >= limit || Boolean(loading.terminal)}
-            onClick={() => void newTerminal()}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
-        </Tooltip>
-        {loading.terminal ? <Spinner className="ml-1" /> : null}
-      </div>
+      <TerminalTabBar
+        tabs={repoTabs}
+        activeId={activeTab?.id}
+        limit={limit}
+        loading={Boolean(loading.terminal)}
+        onActivate={(id) => {
+          if (Date.now() - dragClickGuardRef.current < 250) return
+          activateTerminal(id)
+        }}
+        onStartDrag={startTabDrag}
+        onClose={(id) => void closeTerminalTab(id)}
+        onNew={() => void newTerminal()}
+      />
 
       <div
         ref={layoutRef}
