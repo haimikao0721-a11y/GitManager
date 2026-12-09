@@ -5,6 +5,7 @@ import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { TerminalSearchBar } from '@/components/TerminalSearchBar'
+import { TerminalMediaBar } from '@/components/TerminalMediaBar'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -2323,35 +2324,12 @@ export function TerminalPane({
             terminalRef.current?.focus()
           }}
         />
-        <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden">
-          {stagedMedia.map((item) => (
-            <span
-              key={item.path}
-              className="inline-flex max-w-[240px] shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
-            >
-              <span className="truncate">{item.name || item.path}</span>
-              <button
-                type="button"
-                className="text-[var(--muted)] hover:text-[var(--text)]"
-                aria-label={t('terminalMediaRemove', { name: item.name || item.path })}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => mediaActionsRef.current?.remove(item.path)}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          {stagedMedia.length > 0 ? (
-            <span className="shrink-0 text-[11px] text-[var(--muted)]">
-              {mediaTarget === 'agent' ? t('terminalMediaReady') : t('terminalMediaQueued')}
-            </span>
-          ) : null}
-        </div>
-        {mediaDragOver ? (
-          <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-md border border-dashed border-[var(--accent)] bg-[var(--panel-soft)] px-4 text-center text-[12px] text-[var(--text)]">
-            {t('terminalMediaDropHint')}
-          </div>
-        ) : null}
+        <TerminalMediaBar
+          items={stagedMedia}
+          target={mediaTarget}
+          dragOver={mediaDragOver}
+          onRemove={(path) => mediaActionsRef.current?.remove(path)}
+        />
       </div>
     </div>
   )
