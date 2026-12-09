@@ -212,6 +212,7 @@ def main() -> int:
     parser.add_argument("--package", action="store_true", help="also create release zip archive (excludes data/)")
     args = parser.parse_args()
 
+    run([sys.executable, str(ROOT / "tools" / "pipeline" / "rpc_schema.py"), "--check"])
     check_environment(core_only=args.core_only)
     if not args.ui_only:
         core_exe = build_core()

@@ -1371,6 +1371,8 @@ struct AgentTaskManager::TaskState {
     std::string permissionOptionId;
     std::string autoPermissionOptionId;
     std::atomic<bool> autoApprove{false};
+    std::string acpSessionId;
+    std::string resumeSessionId;
     std::string autonomy = "collaborate";
     int maxAutoContinues = 0;
     int autoContinues = 0;
@@ -1449,6 +1451,7 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"attachments", task.attachments},
         {"pendingPermission", task.pendingPermission},
         {"autoApprove", task.autoApprove.load()},
+        {"acpSessionId", task.acpSessionId},
         {"autonomy", task.autonomy},
         {"autoContinues", task.autoContinues},
         {"maxAutoContinues", task.maxAutoContinues},
@@ -1476,6 +1479,13 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
         throw std::runtime_error(UiText("请输入要执行的操作指令。", "Please enter a prompt or command."));
     }
 
+    std::string inheritedSessionId;
+    if (!parentId.empty()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto parent = FindTaskLocked(parentId);
+        if (parent) inheritedSessionId = parent->acpSessionId;
+    }
+
     auto task = std::make_shared<TaskState>();
     task->id = "task_" + RandomId().substr(0, 10);
     task->alias = ext.alias;
@@ -1488,6 +1498,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->parentId = parentId;
     task->threadId = threadId;
     task->mcpServers = mcpServers;
+    task->resumeSessionId = inheritedSessionId;
     task->autoApprove.store(autoApprove);
     task->autonomy = NormalizeAutonomy(autonomy);
     task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
@@ -1805,6 +1816,7 @@ void AgentTaskManager::RestoreTasks(const std::string& path, const Config& confi
             }
             if (obj.contains("usage")) task->usage = obj["usage"];
             task->autoApprove.store(obj.value("autoApprove", false));
+            task->acpSessionId = obj.value("acpSessionId", "");
             task->autonomy = NormalizeAutonomy(obj.value("autonomy", "collaborate"));
             task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
             task->autoContinues = obj.value("autoContinues", 0);
@@ -1979,11 +1991,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     }
 
     json promptCapabilities = json::object();
+    bool loadSessionCapable = false;
     if (initRes.contains("agentCapabilities") && initRes["agentCapabilities"].is_object()) {
         const json& agentCaps = initRes["agentCapabilities"];
         if (agentCaps.contains("promptCapabilities") && agentCaps["promptCapabilities"].is_object()) {
             promptCapabilities = agentCaps["promptCapabilities"];
         }
+        loadSessionCapable = agentCaps.value("loadSession", false);
     }
 
     int nextRequestId = 2;
@@ -2033,45 +2047,88 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
 
-    // 2. session/new
+    // 2. resume the previous thread when the agent supports session/load,
+    // otherwise create a fresh ACP session.
     std::string cwd = task->repoPath.empty() ? fs::current_path().string() : task->repoPath;
-    int sessionReqId = nextRequestId++;
-    json sessReq{
-        {"jsonrpc", "2.0"},
-        {"id", sessionReqId},
-        {"method", "session/new"},
-        {"params", {
-            {"cwd", cwd},
-            {"mcpServers", task->mcpServers}
-        }}
-    };
-    if (!proc.WriteJsonLine(sessReq)) {
-        updateAndEmit("failed", [&]() {
-            task->status = "failed";
-            task->error = UiText("创建 ACP 会话失败。", "Failed to send ACP session/new.");
-        });
-        return;
+    std::string sessionId;
+    json sessRes = json::object();
+    bool resumed = false;
+    if (loadSessionCapable && !task->resumeSessionId.empty()) {
+        int loadReqId = nextRequestId++;
+        json loadReq{
+            {"jsonrpc", "2.0"},
+            {"id", loadReqId},
+            {"method", "session/load"},
+            {"params", {
+                {"sessionId", task->resumeSessionId},
+                {"cwd", cwd},
+                {"mcpServers", task->mcpServers}
+            }}
+        };
+        if (proc.WriteJsonLine(loadReq)) {
+            json loadRes;
+            if (waitResponse(loadReqId, stepErr, loadRes, 45)) {
+                sessionId = loadRes.value("sessionId", task->resumeSessionId);
+                if (!sessionId.empty()) {
+                    sessRes = loadRes;
+                    resumed = true;
+                    updateAndEmit("update", [&]() {
+                        task->steps.push_back(json{
+                            {"toolCallId", "session-resume"},
+                            {"title", UiText("恢复 ACP 会话", "Resumed ACP session")},
+                            {"status", "completed"},
+                        });
+                    });
+                }
+            }
+        }
+        if (!resumed && task->cancelRequested.load()) {
+            updateAndEmit("cancelled", [&]() {
+                task->status = "cancelled";
+                task->pendingPermission = nullptr;
+            });
+            return;
+        }
     }
-    json sessRes;
-    if (!waitResponse(sessionReqId, stepErr, sessRes, 45)) {
-        std::string loginHint = task->extension.loginCommand.empty()
-                                    ? ""
-                                    : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：", "Try logging in via: ") +
-                                       task->extension.loginCommand);
-        updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
-            task->status = task->cancelRequested.load() ? "cancelled" : "failed";
-            task->error = stepErr + loginHint;
-        });
-        return;
+    if (!resumed) {
+        int sessionReqId = nextRequestId++;
+        json sessReq{
+            {"jsonrpc", "2.0"},
+            {"id", sessionReqId},
+            {"method", "session/new"},
+            {"params", {
+                {"cwd", cwd},
+                {"mcpServers", task->mcpServers}
+            }}
+        };
+        if (!proc.WriteJsonLine(sessReq)) {
+            updateAndEmit("failed", [&]() {
+                task->status = "failed";
+                task->error = UiText("创建 ACP 会话失败。", "Failed to send ACP session/new.");
+            });
+            return;
+        }
+        if (!waitResponse(sessionReqId, stepErr, sessRes, 45)) {
+            std::string loginHint = task->extension.loginCommand.empty()
+                                        ? ""
+                                        : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：", "Try logging in via: ") +
+                                           task->extension.loginCommand);
+            updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
+                task->status = task->cancelRequested.load() ? "cancelled" : "failed";
+                task->error = stepErr + loginHint;
+            });
+            return;
+        }
+        sessionId = sessRes.value("sessionId", "");
+        if (sessionId.empty()) {
+            updateAndEmit("failed", [&]() {
+                task->status = "failed";
+                task->error = UiText("ACP 未返回有效 sessionId。", "ACP returned empty sessionId.");
+            });
+            return;
+        }
     }
-    std::string sessionId = sessRes.value("sessionId", "");
-    if (sessionId.empty()) {
-        updateAndEmit("failed", [&]() {
-            task->status = "failed";
-            task->error = UiText("ACP 未返回有效 sessionId。", "ACP returned empty sessionId.");
-        });
-        return;
-    }
+    updateAndEmit("update", [&]() { task->acpSessionId = sessionId; });
 
     // Prefer a high-execution session mode (build/code/agent) over ask/plan.
     std::string targetMode = PickSessionMode(sessRes.value("modes", json::object()), task->autonomy);

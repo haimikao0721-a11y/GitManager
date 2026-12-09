@@ -79,6 +79,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 - **统一会话**：同一线程的所有轮次归到同一 `threadId`；`/session` 切换就是切换线程。
 - **有界注入**：注入内容 = 稳定事实（仓库/ACP/模型/涉及文件） + 较早轮次的压缩摘要 + 最近若干轮原文 + 本次用户请求（始终原文保留）。
 - **自动压缩**：当 ACP 通过 `session/update` 的 `usage_update` 报告 `used / size ≥ 80%`（阈值 `AUTO_COMPACT_RATIO`），或未压缩轮次超过上限时，在下一轮开始前折叠较早轮次为摘要。`size` 由各模型自带，因此不同 ACP/模型自动适配各自窗口。
+- **会话恢复**：如果 ACP 在 `initialize` 声明 `agentCapabilities.loadSession`，追问会在新进程里先尝试 `session/load`，成功则复用原会话；失败再回退 `session/new`。这能减少跨进程追问的上下文重复。
 - **手动压缩**：`/compact` 立即折叠较早轮次并打印摘要规模；`/compact clear` 清除该线程摘要。
 - **持久化**：压缩摘要按 `threadId` 存于本地，历史任务被裁剪后仍可继续；切换 ACP 或重启后仍保持正确上下文。
 - **跨 ACP 交接**：`/session <序号> @别名` 用同一套有界上下文生成接管提示，目标 ACP 不必重复原文。

@@ -20,8 +20,10 @@ Content-Type: application/json
 失败：
 
 ```json
-{"id":1,"ok":false,"error":{"code":"error","message":"..."}}
+{"id":1,"ok":false,"error":{"code":"method_not_found","message":"..."}}
 ```
+
+稳定错误码包括 `method_not_found`、`extension_not_found`、`task_not_found`、`repo_invalid`、`invalid_params` 和兜底的 `error`。完整方法清单由 `tools/pipeline/rpc_schema.py` 生成，见 [RPC_REFERENCE.generated.md](RPC_REFERENCE.generated.md)；构建会在清单过期时失败。
 
 ## 系统 / 配置
 
@@ -189,7 +191,7 @@ Content-Type: application/json
 | `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission` |
 | `agent.task.cancel` | `{id}` | 取消任务 |
 
-`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
+追问若命中 `agentCapabilities.loadSession`，会先尝试 `session/load` 复用父任务会话，失败再回退 `session/new`。`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
 
 `autonomy` 为 `collaborate`（默认）/ `auto` / `unattended`。`auto` 会在首条指令前注入执行契约，并允许最多 2 次“确认式收尾”后的自动续跑；`unattended` 使用更强的自主契约，最多 4 次。自动续跑复用同一 ACP 会话继续 `session/prompt`，不会新建进程。`autoApprove=true` 时权限请求优先选择 `allow_always`（其次 `allow_once`），并对该任务后续请求持续生效；包含删除、强推、`git reset --hard` 等破坏性模式的请求仍会等待人工确认。若 ACP 在 `session/new` 返回 `modes`，客户端会自动避开 `ask`/`plan`，优先 `build`/`code`/`agent`。
 

@@ -71,11 +71,12 @@ def main() -> int:
                     "protocolVersion": 1,
                     "agentInfo": {"name": "mock-acp", "version": "0.0.1"},
                     "agentCapabilities": {
+                        "loadSession": True,
                         "promptCapabilities": {
                             "image": True,
                             "audio": True,
                             "embeddedContext": True,
-                        }
+                        },
                     },
                     "authMethods": [],
                 },
@@ -96,6 +97,9 @@ def main() -> int:
             )
         elif method == "session/set_mode":
             reply(request_id, {})
+        elif method == "session/load":
+            session_id = params.get("sessionId") or session_id
+            reply(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
             prompt_count += 1
             if prompt_count == 1:

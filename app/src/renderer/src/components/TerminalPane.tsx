@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
+import { TerminalSearchBar } from '@/components/TerminalSearchBar'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -137,9 +138,7 @@ export function TerminalPane({
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const searchRef = useRef<SearchAddon | null>(null)
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
-  const [searchText, setSearchText] = useState('')
   const visibleRef = useRef(visible && active)
   const activeRef = useRef(active)
   const runningRef = useRef(tab.running)
@@ -2059,7 +2058,6 @@ export function TerminalPane({
       if (event.code === 'KeyF' && !event.shiftKey) {
         event.preventDefault()
         setSearchOpen(true)
-        window.setTimeout(() => searchInputRef.current?.focus(), 0)
         return false
       }
 
@@ -2316,67 +2314,14 @@ export function TerminalPane({
         }}
       >
         <div ref={containerRef} className="min-h-0 w-full flex-1 overflow-hidden" />
-        {searchOpen ? (
-          <div
-            className="absolute right-2 top-2 z-30 flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] p-1 shadow-lg"
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <input
-              ref={searchInputRef}
-              value={searchText}
-              onChange={(event) => {
-                const value = event.target.value
-                setSearchText(value)
-                if (value) {
-                  searchRef.current?.findNext(value, { incremental: true })
-                } else {
-                  searchRef.current?.clearDecorations()
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setSearchOpen(false)
-                  terminalRef.current?.focus()
-                } else if (event.key === 'Enter') {
-                  event.preventDefault()
-                  if (event.shiftKey) searchRef.current?.findPrevious(searchText)
-                  else searchRef.current?.findNext(searchText)
-                }
-              }}
-              placeholder={t('terminalSearchPlaceholder')}
-              aria-label={t('terminalSearchPlaceholder')}
-              className="h-7 w-[180px] rounded border border-[var(--border)] bg-[var(--panel)] px-2 text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
-            />
-            <button
-              type="button"
-              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
-              title={t('terminalSearchPrev')}
-              onClick={() => searchRef.current?.findPrevious(searchText)}
-            >
-              ↑
-            </button>
-            <button
-              type="button"
-              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
-              title={t('terminalSearchNext')}
-              onClick={() => searchRef.current?.findNext(searchText)}
-            >
-              ↓
-            </button>
-            <button
-              type="button"
-              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
-              title={t('terminalSearchClose')}
-              onClick={() => {
-                setSearchOpen(false)
-                terminalRef.current?.focus()
-              }}
-            >
-              ×
-            </button>
-          </div>
-        ) : null}
+        <TerminalSearchBar
+          addon={searchRef.current}
+          open={searchOpen}
+          onClose={() => {
+            setSearchOpen(false)
+            terminalRef.current?.focus()
+          }}
+        />
         <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden">
           {stagedMedia.map((item) => (
             <span

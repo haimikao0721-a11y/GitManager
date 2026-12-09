@@ -1,4 +1,5 @@
 #include "rpc_engine.hpp"
+#include "rpc_methods.generated.hpp"
 #include "mcp_bridge.hpp"
 #include "acp.hpp"
 #include "version.hpp"
@@ -537,6 +538,10 @@ json EnvQuickSetupAccountJson(const json& params) {
 }  // namespace
 
 json Dispatch(const std::string& method, const json& params) {
+    if (!IsKnownRpcMethod(method)) {
+        throw RpcError("method_not_found",
+                       UiText("未知方法：" + method, "Unknown method: " + method));
+    }
     auto bindRepoAccount = [&](const std::string& repoPath, const std::string& accountId) -> Config {
         std::string key = NormalizeRepoKey(repoPath);
         std::lock_guard<std::mutex> lock(g_configMutex);

@@ -26,10 +26,14 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [~] P1-01 Default runtime no longer falls back to Direct2D; it launches the
   same React UI in Edge/Chrome. Direct2D remains available via `--d2d` until
   the legacy code is deleted.
-- [ ] P1-02 RPC schema/codegen and centralized validation.
+- [~] P1-02 Generated RPC method contract (C++ whitelist, TS `RpcMethod`,
+  docs) and runtime method validation; full per-parameter schema and validation
+  remain open.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
-- [ ] P1-04 Split the Zustand store by domain.
-- [ ] P1-05 Split TerminalPane / WorkspacePage and add lint/format tooling.
+- [~] P1-04 Terminal state/actions moved into `store/terminalSlice.ts`; other
+  domains still live in `store/app.ts`.
+- [~] P1-05 Terminal search extracted to `TerminalSearchBar.tsx`; TerminalPane /
+  WorkspacePage and lint/format tooling remain open.
 - [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
   when the core process is gone. A true daemon for app-close persistence is open.
 - [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and
@@ -50,8 +54,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-17 Stop adding `D:\` to the default scan roots.
 - [ ] P1-18 Split the bilingual i18n dictionary.
 - [~] P1-19 Terminal search is accessible; broader screen-reader/IME audit open.
-- [~] P1-20 Completed task history now survives restarts; resuming an
-  interrupted ACP turn is open.
+- [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
+  with automatic `session/new` fallback; completed history survives restarts.
 - [~] P1-21 Configurable scrollback; WebGL renderer and list virtualization open.
 
 ## P2

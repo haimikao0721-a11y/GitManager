@@ -1509,6 +1509,39 @@ def main() -> int:
                 sum(1 for entry in mock_entries if entry.get("method") == "session/prompt") == 2,
                 "agent issued two prompts for one auto-continued task",
             )
+
+            follow = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mock",
+                    "prompt": "Follow up on the same session.",
+                    "repoPath": str(repo),
+                    "parentId": started["id"],
+                    "autonomy": "collaborate",
+                    "autoApprove": False,
+                },
+            )["task"]
+            followed = follow
+            for _ in range(120):
+                followed = core.rpc("agent.task.get", {"id": follow["id"]})["task"]
+                if followed.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            check(followed.get("status") == "completed", "agent follow-up task completed")
+            resumed_entries = [
+                json.loads(line)
+                for line in mock_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            check(
+                sum(1 for entry in resumed_entries if entry.get("method") == "session/load") == 1,
+                "agent follow-up resumes via session/load",
+            )
+            check(
+                sum(1 for entry in resumed_entries if entry.get("method") == "session/new") == 1,
+                "agent follow-up does not create a second ACP session",
+            )
+
             audit_log = core.config.parent / "logs" / "agent-audit.log"
             audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""
             check(
