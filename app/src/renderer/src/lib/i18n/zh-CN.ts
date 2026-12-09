@@ -147,6 +147,7 @@ export const zhCN = {
   stageHunkFail: '暂存失败',
 
   allBranchesAndTags: '全部分支与标签',
+  historyFilterAria: '历史筛选（分支/标签）',
   currentBranchWithUpstream: '当前分支（含上游）',
   localBranchesGroup: '本地分支',
   remoteBranchesGroup: '远程分支',

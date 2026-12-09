@@ -1486,6 +1486,7 @@ export function WorkspacePage() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={changesHeight >= 380 ? t('restoreHeight') : t('expandHeight')}
                           className="h-7 w-7"
                           onClick={() => setChangesHeight(changesHeight >= 380 ? 248 : 420)}
                         >
@@ -1500,6 +1501,7 @@ export function WorkspacePage() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={t('collapseChanges')}
                           className="h-7 w-7"
                           onClick={() => setChangesOverride(false)}
                         >

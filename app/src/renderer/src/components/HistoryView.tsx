@@ -130,7 +130,12 @@ export function HistoryView({
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2">
           <div className="flex items-center gap-3">
             <div className="w-[216px]">
-              <Select value={historyFilter} onChange={(event) => selectFilter(event.target.value)} className="h-8 text-xs">
+              <Select
+                value={historyFilter}
+                aria-label={t('historyFilterAria')}
+                onChange={(event) => selectFilter(event.target.value)}
+                className="h-8 text-xs"
+              >
                 <option value="all">{t('allBranchesAndTags')}</option>
                 <option value="current">{t('currentBranchWithUpstream')}</option>
                 {localBranches.length > 0 ? (

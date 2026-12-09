@@ -147,6 +147,7 @@ export const en: Messages = {
   stageHunkFail: 'Failed to stage hunk',
 
   allBranchesAndTags: 'All Branches & Tags',
+  historyFilterAria: 'History filter (branch/tag)',
   currentBranchWithUpstream: 'Current Branch (with Upstream)',
   localBranchesGroup: 'Local Branches',
   remoteBranchesGroup: 'Remote Branches',

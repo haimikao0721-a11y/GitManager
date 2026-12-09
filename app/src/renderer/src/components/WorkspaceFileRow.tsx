@@ -77,7 +77,13 @@ export function FileRow({
       >
         {!file.conflicted ? (
           <Tooltip content={t('viewDiffTooltip')}>
-            <Button size="icon" variant="ghost" className="h-7 w-7" onClick={onOpenDiff}>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('viewDiffTooltip')}
+              className="h-7 w-7"
+              onClick={onOpenDiff}
+            >
               <FileDiff className="h-3.5 w-3.5" />
             </Button>
           </Tooltip>
@@ -106,6 +112,7 @@ export function FileRow({
             <Button
               size="icon"
               variant="ghost"
+              aria-label={t('discardTooltip')}
               className="h-7 w-7 text-[var(--faint)] hover:text-[var(--danger)]"
               onClick={onDiscard}
               disabled={disabled}
