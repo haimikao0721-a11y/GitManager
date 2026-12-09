@@ -85,7 +85,13 @@ export function attachTerminalAgentStream(
         id: shortId
       })}${RESET}\r\n`
     )
-    const meta = [task.configValues?.model, task.configValues?.mode]
+    const autonomy =
+      task.autonomy === 'unattended'
+        ? tStatic('agentAutonomyUnattended')
+        : task.autonomy === 'auto'
+          ? tStatic('agentAutonomyAuto')
+          : ''
+    const meta = [task.configValues?.model, task.configValues?.mode, autonomy]
       .filter((value) => Boolean(value && String(value).trim()))
       .join(' · ')
     if (meta) write(`${DIM}  ${oneLine(meta, 180)}${RESET}\r\n`)

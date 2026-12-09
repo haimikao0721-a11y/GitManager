@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
@@ -41,6 +41,13 @@ import {
 } from '@/lib/agentConfig'
 import type { AgentConfigOption } from '@/types/api'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
+import {
+  clipboardEventFiles,
+  nativeFilePath,
+  readBrowserClipboardFiles,
+  readClipboardMediaPaths,
+  saveAttachmentFile
+} from '@/lib/terminalMedia'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
 
@@ -119,6 +126,10 @@ export function TerminalPane({
   const toast = useAppStore((state) => state.toast)
   const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
+  const [mediaDragOver, setMediaDragOver] = useState(false)
+  const [stagedMedia, setStagedMedia] = useState<AgentAttachment[]>([])
+  const [mediaTarget, setMediaTarget] = useState<'agent' | 'shell'>('shell')
+  const mediaActionsRef = useRef<{ remove: (path: string) => void } | null>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const visibleRef = useRef(visible && active)
@@ -136,7 +147,6 @@ export function TerminalPane({
   const appliedOptionsRef = useRef(desiredOptionsRef.current)
   const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
   const resizeTimerRef = useRef<number>(0)
-  const pulseTimerRef = useRef<number>(0)
   const fontEpochRef = useRef<number>(0)
   const ensureOpenedRef = useRef<(() => void) | null>(null)
   const errorShownRef = useRef(false)
@@ -185,20 +195,29 @@ export function TerminalPane({
     appliedOptionsRef.current = initial
     lastPtySizeRef.current = null
 
+    let lastPtyOutputAt = 0
     const schedulePtyResize = (cols: number, rows: number, immediate = false) => {
       const prev = lastPtySizeRef.current
       if (prev && prev.cols === cols && prev.rows === rows) return
       window.clearTimeout(resizeTimerRef.current)
       const send = () => {
-        if (agentModeRef.current) {
-          // Never resize ConPTY while an agent task/follow-up/fusion owns the
-          // screen. PowerShell redraws (or clears) its viewport on resize,
-          // which used to wipe the task transcript on F11 / fullscreen.
+        if (agentModeRef.current || Date.now() - lastPtyOutputAt < 800) {
+          // PowerShell reprints its whole viewport on any ConPTY resize and
+          // covers the live screen with its old buffer. Hold a real size
+          // change until the agent releases the screen and the shell is quiet.
           pendingPtySizeRef.current = { cols, rows }
+          if (!agentModeRef.current) {
+            resizeTimerRef.current = window.setTimeout(() => {
+              const pending = pendingPtySizeRef.current
+              if (!pending) return
+              schedulePtyResize(pending.cols, pending.rows, true)
+            }, 800)
+          }
           return
         }
         const latest = lastPtySizeRef.current
         if (latest && latest.cols === cols && latest.rows === rows) return
+        pendingPtySizeRef.current = null
         lastPtySizeRef.current = { cols, rows }
         void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
       }
@@ -235,14 +254,18 @@ export function TerminalPane({
     const fitNow = (immediatePty = false, force = false) => {
       if (!openedRef.current || !isContainerRenderable()) return
       const box = container.getBoundingClientRect()
-      if (
-        !force &&
-        lastFitBox &&
-        Math.abs(lastFitBox.width - box.width) < 0.5 &&
-        Math.abs(lastFitBox.height - box.height) < 0.5
-      ) {
-        term.refresh(0, Math.max(0, term.rows - 1))
-        return
+      if (!force && lastFitBox) {
+        const dw = Math.abs(lastFitBox.width - box.width)
+        const dh = Math.abs(lastFitBox.height - box.height)
+        if (dw < 0.5 && dh < 0.5) {
+          term.refresh(0, Math.max(0, term.rows - 1))
+          return
+        }
+        const cellH = Math.max(8, container.clientHeight / Math.max(1, term.rows))
+        const cellW = Math.max(4, container.clientWidth / Math.max(1, term.cols))
+        // Compare against the last size we actually applied, so a slow drag
+        // still accumulates. A single one-row or scrollbar jump does not.
+        if (dh < cellH * 2 && dw < cellW * 3) return
       }
       lastFitBox = { width: box.width, height: box.height }
       try {
@@ -325,22 +348,6 @@ export function TerminalPane({
     }
     ensureOpenedRef.current = ensureOpened
 
-    const triggerPtyRedrawPulse = () => {
-      if (!runningRef.current || !openedRef.current || !isContainerRenderable()) return
-      const cols = term.cols
-      const rows = term.rows
-      if (cols <= 2 || rows < 1) return
-      window.clearTimeout(pulseTimerRef.current)
-      lastPtySizeRef.current = { cols: cols - 1, rows }
-      void window.api.terminal.resize(tab.id, cols - 1, rows).catch(() => {})
-      pulseTimerRef.current = window.setTimeout(() => {
-        if (!openedRef.current) return
-        lastPtySizeRef.current = { cols, rows }
-        void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
-        term.refresh(0, Math.max(0, term.rows - 1))
-      }, 45)
-    }
-
     const recoverTerminal = (action: 'refresh' | 'reset') => {
       if (!isContainerRenderable()) return
       if (!openedRef.current) {
@@ -353,8 +360,10 @@ export function TerminalPane({
       const next = desiredOptionsRef.current
       forceRecalculateMetrics(term, next)
       appliedOptionsRef.current = next
+      // Repaint from xterm's own buffer. A ConPTY size pulse would make
+      // PowerShell reprint its old screen over the current output.
       fitNow(true, true)
-      triggerPtyRedrawPulse()
+      term.refresh(0, Math.max(0, term.rows - 1))
       if (activeRef.current) term.focus()
     }
 
@@ -402,6 +411,26 @@ export function TerminalPane({
     let followUpHintShown = false
     let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
 
+    const publishMedia = () => {
+      if (disposed) return
+      setStagedMedia(pendingAttachments.slice())
+      setMediaTarget(pendingAlias || followUpTask || fusionLevel ? 'agent' : 'shell')
+    }
+    const assignPending = (next: AgentAttachment[]) => {
+      pendingAttachments = next
+      publishMedia()
+    }
+    const pendingPromptMark = () => {
+      if (pendingAttachments.length === 0) return ''
+      return `\x1b[32m${pendingAttachments
+        .map((item) => `[${item.name || 'file'}]`)
+        .join(' ')}\x1b[0m `
+    }
+    const mediaOnlyPrompt = () =>
+      t('terminalMediaOnlyPrompt', {
+        files: pendingAttachments.map((item) => item.name || item.path).join(', ')
+      })
+
     const printAliasPrompt = (alias: string, withHint = true) => {
       agentModeRef.current = true
       activeTask = null
@@ -415,7 +444,8 @@ export function TerminalPane({
           `\r\n\x1b[2m${t('terminalAgentNeedPromptShort', { alias })}\x1b[0m\r\n`
         )
       }
-      writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+      writeLocal(`\x1b[36m@${alias} ›\x1b[0m ${pendingPromptMark()}`)
+      publishMedia()
       if (activeRef.current) term.focus()
     }
 
@@ -433,7 +463,8 @@ export function TerminalPane({
         followUpHintShown = true
         writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHint')}\x1b[0m\r\n`)
       }
-      writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m `)
+      writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m ${pendingPromptMark()}`)
+      publishMedia()
       if (activeRef.current) term.focus()
     }
 
@@ -637,7 +668,8 @@ export function TerminalPane({
       pendingAlias = alias
       followUpReady = true
       atRouter?.reset()
-      writeLocal(`\x1b[36m@${alias} ›\x1b[0m `)
+      writeLocal(`\x1b[36m@${alias} ›\x1b[0m ${pendingPromptMark()}`)
+      publishMedia()
       if (activeRef.current) term.focus()
     }
 
@@ -656,7 +688,8 @@ export function TerminalPane({
         fusionHintShown = true
         writeLocal(`\r\n\x1b[2m${t('terminalFusionPromptHint')}\x1b[0m\r\n`)
       }
-      writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m `)
+      writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m ${pendingPromptMark()}`)
+      publishMedia()
       if (activeRef.current) term.focus()
     }
 
@@ -666,6 +699,18 @@ export function TerminalPane({
         printFusionPrompt(level)
         return
       }
+      const staged = pendingAttachments.slice()
+      assignPending([])
+      const restoreStaged = () => {
+        if (staged.length === 0) return
+        assignPending(mergeAttachments(pendingAttachments, staged.map((item) => item.path)))
+      }
+      const goalText =
+        staged.length === 0
+          ? text
+          : `${text}\n\n${staged
+              .map((item) => `[${item.kind || 'file'}] ${item.name || item.path}`)
+              .join('\n')}`
       agentModeRef.current = true
       activeTask = null
       fusionLevel = level
@@ -681,6 +726,7 @@ export function TerminalPane({
       let state = useAppStore.getState()
       const enabled = (state.config?.agentExtensions ?? []).filter((ext) => ext.enabled)
       if (enabled.length < 2) {
+        restoreStaged()
         writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
         printFusionPrompt(level)
         return
@@ -701,6 +747,7 @@ export function TerminalPane({
         models: state.extensionModels
       })
       if ('error' in planned) {
+        restoreStaged()
         writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
         printFusionPrompt(level)
         return
@@ -710,7 +757,7 @@ export function TerminalPane({
       for (const worker of plan.workers) {
         workerConfigValues[worker.alias.toLowerCase()] = worker.configValues
       }
-      const goalPreview = sanitizeTerminalText(text)
+      const goalPreview = sanitizeTerminalText(goalText)
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 220)
@@ -732,16 +779,18 @@ export function TerminalPane({
       const request = state.runAgentCoordinator({
         brainAlias: plan.brain.alias,
         workerAliases: plan.workers.map((worker) => worker.alias),
-        goal: text,
+        goal: goalText,
         repoPath: tab.repoPath || state.selectedRepoPath,
         maxRounds: plan.maxRounds,
         useMcp: false,
         difficulty: level,
         brainConfigValues: plan.brain.configValues,
-        workerConfigValues
+        workerConfigValues,
+        attachments: staged
       })
       const runId = useAppStore.getState().agentCoordinator?.id
       if (!runId) {
+        restoreStaged()
         writeLocal(`\r\n\x1b[31m[${t('terminalFusionFailed')}]\x1b[0m\r\n`)
         printFusionPrompt(level)
         return
@@ -753,6 +802,7 @@ export function TerminalPane({
       })
       void request.then((id) => {
         if (!id && !disposed) {
+          restoreStaged()
           writeLocal(`\r\n\x1b[31m[${t('terminalFusionFailed')}]\x1b[0m\r\n`)
           printFusionPrompt(level)
         }
@@ -1166,9 +1216,9 @@ export function TerminalPane({
       activeTask = null
       followUpTask = null
       pendingAlias = null
-      pendingAttachments = []
-      handoffContext = ''
       fusionLevel = null
+      assignPending([])
+      handoffContext = ''
       fusionRunId = null
       fusionCleanup?.()
       fusionCleanup = null
@@ -1246,7 +1296,7 @@ export function TerminalPane({
     const handleAttachCommand = async (argText: string) => {
       const text = argText.trim()
       if (/^(clear|reset|detach)$/i.test(text)) {
-        pendingAttachments = []
+        assignPending([])
         writeLocal(
           `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
         )
@@ -1278,7 +1328,7 @@ export function TerminalPane({
         reprintAgentPrompt()
         return
       }
-      pendingAttachments = mergeAttachments(pendingAttachments, paths)
+      assignPending(mergeAttachments(pendingAttachments, paths))
       writeLocal(
         `\r\n\x1b[32m[${t('terminalAgentAttachAdded', {
           count: String(paths.length),
@@ -1372,8 +1422,8 @@ export function TerminalPane({
       agentModeRef.current = true
       followUpReady = false
       const parent = followUpTask
-      const extraAttachments = pendingAttachments
-      pendingAttachments = []
+      const extraAttachments = pendingAttachments.slice()
+      assignPending([])
       const request =
         fromFollowUp && parent
           ? state.followUpAgentTask(parent.id, prompt, extraAttachments)
@@ -1384,11 +1434,18 @@ export function TerminalPane({
               attachments: extraAttachments,
               displayPrompt
             })
+      const attachedNames = extraAttachments
+        .map((item) => item.name || item.path)
+        .filter(Boolean)
+        .join(', ')
       writeLocal(
-        `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}]\x1b[0m\r\n`
+        `\r\n\x1b[2m[${t('terminalAgentDispatching', { alias })}${
+          attachedNames ? ` · ${attachedNames}` : ''
+        }]\x1b[0m\r\n`
       )
       void request.then((task) => {
         if (!task) {
+          assignPending(mergeAttachments(pendingAttachments, extraAttachments.map((item) => item.path)))
           writeLocal(
             `\r\n\x1b[31m[${t(
               fromFollowUp
@@ -1397,6 +1454,7 @@ export function TerminalPane({
             )}]\x1b[0m\r\n`
           )
           if (parent) printFollowUpPrompt(parent)
+          else if (pendingAlias) printAliasPrompt(pendingAlias, false)
           return
         }
         attachTaskStream(task)
@@ -1417,7 +1475,6 @@ export function TerminalPane({
       activeTask = null
       followUpTask = null
       pendingAlias = null
-      pendingAttachments = []
       handoffContext = ''
       fusionLevel = null
       fusionRunId = null
@@ -1425,6 +1482,7 @@ export function TerminalPane({
       fusionCleanup = null
       atRouter?.reset()
       flushPendingPtyResize()
+      publishMedia()
       writeLocal(
         `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
       )
@@ -1451,6 +1509,36 @@ export function TerminalPane({
     const handleFollowUpLine = (line: string) => {
       const text = line.trim()
       if (!text) {
+        if (
+          pendingAttachments.length > 0 &&
+          !findPendingPermissionTask() &&
+          (pendingAlias || followUpTask || fusionLevel)
+        ) {
+          const prompt = mediaOnlyPrompt()
+          if (fusionLevel) {
+            void runFusion(fusionLevel, prompt)
+            return
+          }
+          if (pendingAlias) {
+            const alias = pendingAlias
+            const context = handoffContext
+            pendingAlias = null
+            handoffContext = ''
+            followUpReady = false
+            const full = context ? `${context}\n\nNew user request:\n${prompt}` : prompt
+            writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${alias}\x1b[0m ${prompt}\r\n`)
+            startTask(alias, full, false, prompt)
+            return
+          }
+          if (followUpTask) {
+            const parent = followUpTask
+            writeLocal(
+              `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${prompt}\r\n`
+            )
+            startTask(parent.alias, prompt, true)
+            return
+          }
+        }
         if (pendingAlias) printAliasPrompt(pendingAlias, false)
         else if (followUpTask) printFollowUpPrompt(followUpTask, false)
         else if (fusionLevel) printFusionPrompt(fusionLevel)
@@ -1557,7 +1645,7 @@ export function TerminalPane({
         return
       }
       if (/^\/detach(?:\s|$)/i.test(text)) {
-        pendingAttachments = []
+        assignPending([])
         writeLocal(
           `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
         )
@@ -1682,7 +1770,7 @@ export function TerminalPane({
       } else if (/^\/attachments?(?:\s|$)/i.test(line)) {
         printPendingAttachments()
       } else if (/^\/detach(?:\s|$)/i.test(line)) {
-        pendingAttachments = []
+        assignPending([])
         writeLocal(
           `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
         )
@@ -1777,6 +1865,12 @@ export function TerminalPane({
     })
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {
+        lastPtyOutputAt = Date.now()
+        if (agentModeRef.current) {
+          // The shell is idle while an agent owns the screen. Bytes that
+          // arrive here are a delayed ConPTY repaint, not command output.
+          return
+        }
         if (!openedRef.current) {
           pendingOutputRef.current.push(chunk)
           if (pendingOutputRef.current.length > 512) {
@@ -1819,15 +1913,98 @@ export function TerminalPane({
       }
     }
 
-    const pasteFromClipboard = async () => {
-      try {
-        const text = await readClipboardText()
-        if (text) {
-          atRouter.handlePaste(text)
-          term.focus()
+    const addAttachmentPaths = (paths: string[]) => {
+      const clean = paths.map((item) => item.trim()).filter(Boolean)
+      if (clean.length === 0) return
+      const seen = new Set(pendingAttachments.map((item) => item.path.toLowerCase()))
+      const fresh = clean.filter((item) => !seen.has(item.toLowerCase()))
+      if (fresh.length === 0) {
+        toast(
+          'info',
+          t('terminalAgentAttachList', {
+            count: String(pendingAttachments.length),
+            files: attachmentSummary()
+          })
+        )
+        return
+      }
+      assignPending(mergeAttachments(pendingAttachments, fresh))
+      const message = t('terminalAgentAttachAdded', {
+        count: String(fresh.length),
+        files: fresh.map((item) => attachmentFromPath(item).name || item).join(', ')
+      })
+      const idle = atRouter?.isLineIdle() ?? true
+      const inAgent = Boolean(pendingAlias || followUpTask || fusionLevel)
+      if (inAgent && idle) {
+        writeLocal(`\r\n\x1b[32m[${message}]\x1b[0m\r\n`)
+        writeLocal(`\x1b[2m[${t('terminalMediaReady')}]\x1b[0m\r\n`)
+        reprintAgentPrompt()
+      } else if (inAgent) {
+        toast('success', message, t('terminalMediaReady'))
+      } else {
+        toast('success', message, t('terminalMediaQueued'))
+      }
+    }
+    mediaActionsRef.current = {
+      remove: (path: string) => {
+        const next = pendingAttachments.filter((item) => item.path !== path)
+        if (next.length === pendingAttachments.length) return
+        assignPending(next)
+        if ((pendingAlias || followUpTask || fusionLevel) && (atRouter?.isLineIdle() ?? true)) {
+          reprintAgentPrompt()
         }
-      } catch {
-        toast('error', t('terminalPasteFailed'))
+      }
+    }
+    let pasteBusy = false
+    const pasteFromClipboard = async () => {
+      if (pasteBusy) return
+      pasteBusy = true
+      try {
+        try {
+          const mediaPaths = await readClipboardMediaPaths()
+          if (mediaPaths.length > 0) {
+            addAttachmentPaths(mediaPaths)
+            term.focus()
+            return
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          if (message && !/剪切板|clipboard|未知方法|Unknown method/i.test(message)) {
+            toast('error', t('terminalMediaSaveFailed'), message)
+            return
+          }
+        }
+        try {
+          const browserFiles = await readBrowserClipboardFiles()
+          if (browserFiles.length > 0) {
+            const saved: string[] = []
+            for (const file of browserFiles) {
+              saved.push(await saveAttachmentFile(file))
+            }
+            addAttachmentPaths(saved)
+            term.focus()
+            return
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : ''
+          toast(
+            'error',
+            message === 'too-large' ? t('terminalMediaTooLarge') : t('terminalMediaSaveFailed'),
+            message === 'too-large' || message === 'save-failed' ? undefined : message
+          )
+          return
+        }
+        try {
+          const text = await readClipboardText()
+          if (text) {
+            atRouter.handlePaste(text)
+            term.focus()
+          }
+        } catch {
+          toast('error', t('terminalPasteFailed'))
+        }
+      } finally {
+        pasteBusy = false
       }
     }
 
@@ -1879,6 +2056,37 @@ export function TerminalPane({
       event.stopPropagation()
     }
     const handlePasteEvent = (event: ClipboardEvent) => {
+      if (pasteBusy) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      const files = clipboardEventFiles(event.clipboardData)
+      if (files.length > 0) {
+        event.preventDefault()
+        event.stopPropagation()
+        void (async () => {
+          const saved: string[] = []
+          let failed = ''
+          for (const file of files) {
+            try {
+              saved.push(nativeFilePath(file) || (await saveAttachmentFile(file)))
+            } catch (error) {
+              failed = error instanceof Error ? error.message : 'save-failed'
+            }
+          }
+          if (saved.length > 0) addAttachmentPaths(saved)
+          if (failed) {
+            toast(
+              'error',
+              failed === 'too-large' ? t('terminalMediaTooLarge') : t('terminalMediaSaveFailed'),
+              failed === 'too-large' || failed === 'save-failed' ? undefined : failed
+            )
+          }
+          term.focus()
+        })()
+        return
+      }
       const text = event.clipboardData?.getData('text/plain')
       if (!text) return
       event.preventDefault()
@@ -1888,6 +2096,59 @@ export function TerminalPane({
     }
     container.addEventListener('copy', handleCopyEvent, true)
     container.addEventListener('paste', handlePasteEvent, true)
+
+    const dropTarget = container.parentElement ?? container
+    const dragHasFiles = (event: DragEvent) =>
+      Array.from(event.dataTransfer?.types ?? []).includes('Files')
+    let mediaDragDepth = 0
+    const handleMediaDragEnter = (event: DragEvent) => {
+      if (!dragHasFiles(event)) return
+      event.preventDefault()
+      mediaDragDepth += 1
+      setMediaDragOver(true)
+    }
+    const handleMediaDragOver = (event: DragEvent) => {
+      if (!dragHasFiles(event)) return
+      event.preventDefault()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    }
+    const handleMediaDragLeave = (event: DragEvent) => {
+      if (!dragHasFiles(event)) return
+      mediaDragDepth = Math.max(0, mediaDragDepth - 1)
+      if (mediaDragDepth === 0) setMediaDragOver(false)
+    }
+    const handleMediaDrop = (event: DragEvent) => {
+      if (!dragHasFiles(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      mediaDragDepth = 0
+      setMediaDragOver(false)
+      const files = Array.from(event.dataTransfer?.files ?? []).slice(0, 32)
+      void (async () => {
+        const saved: string[] = []
+        let failed = ''
+        for (const file of files) {
+          try {
+            saved.push(nativeFilePath(file) || (await saveAttachmentFile(file)))
+          } catch (error) {
+            failed = error instanceof Error ? error.message : 'save-failed'
+          }
+        }
+        if (saved.length > 0) addAttachmentPaths(saved)
+        if (failed) {
+          toast(
+            'error',
+            failed === 'too-large' ? t('terminalMediaTooLarge') : t('terminalMediaSaveFailed'),
+            failed === 'too-large' || failed === 'save-failed' ? undefined : failed
+          )
+        }
+        term.focus()
+      })()
+    }
+    dropTarget.addEventListener('dragenter', handleMediaDragEnter, true)
+    dropTarget.addEventListener('dragover', handleMediaDragOver, true)
+    dropTarget.addEventListener('dragleave', handleMediaDragLeave, true)
+    dropTarget.addEventListener('drop', handleMediaDrop, true)
 
     const observer = new ResizeObserver(() => {
       ensureOpened()
@@ -1935,7 +2196,6 @@ export function TerminalPane({
     return () => {
       fontEpochRef.current += 1
       window.clearTimeout(resizeTimerRef.current)
-      window.clearTimeout(pulseTimerRef.current)
       window.removeEventListener('focus', refreshOnFocus)
       window.removeEventListener('resize', handleWindowResize)
       window.removeEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
@@ -1943,6 +2203,14 @@ export function TerminalPane({
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       container.removeEventListener('copy', handleCopyEvent, true)
       container.removeEventListener('paste', handlePasteEvent, true)
+      dropTarget.removeEventListener('dragenter', handleMediaDragEnter, true)
+      dropTarget.removeEventListener('dragover', handleMediaDragOver, true)
+      dropTarget.removeEventListener('dragleave', handleMediaDragLeave, true)
+      dropTarget.removeEventListener('drop', handleMediaDrop, true)
+      setMediaDragOver(false)
+      mediaActionsRef.current = null
+      setStagedMedia([])
+      setMediaTarget('shell')
       disposed = true
       fusionCleanup?.()
       fusionCleanup = null
@@ -2005,13 +2273,42 @@ export function TerminalPane({
       }
     >
       <div
-        className="h-full w-full overflow-hidden px-2 py-1.5"
+        className="relative flex h-full w-full flex-col overflow-hidden px-2 py-1.5"
         onMouseDown={() => {
           onActivate?.()
           terminalRef.current?.focus()
         }}
       >
-        <div ref={containerRef} className="h-full w-full overflow-hidden" />
+        <div ref={containerRef} className="min-h-0 w-full flex-1 overflow-hidden" />
+        <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden">
+          {stagedMedia.map((item) => (
+            <span
+              key={item.path}
+              className="inline-flex max-w-[240px] shrink-0 items-center gap-1 rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+            >
+              <span className="truncate">{item.name || item.path}</span>
+              <button
+                type="button"
+                className="text-[var(--muted)] hover:text-[var(--text)]"
+                aria-label={t('terminalMediaRemove', { name: item.name || item.path })}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => mediaActionsRef.current?.remove(item.path)}
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {stagedMedia.length > 0 ? (
+            <span className="shrink-0 text-[11px] text-[var(--muted)]">
+              {mediaTarget === 'agent' ? t('terminalMediaReady') : t('terminalMediaQueued')}
+            </span>
+          ) : null}
+        </div>
+        {mediaDragOver ? (
+          <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-md border border-dashed border-[var(--accent)] bg-[var(--panel-soft)] px-4 text-center text-[12px] text-[var(--text)]">
+            {t('terminalMediaDropHint')}
+          </div>
+        ) : null}
       </div>
     </div>
   )

@@ -22,8 +22,8 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
-import type { AgentAttachment } from '@/types/api'
-import { Badge, Button, Card, Dialog, Kbd, Spinner, Textarea } from '@/components/ui'
+import type { AgentAttachment, AgentAutonomy } from '@/types/api'
+import { Badge, Button, Card, Dialog, Kbd, Select, Spinner, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
 function formatDuration(ms: number): string {
@@ -54,6 +54,14 @@ export function AgentDispatchPanel() {
   const loadingModels = useAppStore((state) => state.loadingModels)
   const loadExtensionModels = useAppStore((state) => state.loadExtensionModels)
   const setActivePage = useAppStore((state) => state.setActivePage)
+  const agentAutonomy = useAppStore((state) => state.agentAutonomy)
+  const setAgentAutonomy = useAppStore((state) => state.setAgentAutonomy)
+  const autonomyHint =
+    agentAutonomy === 'unattended'
+      ? t('agentAutonomyUnattendedHint')
+      : agentAutonomy === 'auto'
+        ? t('agentAutonomyAutoHint')
+        : t('agentAutonomyCollaborateHint')
 
   const [input, setInput] = useState('')
   const [attachFile, setAttachFile] = useState(true)
@@ -133,7 +141,8 @@ export function AgentDispatchPanel() {
         repoPath: selectedRepoPath,
         filePath: attachFile && selectedWorkFile?.path ? selectedWorkFile.path : '',
         attachments,
-        configValues: dispatchConfig
+        configValues: dispatchConfig,
+        autonomy: agentAutonomy
       })
       if (task) {
         setInput('')
@@ -304,6 +313,23 @@ export function AgentDispatchPanel() {
                 disabled={submitting}
               />
 
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--faint)]">
+                <span>{t('agentAutonomyLabel')}</span>
+                <Select
+                  value={agentAutonomy}
+                  onChange={(event) =>
+                    setAgentAutonomy(event.target.value as AgentAutonomy)
+                  }
+                  className="h-7 w-[108px] text-[10px]"
+                  title={autonomyHint}
+                >
+                  <option value="collaborate">{t('agentAutonomyCollaborate')}</option>
+                  <option value="auto">{t('agentAutonomyAuto')}</option>
+                  <option value="unattended">{t('agentAutonomyUnattended')}</option>
+                </Select>
+                <span>{autonomyHint}</span>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3 text-[11px] text-[var(--muted)]">
                   {selectedWorkFile?.path ? (
@@ -422,6 +448,13 @@ export function AgentDispatchPanel() {
                             <Badge variant="success">
                               <ShieldCheck className="mr-1 h-3 w-3" />
                               {t('agentPermissionAutoTakeoverShort')}
+                            </Badge>
+                          ) : null}
+                          {task.autoContinues ? (
+                            <Badge variant="accent">
+                              {t('agentAutoContinueBadge', {
+                                count: String(task.autoContinues)
+                              })}
                             </Badge>
                           ) : null}
                           {task.configValues?.model ? (

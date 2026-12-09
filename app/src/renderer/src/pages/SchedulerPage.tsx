@@ -391,7 +391,9 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
         repoPath: task.repoPath,
         filePath: task.filePath,
         attachments: task.attachments,
-        configValues: task.configValues
+        configValues: task.configValues,
+        autoApprove: task.autoApprove,
+        autonomy: task.autonomy
       })
     } finally {
       setRetryBusy(false)
@@ -415,6 +417,13 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
               <Badge variant="success">
                 <ShieldCheck className="mr-1 h-3 w-3" />
                 {en ? 'Auto-takeover' : '自动接管'}
+              </Badge>
+            ) : null}
+            {task.autoContinues ? (
+              <Badge variant="accent">
+                {en
+                  ? `Auto-continued ×${task.autoContinues}`
+                  : `自动续跑 ${task.autoContinues} 轮`}
               </Badge>
             ) : null}
             {model ? (

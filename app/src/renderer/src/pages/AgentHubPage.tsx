@@ -21,8 +21,8 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
-import type { AgentAttachment } from '@/types/api'
-import { Badge, Button, Card, EmptyState, Spinner, Textarea } from '@/components/ui'
+import type { AgentAttachment, AgentAutonomy } from '@/types/api'
+import { Badge, Button, Card, EmptyState, Select, Spinner, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { ExtensionsPage } from '@/pages/ExtensionsPage'
 import { SchedulerPage, SchedulerTaskCard } from '@/pages/SchedulerPage'
@@ -47,6 +47,14 @@ function Workbench() {
   const startAgentTask = useAppStore((state) => state.startAgentTask)
   const refreshAgentTasks = useAppStore((state) => state.refreshAgentTasks)
   const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
+  const agentAutonomy = useAppStore((state) => state.agentAutonomy)
+  const setAgentAutonomy = useAppStore((state) => state.setAgentAutonomy)
+  const autonomyHint =
+    agentAutonomy === 'unattended'
+      ? t('agentAutonomyUnattendedHint')
+      : agentAutonomy === 'auto'
+        ? t('agentAutonomyAutoHint')
+        : t('agentAutonomyCollaborateHint')
 
   const extensions = useMemo(
     () => (config?.agentExtensions ?? []).filter((ext) => ext.enabled),
@@ -147,7 +155,8 @@ function Workbench() {
         repoPath: selectedRepoPath,
         filePath: attachFile && selectedWorkFile?.path ? selectedWorkFile.path : '',
         attachments,
-        configValues: taskConfig
+        configValues: taskConfig,
+        autonomy: agentAutonomy
       })
       if (task) {
         setPrompt('')
@@ -301,6 +310,21 @@ function Workbench() {
         />
 
         <AgentAttachmentPicker value={attachments} onChange={setAttachments} />
+
+        <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--faint)]">
+          <span>{t('agentAutonomyLabel')}</span>
+          <Select
+            value={agentAutonomy}
+            onChange={(event) => setAgentAutonomy(event.target.value as AgentAutonomy)}
+            className="h-7 w-[108px] text-[10px]"
+            title={autonomyHint}
+          >
+            <option value="collaborate">{t('agentAutonomyCollaborate')}</option>
+            <option value="auto">{t('agentAutonomyAuto')}</option>
+            <option value="unattended">{t('agentAutonomyUnattended')}</option>
+          </Select>
+          <span>{autonomyHint}</span>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-[11px] text-[var(--faint)]">

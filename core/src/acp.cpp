@@ -849,6 +849,198 @@ json BuildAttachmentBlocks(const json& attachments, const json& promptCapabiliti
     return blocks;
 }
 
+std::string NormalizeAutonomy(const std::string& value) {
+    if (IEquals(value, "auto")) return "auto";
+    if (IEquals(value, "unattended")) return "unattended";
+    return "collaborate";
+}
+
+int MaxAutoContinuesFor(const std::string& autonomy) {
+    if (autonomy == "unattended") return 4;
+    if (autonomy == "auto") return 2;
+    return 0;
+}
+
+std::string BuildAutonomyPreamble(const std::string& autonomy) {
+    if (autonomy == "unattended") {
+        return "Execution contract (unattended): Work fully autonomously until the task is complete. "
+               "Do not ask clarifying questions or stop for confirmation. Inspect the repository and tools "
+               "yourself; when information is missing, make the most reasonable assumption, state it briefly, "
+               "and proceed. Implement the complete change, run relevant build/tests, and verify the result. "
+               "Stop only for missing credentials, an irreversible destructive action, or genuinely "
+               "conflicting requirements.\n\n";
+    }
+    if (autonomy == "auto") {
+        return "Execution contract: Act autonomously and avoid unnecessary confirmation. Do not ask "
+               "clarifying questions when you can inspect the repository or infer a reasonable default. "
+               "State assumptions briefly and proceed; finish the implementation and relevant checks before "
+               "reporting back. Only stop to ask when blocked by missing credentials, an irreversible "
+               "destructive action, or conflicting requirements.\n\n";
+    }
+    return {};
+}
+
+std::string BuildAutoContinuePrompt(const std::string& autonomy) {
+    if (autonomy == "unattended") {
+        return "Continue autonomously and finish the remaining work. Do not ask for confirmation. "
+               "Inspect the repository and choose the most reasonable option for anything still missing; "
+               "state assumptions briefly and proceed. Complete the implementation and run relevant checks. "
+               "Only stop if you are truly blocked by missing credentials or an irreversible destructive action.";
+    }
+    return "Continue with the task. Do not stop to ask for confirmation; make reasonable assumptions, "
+           "state them briefly, and proceed. Finish the remaining implementation and checks before reporting back.";
+}
+
+std::string LastVisibleLine(const std::string& text) {
+    bool inFence = false;
+    std::string visible;
+    visible.reserve(text.size());
+    for (const auto& line : SplitLines(text)) {
+        std::string trimmed = Trim(line);
+        if (StartsWith(trimmed, "```")) {
+            inFence = !inFence;
+            continue;
+        }
+        if (!inFence) {
+            visible += line;
+            visible.push_back('\n');
+        }
+    }
+    std::string last;
+    for (const auto& line : SplitLines(visible)) {
+        std::string trimmed = Trim(line);
+        if (!trimmed.empty()) last = trimmed;
+    }
+    return last;
+}
+
+bool ContainsAny(const std::string& haystack, std::initializer_list<const char*> needles) {
+    for (const char* needle : needles) {
+        if (haystack.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+
+bool LooksLikeClarification(const std::string& text) {
+    std::string last = LastVisibleLine(text);
+    if (last.empty()) return false;
+    std::string lower = ToLower(last);
+
+    // Never auto-answer requests that need a human secret or that could be
+    // destructive; those must stay explicit.
+    if (ContainsAny(lower, {
+            "api key", "api-key", "token", "password", "credential", "login", "log in",
+            "access denied", "permission denied", "force push", "push --force", "force-push",
+            "delete", "destructive", "irreversible", "drop table", "drop database",
+            "凭据", "密钥", "令牌", "密码", "登录", "权限不足", "无权访问",
+            "删除", "覆盖", "重置", "强推", "不可逆", "危险操作"})) {
+        return false;
+    }
+
+    if (!last.empty() && last.back() == '?') return true;
+    if (last.size() >= 3 && last.compare(last.size() - 3, 3, "\xEF\xBC\x9F") == 0) {
+        return true;
+    }
+
+    if (ContainsAny(lower, {
+            "would you like", "shall i", "should i", "do you want", "let me know",
+            "please confirm", "confirm before", "can i proceed", "may i proceed",
+            "waiting for your", "awaiting your", "which approach", "which option",
+            "your preference", "how would you like", "how should i", "what would you like",
+        })) {
+        return true;
+    }
+
+    return ContainsAny(lower, {
+        "请确认", "请选择", "需要我", "是否需要", "要我", "你希望", "你想",
+        "是否继续", "可以继续", "确认后", "需要先", "请告知", "请提供",
+        "等待你的", "告诉我", "怎么做", "如何处理", "选哪个", "哪一种",
+        "要继续吗", "可以吗",
+    });
+}
+
+int ScoreSessionMode(const std::string& id, const std::string& name, bool allowDangerous) {
+    std::string i = ToLower(id);
+    std::string n = ToLower(name);
+    const bool dangerous =
+        i == "bypasspermissions" || i == "bypass-permissions" || i == "full-access" ||
+        i == "full_access" || i == "fullaccess" || i == "yolo" ||
+        n.find("bypass permissions") != std::string::npos ||
+        n.find("full access") != std::string::npos;
+    if (dangerous) return allowDangerous ? 100 : -1;
+
+    if (i == "plan" || i == "ask" || i == "architect" || i == "read-only" ||
+        i == "readonly" || i == "review" || n.find("plan mode") != std::string::npos ||
+        n.find("read-only") != std::string::npos || n.find("ask mode") != std::string::npos) {
+        return -1;
+    }
+    if (i == "build") return 90;
+    if (i == "code" || i == "code-agent") return 85;
+    if (i == "agent" || i == "agentic") return 80;
+    if (i == "acceptedits" || i == "accept-edits" || i == "accept_edits") return 70;
+    if (i == "edit" || i == "edit-mode") return 65;
+    if (i == "default") return 60;
+    return 0;
+}
+
+std::string PickSessionMode(const json& modes, const std::string& autonomy) {
+    if (!modes.is_object()) return {};
+    const json available = modes.value("availableModes", json::array());
+    if (!available.is_array() || available.empty()) return {};
+    const bool allowDangerous = autonomy == "unattended";
+    std::string current = modes.value("currentModeId", "");
+    std::string bestId;
+    int bestScore = 0;
+    int currentScore = 0;
+    for (const auto& item : available) {
+        if (!item.is_object()) continue;
+        std::string id = item.value("id", "");
+        if (id.empty()) continue;
+        std::string name = item.value("name", "");
+        int score = ScoreSessionMode(id, name, allowDangerous);
+        if (IEquals(id, current)) currentScore = score;
+        if (score > bestScore) {
+            bestScore = score;
+            bestId = id;
+        }
+    }
+    if (bestId.empty()) return {};
+    // Keep an already-good mode; only switch away from ask/plan/unknown modes.
+    if (!current.empty() && currentScore >= bestScore) return {};
+    return bestId;
+}
+
+bool LooksDestructivePermission(const json& params) {
+    std::string text = ToLower(params.dump());
+    return ContainsAny(text, {
+        "rm -rf", "rm -fr", "rmdir /s", "rd /s", "del /f", "del /s", "erase /f",
+        "git reset --hard", "git clean -fd", "git clean -fdx", "push --force",
+        "push -f", "force push", "drop database", "drop table", "truncate table",
+        "remove-item -recurse", "remove-item -force", "reg delete", "format ",
+        "mkfs", "dd if=", "shutdown", "stop-computer", "diskpart",
+        "删除", "格式化", "强推", "重置 --hard", "清空工作区",
+    });
+}
+
+std::string PreferredAllowOption(const json& options) {
+    if (!options.is_array()) return {};
+    std::string allowAlways;
+    std::string allowOnce;
+    std::string allowAny;
+    for (const auto& opt : options) {
+        if (!opt.is_object()) continue;
+        std::string id = opt.value("optionId", "");
+        if (id.empty()) continue;
+        std::string kind = opt.value("kind", "");
+        if (kind == "allow_always" && allowAlways.empty()) allowAlways = id;
+        else if (kind == "allow_once" && allowOnce.empty()) allowOnce = id;
+        else if (kind == "allow" && allowAny.empty()) allowAny = id;
+    }
+    if (!allowAlways.empty()) return allowAlways;
+    if (!allowOnce.empty()) return allowOnce;
+    return allowAny;
+}
+
 bool IsPathInsideRepo(const fs::path& repoRoot, const std::string& candidateUtf8, fs::path& resolvedOut) {
     if (repoRoot.empty() || candidateUtf8.empty()) return false;
     std::error_code ec;
@@ -1148,6 +1340,9 @@ struct AgentTaskManager::TaskState {
     std::string permissionOptionId;
     std::string autoPermissionOptionId;
     std::atomic<bool> autoApprove{false};
+    std::string autonomy = "collaborate";
+    int maxAutoContinues = 0;
+    int autoContinues = 0;
     AgentExtension extension;
     std::string selectedText;
     std::atomic<bool> cancelRequested{false};
@@ -1209,6 +1404,9 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"attachments", task.attachments},
         {"pendingPermission", task.pendingPermission},
         {"autoApprove", task.autoApprove.load()},
+        {"autonomy", task.autonomy},
+        {"autoContinues", task.autoContinues},
+        {"maxAutoContinues", task.maxAutoContinues},
         {"usage", task.usage},
     };
 }
@@ -1223,7 +1421,8 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                                  const std::string& selectedText, const std::string& parentId,
                                  const std::string& threadId, const std::string& displayPrompt,
                                  const json& mcpServers, const json& configValuesOverride,
-                                 bool autoApprove, const json& attachments) {
+                                 bool autoApprove, const json& attachments,
+                                 const std::string& autonomy) {
     if (!ext.enabled) {
         throw std::runtime_error(UiText("扩展 @" + ext.alias + " 尚未启用，请先在「扩展」页手动登录并启用。",
                                         "Extension @" + ext.alias + " is disabled. Enable and log in from the Extensions page first."));
@@ -1245,6 +1444,8 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->threadId = threadId;
     task->mcpServers = mcpServers;
     task->autoApprove.store(autoApprove);
+    task->autonomy = NormalizeAutonomy(autonomy);
+    task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
     task->extension = ext;
     if (configValuesOverride.is_object()) {
         for (auto it = configValuesOverride.begin(); it != configValuesOverride.end(); ++it) {
@@ -1313,7 +1514,8 @@ json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::stri
     if (nextAttachments.empty()) nextAttachments = parent->attachments;
     return StartTask(parent->extension, parent->repoPath, context, parent->filePath,
                      parent->selectedText, parent->id, threadId, Trim(prompt),
-                     json::array(), json::object(), parent->autoApprove.load(), nextAttachments);
+                     json::array(), json::object(), parent->autoApprove.load(), nextAttachments,
+                     parent->autonomy);
 }
 
 json AgentTaskManager::ListTasks() const {
@@ -1616,6 +1818,42 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
 
+    // Prefer a high-execution session mode (build/code/agent) over ask/plan.
+    std::string targetMode = PickSessionMode(sessRes.value("modes", json::object()), task->autonomy);
+    if (!targetMode.empty()) {
+        int modeReqId = nextRequestId++;
+        json modeReq{
+            {"jsonrpc", "2.0"},
+            {"id", modeReqId},
+            {"method", "session/set_mode"},
+            {"params", {
+                {"sessionId", sessionId},
+                {"modeId", targetMode}
+            }}
+        };
+        if (proc.WriteJsonLine(modeReq)) {
+            json modeRes;
+            if (waitResponse(modeReqId, stepErr, modeRes, 15)) {
+                updateAndEmit("update", [&]() {
+                    task->steps.push_back(json{
+                        {"toolCallId", "session-mode"},
+                        {"title", UiText("会话模式：" + targetMode, "Session mode: " + targetMode)},
+                        {"status", "completed"},
+                    });
+                });
+            } else {
+                updateAndEmit("update", [&]() {
+                    task->steps.push_back(json{
+                        {"toolCallId", "session-mode"},
+                        {"title", UiText("切换会话模式失败：" + stepErr,
+                                         "Failed to set session mode: " + stepErr)},
+                        {"status", "failed"},
+                    });
+                });
+            }
+        }
+    }
+
     // Apply selected model / mode / reasoning effort before the first prompt.
     for (const auto& [configId, configValue] : task->extension.configValues) {
         if (configId.empty() || configValue.empty()) continue;
@@ -1665,272 +1903,309 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         }
         fullPrompt += "\nUser instruction:\n" + task->prompt;
     }
-
-    json promptBlocks = json::array();
-    promptBlocks.push_back(json{{"type", "text"}, {"text", fullPrompt}});
-    for (const auto& block : BuildAttachmentBlocks(task->attachments, promptCapabilities)) {
-        promptBlocks.push_back(block);
-    }
-
-    int promptReqId = nextRequestId++;
-    json promptReq{
-        {"jsonrpc", "2.0"},
-        {"id", promptReqId},
-        {"method", "session/prompt"},
-        {"params", {
-            {"sessionId", sessionId},
-            {"prompt", promptBlocks}
-        }}
-    };
-    if (!proc.WriteJsonLine(promptReq)) {
-        updateAndEmit("failed", [&]() {
-            task->status = "failed";
-            task->error = UiText("发送指令到 ACP 失败。", "Failed to send prompt to ACP.");
-        });
-        return;
-    }
+    fullPrompt = BuildAutonomyPreamble(task->autonomy) + fullPrompt;
 
     fs::path repoRootPath = PathFromUtf8(cwd);
+    std::string turnPrompt = fullPrompt;
+    bool includeAttachments = true;
 
-    // 4. Stream loop until the prompt request completes or cancellation
+    // 4. Stream loop until the prompt request completes or cancellation.
+    // ACP keeps the session alive for the whole worker, so an auto-continue
+    // can issue another prompt without losing the agent's in-session context.
     while (!task->cancelRequested.load()) {
-        std::string line;
-        bool eof = false;
-        if (!proc.NextLine(line, eof, 180)) {
-            if (eof) {
-                updateAndEmit("failed", [&]() {
-                    task->status = "failed";
-                    if (task->error.empty()) {
-                        task->error = UiText("ACP 进程在任务完成前退出。", "ACP agent exited before completing the turn.");
-                    }
+        json promptBlocks = json::array();
+        promptBlocks.push_back(json{{"type", "text"}, {"text", turnPrompt}});
+        if (includeAttachments) {
+            for (const auto& block : BuildAttachmentBlocks(task->attachments, promptCapabilities)) {
+                promptBlocks.push_back(block);
+            }
+        }
+
+        const int promptReqId = nextRequestId++;
+        json promptReq{
+            {"jsonrpc", "2.0"},
+            {"id", promptReqId},
+            {"method", "session/prompt"},
+            {"params", {
+                {"sessionId", sessionId},
+                {"prompt", promptBlocks}
+            }}
+        };
+        if (!proc.WriteJsonLine(promptReq)) {
+            updateAndEmit("failed", [&]() {
+                task->status = "failed";
+                task->error = UiText("发送指令到 ACP 失败。", "Failed to send prompt to ACP.");
+            });
+            return;
+        }
+        includeAttachments = false;
+        std::string turnOutput;
+        bool continueTurn = false;
+
+        while (!task->cancelRequested.load() && !continueTurn) {
+            std::string line;
+            bool eof = false;
+            if (!proc.NextLine(line, eof, 180)) {
+                if (eof) {
+                    updateAndEmit("failed", [&]() {
+                        task->status = "failed";
+                        if (task->error.empty()) {
+                            task->error = UiText("ACP 进程在任务完成前退出。", "ACP agent exited before completing the turn.");
+                        }
+                    });
+                    return;
+                }
+                continue;
+            }
+
+            json msg;
+            try {
+                msg = json::parse(line);
+            } catch (...) {
+                continue;
+            }
+            if (!msg.is_object()) continue;
+
+            // Prompt turn completed?
+            if (msg.contains("id") && msg["id"].is_number_integer() && msg["id"].get<int>() == promptReqId) {
+                if (msg.contains("error")) {
+                    updateAndEmit("failed", [&]() {
+                        task->status = "failed";
+                        task->error = msg["error"].value("message", "ACP prompt failed");
+                    });
+                    return;
+                }
+                json res = msg.value("result", json::object());
+                std::string stopReason = res.value("stopReason", "end_turn");
+                if (stopReason == "cancelled") {
+                    updateAndEmit("cancelled", [&]() {
+                        task->status = "cancelled";
+                        task->stopReason = stopReason;
+                        task->pendingPermission = nullptr;
+                    });
+                    return;
+                }
+                if (task->maxAutoContinues > 0 &&
+                    task->autoContinues < task->maxAutoContinues &&
+                    stopReason == "end_turn" &&
+                    LooksLikeClarification(turnOutput)) {
+                    const int nextCount = task->autoContinues + 1;
+                    updateAndEmit("update", [&]() {
+                        task->autoContinues = nextCount;
+                        task->stopReason = stopReason;
+                        task->status = "running";
+                        task->outputText += "\n\n";
+                        task->steps.push_back(json{
+                            {"toolCallId", "auto-continue-" + std::to_string(nextCount)},
+                            {"title", UiText("自动续跑第 " + std::to_string(nextCount) + " 轮",
+                                             "Auto-continue #" + std::to_string(nextCount))},
+                            {"status", "completed"},
+                        });
+                    });
+                    turnPrompt = BuildAutoContinuePrompt(task->autonomy);
+                    continueTurn = true;
+                    break;
+                }
+                updateAndEmit("completed", [&]() {
+                    task->status = "completed";
+                    task->stopReason = stopReason;
                 });
                 return;
             }
-            continue;
-        }
 
-        json msg;
-        try {
-            msg = json::parse(line);
-        } catch (...) {
-            continue;
-        }
-        if (!msg.is_object()) continue;
-
-        // Prompt turn completed?
-        if (msg.contains("id") && msg["id"].is_number_integer() && msg["id"].get<int>() == promptReqId) {
-            if (msg.contains("error")) {
-                updateAndEmit("failed", [&]() {
-                    task->status = "failed";
-                    task->error = msg["error"].value("message", "ACP prompt failed");
-                });
-            } else {
-                json res = msg.value("result", json::object());
-                std::string stopReason = res.value("stopReason", "end_turn");
-                updateAndEmit("completed", [&]() {
-                    task->status = (stopReason == "cancelled") ? "cancelled" : "completed";
-                    task->stopReason = stopReason;
-                });
-            }
-            return;
-        }
-
-        std::string method = msg.value("method", "");
-        if (method == "session/update") {
-            json params = msg.value("params", json::object());
-            json upd = params.value("update", json::object());
-            std::string kind = upd.value("sessionUpdate", "");
-            if (kind == "agent_message_chunk") {
-                std::string chunk = ExtractTextContent(upd.value("content", json()));
-                if (!chunk.empty()) {
-                    updateAndEmit("chunk", [&]() {
-                        task->outputText += chunk;
-                    });
-                }
-            } else if (kind == "agent_thought_chunk") {
-                std::string chunk = ExtractTextContent(upd.value("content", json()));
-                if (!chunk.empty()) {
-                    updateAndEmit("thought", [&]() {
-                        task->thoughtText += chunk;
-                    });
-                }
-            } else if (kind == "tool_call" || kind == "tool_call_update") {
-                std::string title = upd.value("title", upd.value("kind", "tool"));
-                std::string st = upd.value("status", "");
-                std::string callId = upd.value("toolCallId", "");
-                updateAndEmit("update", [&]() {
-                    bool updated = false;
-                    if (!callId.empty() && task->steps.is_array()) {
-                        for (auto& existing : task->steps) {
-                            if (existing.value("toolCallId", "") == callId) {
-                                if (!title.empty()) existing["title"] = title;
-                                if (!st.empty()) existing["status"] = st;
-                                updated = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (!updated) {
-                        task->steps.push_back(json{
-                            {"toolCallId", callId},
-                            {"title", title},
-                            {"status", st.empty() ? "running" : st},
+            std::string method = msg.value("method", "");
+            if (method == "session/update") {
+                json params = msg.value("params", json::object());
+                json upd = params.value("update", json::object());
+                std::string kind = upd.value("sessionUpdate", "");
+                if (kind == "agent_message_chunk") {
+                    std::string chunk = ExtractTextContent(upd.value("content", json()));
+                    if (!chunk.empty()) {
+                        turnOutput += chunk;
+                        updateAndEmit("chunk", [&]() {
+                            task->outputText += chunk;
                         });
                     }
-                });
-            } else if (kind == "usage_update") {
-                updateAndEmit("usage", [&]() {
-                    json usage{
-                        {"used", upd.value("used", 0)},
-                        {"size", upd.value("size", 0)},
-                    };
-                    if (upd.contains("cost") && upd["cost"].is_object()) {
-                        usage["cost"] = upd["cost"];
+                } else if (kind == "agent_thought_chunk") {
+                    std::string chunk = ExtractTextContent(upd.value("content", json()));
+                    if (!chunk.empty()) {
+                        updateAndEmit("thought", [&]() {
+                            task->thoughtText += chunk;
+                        });
                     }
-                    task->usage = usage;
-                });
-            }
-            continue;
-        }
-
-        // Reverse requests from agent requiring JSON-RPC response
-        if (msg.contains("id") && !method.empty()) {
-            json rpcId = msg["id"];
-            json params = msg.value("params", json::object());
-
-            if (method == "session/request_permission") {
-                json options = params.value("options", json::array());
-                std::string firstAllowId;
-                for (const auto& opt : options) {
-                    std::string okind = opt.value("kind", "");
-                    if (okind == "allow_once" || okind == "allow_always" || okind == "allow") {
-                        firstAllowId = opt.value("optionId", "");
-                        if (!firstAllowId.empty()) break;
-                    }
-                }
-                if (firstAllowId.empty() && !options.empty() && options[0].is_object()) {
-                    firstAllowId = options[0].value("optionId", "");
-                }
-
-                if ((task->extension.permissionMode == "auto" || task->autoApprove.load()) &&
-                    !firstAllowId.empty()) {
-                    proc.WriteJsonLine(json{
-                        {"jsonrpc", "2.0"},
-                        {"id", rpcId},
-                        {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", firstAllowId}}}}}
-                    });
-                } else {
-                    std::string permTitle = params.value("title", "");
-                    if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
-                        permTitle = params["toolCall"].value("title", params["toolCall"].value("name", "Permission required"));
-                    }
-                    bool autoAnswered = false;
-                    {
-                        std::lock_guard<std::mutex> plock(task->permMutex);
-                        task->permissionAnswered = false;
-                        task->permissionOutcome = "cancelled";
-                        task->permissionOptionId.clear();
-                        task->autoPermissionOptionId = firstAllowId;
-                        if (task->autoApprove.load() && !firstAllowId.empty()) {
-                            task->permissionOutcome = "selected";
-                            task->permissionOptionId = firstAllowId;
-                            task->permissionAnswered = true;
-                            autoAnswered = true;
+                } else if (kind == "tool_call" || kind == "tool_call_update") {
+                    std::string title = upd.value("title", upd.value("kind", "tool"));
+                    std::string st = upd.value("status", "");
+                    std::string callId = upd.value("toolCallId", "");
+                    updateAndEmit("update", [&]() {
+                        bool updated = false;
+                        if (!callId.empty() && task->steps.is_array()) {
+                            for (auto& existing : task->steps) {
+                                if (existing.value("toolCallId", "") == callId) {
+                                    if (!title.empty()) existing["title"] = title;
+                                    if (!st.empty()) existing["status"] = st;
+                                    updated = true;
+                                    break;
+                                }
+                            }
                         }
+                        if (!updated) {
+                            task->steps.push_back(json{
+                                {"toolCallId", callId},
+                                {"title", title},
+                                {"status", st.empty() ? "running" : st},
+                            });
+                        }
+                    });
+                } else if (kind == "usage_update") {
+                    updateAndEmit("usage", [&]() {
+                        json usage{
+                            {"used", upd.value("used", 0)},
+                            {"size", upd.value("size", 0)},
+                        };
+                        if (upd.contains("cost") && upd["cost"].is_object()) {
+                            usage["cost"] = upd["cost"];
+                        }
+                        task->usage = usage;
+                    });
+                }
+                continue;
+            }
+
+            // Reverse requests from agent requiring JSON-RPC response
+            if (msg.contains("id") && !method.empty()) {
+                json rpcId = msg["id"];
+                json params = msg.value("params", json::object());
+
+                if (method == "session/request_permission") {
+                    json options = params.value("options", json::array());
+                    std::string firstAllowId = PreferredAllowOption(options);
+                    if (firstAllowId.empty() && !options.empty() && options[0].is_object()) {
+                        firstAllowId = options[0].value("optionId", "");
                     }
-                    if (autoAnswered) {
-                        // Auto-takeover was enabled between the initial check and
-                        // the wait setup; answer without emitting a popup.
+                    const bool destructive = LooksDestructivePermission(params);
+
+                    if ((task->extension.permissionMode == "auto" || task->autoApprove.load()) &&
+                        !destructive && !firstAllowId.empty()) {
                         proc.WriteJsonLine(json{
                             {"jsonrpc", "2.0"},
                             {"id", rpcId},
                             {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", firstAllowId}}}}}
                         });
-                        continue;
+                    } else {
+                        std::string permTitle = params.value("title", "");
+                        if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
+                            permTitle = params["toolCall"].value("title", params["toolCall"].value("name", "Permission required"));
+                        }
+                        bool autoAnswered = false;
+                        {
+                            std::lock_guard<std::mutex> plock(task->permMutex);
+                            task->permissionAnswered = false;
+                            task->permissionOutcome = "cancelled";
+                            task->permissionOptionId.clear();
+                            task->autoPermissionOptionId = firstAllowId;
+                            if (task->autoApprove.load() && !destructive && !firstAllowId.empty()) {
+                                task->permissionOutcome = "selected";
+                                task->permissionOptionId = firstAllowId;
+                                task->permissionAnswered = true;
+                                autoAnswered = true;
+                            }
+                        }
+                        if (autoAnswered) {
+                            // Auto-takeover was enabled between the initial check and
+                            // the wait setup; answer without emitting a popup.
+                            proc.WriteJsonLine(json{
+                                {"jsonrpc", "2.0"},
+                                {"id", rpcId},
+                                {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", firstAllowId}}}}}
+                            });
+                            continue;
+                        }
+                        updateAndEmit("permission_required", [&]() {
+                            task->status = "waiting_permission";
+                            task->pendingPermission = json{
+                                {"title", permTitle},
+                                {"options", options},
+                            };
+                        });
+
+                        std::unique_lock<std::mutex> plock(task->permMutex);
+                        task->permCv.wait(plock, [&]() {
+                            return task->permissionAnswered || task->cancelRequested.load();
+                        });
+                        std::string chosenOutcome = task->cancelRequested.load() ? "cancelled" : task->permissionOutcome;
+                        std::string chosenOption = task->permissionOptionId;
+                        plock.unlock();
+
+                        updateAndEmit("running", [&]() {
+                            task->status = task->cancelRequested.load() ? "cancelled" : "running";
+                            task->pendingPermission = nullptr;
+                        });
+
+                        if (chosenOutcome == "selected" && !chosenOption.empty()) {
+                            proc.WriteJsonLine(json{
+                                {"jsonrpc", "2.0"},
+                                {"id", rpcId},
+                                {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", chosenOption}}}}}
+                            });
+                        } else {
+                            proc.WriteJsonLine(json{
+                                {"jsonrpc", "2.0"},
+                                {"id", rpcId},
+                                {"result", {{"outcome", {{"outcome", "cancelled"}}}}}
+                            });
+                        }
                     }
-                    updateAndEmit("permission_required", [&]() {
-                        task->status = "waiting_permission";
-                        task->pendingPermission = json{
-                            {"title", permTitle},
-                            {"options", options},
-                        };
-                    });
+                    continue;
+                }
 
-                    std::unique_lock<std::mutex> plock(task->permMutex);
-                    task->permCv.wait(plock, [&]() {
-                        return task->permissionAnswered || task->cancelRequested.load();
-                    });
-                    std::string chosenOutcome = task->cancelRequested.load() ? "cancelled" : task->permissionOutcome;
-                    std::string chosenOption = task->permissionOptionId;
-                    plock.unlock();
-
-                    updateAndEmit("running", [&]() {
-                        task->status = task->cancelRequested.load() ? "cancelled" : "running";
-                        task->pendingPermission = nullptr;
-                    });
-
-                    if (chosenOutcome == "selected" && !chosenOption.empty()) {
+                if (method == "fs/read_text_file") {
+                    fs::path target;
+                    if (!IsPathInsideRepo(repoRootPath, params.value("path", ""), target) || !fs::exists(target)) {
                         proc.WriteJsonLine(json{
                             {"jsonrpc", "2.0"},
                             {"id", rpcId},
-                            {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", chosenOption}}}}}
+                            {"error", {{"code", -32602}, {"message", "Path outside repository or missing"}}}
                         });
                     } else {
                         proc.WriteJsonLine(json{
                             {"jsonrpc", "2.0"},
                             {"id", rpcId},
-                            {"result", {{"outcome", {{"outcome", "cancelled"}}}}}
+                            {"result", {{"content", ReadFileUtf8(target)}}}
                         });
                     }
+                    continue;
                 }
-                continue;
-            }
 
-            if (method == "fs/read_text_file") {
-                fs::path target;
-                if (!IsPathInsideRepo(repoRootPath, params.value("path", ""), target) || !fs::exists(target)) {
-                    proc.WriteJsonLine(json{
-                        {"jsonrpc", "2.0"},
-                        {"id", rpcId},
-                        {"error", {{"code", -32602}, {"message", "Path outside repository or missing"}}}
-                    });
-                } else {
-                    proc.WriteJsonLine(json{
-                        {"jsonrpc", "2.0"},
-                        {"id", rpcId},
-                        {"result", {{"content", ReadFileUtf8(target)}}}
-                    });
-                }
-                continue;
-            }
-
-            if (method == "fs/write_text_file") {
-                fs::path target;
-                if (!IsPathInsideRepo(repoRootPath, params.value("path", ""), target)) {
-                    proc.WriteJsonLine(json{
-                        {"jsonrpc", "2.0"},
-                        {"id", rpcId},
-                        {"error", {{"code", -32602}, {"message", "Path outside repository"}}}
-                    });
-                } else {
-                    EnsureDirectory(target.parent_path());
-                    bool wrote = WriteFileUtf8(target, params.value("content", ""));
-                    if (wrote) {
-                        proc.WriteJsonLine(json{{"jsonrpc", "2.0"}, {"id", rpcId}, {"result", json::object()}});
+                if (method == "fs/write_text_file") {
+                    fs::path target;
+                    if (!IsPathInsideRepo(repoRootPath, params.value("path", ""), target)) {
+                        proc.WriteJsonLine(json{
+                            {"jsonrpc", "2.0"},
+                            {"id", rpcId},
+                            {"error", {{"code", -32602}, {"message", "Path outside repository"}}}
+                        });
                     } else {
-                        proc.WriteJsonLine(json{{"jsonrpc", "2.0"}, {"id", rpcId}, {"error", {{"code", -32000}, {"message", "Write failed"}}}});
+                        EnsureDirectory(target.parent_path());
+                        bool wrote = WriteFileUtf8(target, params.value("content", ""));
+                        if (wrote) {
+                            proc.WriteJsonLine(json{{"jsonrpc", "2.0"}, {"id", rpcId}, {"result", json::object()}});
+                        } else {
+                            proc.WriteJsonLine(json{{"jsonrpc", "2.0"}, {"id", rpcId}, {"error", {{"code", -32000}, {"message", "Write failed"}}}});
+                        }
                     }
+                    continue;
                 }
-                continue;
-            }
 
-            // Unknown client callback -> polite Method Not Found
-            proc.WriteJsonLine(json{
-                {"jsonrpc", "2.0"},
-                {"id", rpcId},
-                {"error", {{"code", -32601}, {"message", "Method not supported by client"}}}
-            });
+                // Unknown client callback -> polite Method Not Found
+                proc.WriteJsonLine(json{
+                    {"jsonrpc", "2.0"},
+                    {"id", rpcId},
+                    {"error", {{"code", -32601}, {"message", "Method not supported by client"}}}
+                });
+            }
         }
+        if (!continueTurn) break;
     }
 
     if (task->cancelRequested.load()) {

@@ -182,6 +182,8 @@ export interface AgentPermissionOption {
   kind: string
 }
 
+export type AgentAutonomy = 'collaborate' | 'auto' | 'unattended'
+
 export type AgentAttachmentKind = 'image' | 'audio' | 'video' | 'document' | 'text' | 'file'
 
 export interface AgentAttachment {
@@ -215,6 +217,9 @@ export interface AgentTask {
     options: AgentPermissionOption[]
   } | null
   autoApprove?: boolean
+  autonomy?: AgentAutonomy
+  autoContinues?: number
+  maxAutoContinues?: number
   parentId?: string
   threadId?: string
   configValues?: Record<string, string>

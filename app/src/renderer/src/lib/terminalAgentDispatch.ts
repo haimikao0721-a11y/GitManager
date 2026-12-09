@@ -283,6 +283,8 @@ export function createTerminalAtRouter(options: {
   return {
     handleChunk,
     reset: resetLine,
+    /** True when the local line has no typed text, so a notice can redraw the prompt. */
+    isLineIdle: () => (capturing ? buffer.length === 0 : typedLine.length === 0),
     /** For paste: feed as a single chunk through the same rules. */
     handlePaste: (text: string) =>
       handleChunk(text.replace(/\r\n/g, '\n').replace(/\r/g, '\n'))

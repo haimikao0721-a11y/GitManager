@@ -539,6 +539,9 @@ json Dispatch(const std::string& method, const json& params) {
         ClipboardWriteText(S(params, "text"));
         return json{{"ok", true}};
     }
+    if (method == "system.clipboard.media") {
+        return ClipboardCaptureMedia(g_dataDir);
+    }
     if (method == "system.git") return CheckGitVersion(B(params, "refresh", false));
     if (method == "env.status") return EnvStatusJson(B(params, "refresh", false));
     if (method == "env.setupGit") return EnvSetupGit(params);
@@ -1399,10 +1402,11 @@ json Dispatch(const std::string& method, const json& params) {
             if (IEquals(ext.id, idOrAlias) || IEquals(ext.alias, idOrAlias)) {
                 std::string parentId = S(params, "parentId");
                 std::string threadId = S(params, "threadId");
+                std::string autonomy = S(params, "autonomy");
                 bool autoApprove = B(params, "autoApprove", false);
                 json task = AgentTaskManager::Instance().StartTask(
                     ext, repoPath, prompt, filePath, selectedText, parentId, threadId, displayPrompt,
-                    mcpServers, configValues, autoApprove, attachments);
+                    mcpServers, configValues, autoApprove, attachments, autonomy);
                 return json{{"task", task}};
             }
         }

@@ -39,6 +39,31 @@ json ParseBody(const httplib::Request& req) {
     return json::parse(req.body);
 }
 
+int HexNibble(char ch) {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+std::string PercentDecodeUtf8(const std::string& value) {
+    std::string out;
+    out.reserve(value.size());
+    for (size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '%' && i + 2 < value.size()) {
+            int hi = HexNibble(value[i + 1]);
+            int lo = HexNibble(value[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(value[i] == '+' ? ' ' : value[i]);
+    }
+    return out;
+}
+
 void JsonReply(httplib::Response& res, const json& value, int status = 200) {
     res.status = status;
     res.set_content(JsonDump(value), "application/json; charset=utf-8");
@@ -436,7 +461,8 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     httplib::Server server;
     server.set_read_timeout(60, 0);
     server.set_write_timeout(60, 0);
-    server.set_payload_max_length(30 * 1024 * 1024);
+    // Background video and terminal media drops share this ceiling.
+    server.set_payload_max_length(100 * 1024 * 1024);
     server.set_keep_alive_max_count(100);
 
     auto lastHeartbeat = std::make_shared<std::atomic<long long>>(0);
@@ -487,6 +513,22 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
         } catch (...) {
         }
         JsonReply(res, json{{"paths", PickPaths(imageOnly)}});
+    });
+    server.Post("/app/attachment", [&](const httplib::Request& req, httplib::Response& res) {
+        if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;
+        try {
+            std::string ext = req.get_header_value("X-File-Ext");
+            std::string name = PercentDecodeUtf8(req.get_header_value("X-File-Name"));
+            std::string saved = SaveAttachmentFile(g_dataDir, req.body, ext, name);
+            fs::path savedPath = PathFromUtf8(saved);
+            JsonReply(res, json{
+                {"ok", true},
+                {"path", saved},
+                {"name", PathToUtf8(savedPath.filename())},
+            });
+        } catch (const std::exception& error) {
+            JsonReply(res, json{{"ok", false}, {"error", error.what()}}, 400);
+        }
     });
     server.Post("/app/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, true, false)) return;

@@ -4,6 +4,7 @@ import type {
   Account,
   AgentAcpProbeResult,
   AgentAttachment,
+  AgentAutonomy,
   AgentConfigOption,
   AgentCoordinatorRun,
   AgentExtension,
@@ -234,8 +235,27 @@ const AGENT_USAGE_KEY = 'gitmanager.agentUsage.v1'
 const AGENT_TASK_HISTORY_KEY = 'gitmanager.agentTaskHistory.v1'
 const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v1'
 const AGENT_FUSION_HISTORY_KEY = 'gitmanager.agentFusionHistory.v1'
+const AGENT_AUTONOMY_KEY = 'gitmanager.agentAutonomy.v1'
 const cancelledAgentPlans = new Set<string>()
 const cancelledCoordinators = new Set<string>()
+
+function loadAgentAutonomy(): AgentAutonomy {
+  try {
+    const raw = window.localStorage.getItem(AGENT_AUTONOMY_KEY)
+    if (raw === 'collaborate' || raw === 'auto' || raw === 'unattended') return raw
+  } catch {
+    // Ignore storage restrictions.
+  }
+  return 'auto'
+}
+
+function persistAgentAutonomy(value: AgentAutonomy): void {
+  try {
+    window.localStorage.setItem(AGENT_AUTONOMY_KEY, value)
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
 
 function isCachedRepo(value: unknown): value is RepoInfo {
   if (!value || typeof value !== 'object') return false
@@ -489,6 +509,7 @@ interface AppState {
   agentDispatchPrefill: string
   agentDrawerOpen: boolean
   workspaceAgentFloatOpen: boolean
+  agentAutonomy: AgentAutonomy
 
   setEnvSetupOpen: (open: boolean) => void
   dismissEnvBanner: () => void
@@ -502,6 +523,7 @@ interface AppState {
   setAgentDispatchOpen: (open: boolean, prefill?: string) => void
   setAgentDrawerOpen: (open: boolean) => void
   setWorkspaceAgentFloatOpen: (open: boolean) => void
+  setAgentAutonomy: (value: AgentAutonomy) => void
   startAgentTask: (params: {
     aliasOrId: string
     prompt: string
@@ -515,6 +537,7 @@ interface AppState {
     parentId?: string
     threadId?: string
     autoApprove?: boolean
+    autonomy?: AgentAutonomy
     silent?: boolean
   }) => Promise<AgentTask | null>
   followUpAgentTask: (parentId: string, prompt: string, attachments?: AgentAttachment[]) => Promise<AgentTask | null>
@@ -535,6 +558,7 @@ interface AppState {
     difficulty?: 'light' | 'standard' | 'heavy'
     brainConfigValues?: Record<string, string>
     workerConfigValues?: Record<string, Record<string, string>>
+    attachments?: AgentAttachment[]
   }) => Promise<string | null>
   cancelAgentCoordinator: () => void
   refreshAgentTasks: () => Promise<void>
@@ -924,6 +948,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     agentDispatchPrefill: '',
     agentDrawerOpen: false,
     workspaceAgentFloatOpen: false,
+    agentAutonomy: loadAgentAutonomy(),
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -2835,8 +2860,14 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
 
-    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, attachments, mcpServers, configValues, displayPrompt, parentId, threadId, autoApprove, silent }) => {
+    setAgentAutonomy: (value) => {
+      persistAgentAutonomy(value)
+      set({ agentAutonomy: value })
+    },
+
+    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, attachments, mcpServers, configValues, displayPrompt, parentId, threadId, autoApprove, autonomy, silent }) => {
       try {
+        const mode = autonomy ?? get().agentAutonomy
         const res = await call<{ task: AgentTask }>('agent.task.start', {
           alias: aliasOrId,
           prompt,
@@ -2849,7 +2880,8 @@ export const useAppStore = create<AppState>()((set, get) => {
           displayPrompt: displayPrompt ?? '',
           parentId: parentId ?? '',
           threadId: threadId ?? '',
-          autoApprove: autoApprove ?? false
+          autoApprove: autoApprove ?? mode !== 'collaborate',
+          autonomy: mode
         })
         set((state) => ({
           agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)],
@@ -2901,6 +2933,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           parentId: parent.id,
           threadId: parent.threadId || parent.id,
           autoApprove: parent.autoApprove ?? false,
+          autonomy: parent.autonomy,
           silent: true
         })
         if (task) {
@@ -3052,7 +3085,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       useMcp = false,
       difficulty,
       brainConfigValues,
-      workerConfigValues
+      workerConfigValues,
+      attachments = []
     }) => {
       if (!brainAlias || workerAliases.length === 0 || !goal.trim()) return null
       const runId = `coord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -3180,6 +3214,7 @@ export const useAppStore = create<AppState>()((set, get) => {
               alias: brainAlias,
               prompt: mcpPrompt,
               repoPath,
+              attachments,
               mcpServers: [server],
               configValues: brainConfigValues ?? {}
             })
@@ -3290,6 +3325,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             aliasOrId: brainAlias,
             prompt: brainPrompt,
             repoPath,
+            attachments: roundIndex === 1 ? attachments : [],
             configValues: brainConfigValues
           })
           if (!brainTask) {

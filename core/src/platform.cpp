@@ -1,6 +1,7 @@
 #include "platform.hpp"
 #include "git.hpp"
 
+#include <shellapi.h>
 #include <wincred.h>
 #include <winhttp.h>
 
@@ -1303,6 +1304,293 @@ void ClipboardWriteText(const std::string& text) {
         throw std::runtime_error(UiText("写入剪切板失败。", "Failed to write clipboard."));
     }
     CloseClipboard();
+}
+
+namespace {
+
+constexpr size_t kMaxImageBytes = 30ULL * 1024 * 1024;
+constexpr size_t kMaxAudioBytes = 25ULL * 1024 * 1024;
+constexpr size_t kMaxVideoBytes = 100ULL * 1024 * 1024;
+constexpr size_t kMaxOtherBytes = 25ULL * 1024 * 1024;
+
+void AppendLe32(std::string& out, uint32_t value) {
+    out.push_back(static_cast<char>(value & 0xff));
+    out.push_back(static_cast<char>((value >> 8) & 0xff));
+    out.push_back(static_cast<char>((value >> 16) & 0xff));
+    out.push_back(static_cast<char>((value >> 24) & 0xff));
+}
+
+std::string NormalizeAttachmentExt(std::string ext) {
+    ext = ToLower(Trim(ext));
+    if (ext.empty()) return {};
+    if (ext.front() != '.') ext.insert(ext.begin(), '.');
+    if (ext.size() < 2 || ext.size() > 12) return {};
+    for (size_t i = 1; i < ext.size(); ++i) {
+        unsigned char ch = static_cast<unsigned char>(ext[i]);
+        if (!std::isalnum(ch)) return {};
+    }
+    return ext;
+}
+
+bool IsDeniedAttachmentExt(const std::string& ext) {
+    return ext == ".exe" || ext == ".bat" || ext == ".cmd" || ext == ".com" ||
+           ext == ".scr" || ext == ".dll" || ext == ".msi" || ext == ".cpl" ||
+           ext == ".sys";
+}
+
+bool IsImageExt(const std::string& ext) {
+    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" ||
+           ext == ".webp" || ext == ".bmp" || ext == ".svg" || ext == ".avif" ||
+           ext == ".tif" || ext == ".tiff" || ext == ".heic";
+}
+
+bool IsAudioExt(const std::string& ext) {
+    return ext == ".mp3" || ext == ".wav" || ext == ".m4a" || ext == ".aac" ||
+           ext == ".ogg" || ext == ".flac" || ext == ".opus";
+}
+
+bool IsVideoExt(const std::string& ext) {
+    return ext == ".mp4" || ext == ".webm" || ext == ".mov" || ext == ".m4v" ||
+           ext == ".ogv" || ext == ".avi" || ext == ".mkv";
+}
+
+size_t AttachmentByteLimit(const std::string& ext) {
+    if (IsVideoExt(ext)) return kMaxVideoBytes;
+    if (IsAudioExt(ext)) return kMaxAudioBytes;
+    if (IsImageExt(ext)) return kMaxImageBytes;
+    return kMaxOtherBytes;
+}
+
+std::string SniffAttachmentExt(const std::string& bytes) {
+    if (bytes.size() >= 8 &&
+        std::memcmp(bytes.data(), "\x89PNG\r\n\x1a\n", 8) == 0) {
+        return ".png";
+    }
+    if (bytes.size() >= 3 &&
+        static_cast<unsigned char>(bytes[0]) == 0xFF &&
+        static_cast<unsigned char>(bytes[1]) == 0xD8 &&
+        static_cast<unsigned char>(bytes[2]) == 0xFF) {
+        return ".jpg";
+    }
+    if (bytes.size() >= 6 &&
+        (bytes.compare(0, 6, "GIF87a") == 0 || bytes.compare(0, 6, "GIF89a") == 0)) {
+        return ".gif";
+    }
+    if (bytes.size() >= 12 && bytes.compare(0, 4, "RIFF") == 0 &&
+        bytes.compare(8, 4, "WEBP") == 0) {
+        return ".webp";
+    }
+    if (bytes.size() >= 12 && bytes.compare(0, 4, "RIFF") == 0 &&
+        bytes.compare(8, 4, "WAVE") == 0) {
+        return ".wav";
+    }
+    if (bytes.size() >= 2 && bytes[0] == 'B' && bytes[1] == 'M') return ".bmp";
+    if (bytes.size() >= 5 && bytes.compare(0, 5, "%PDF-") == 0) return ".pdf";
+    if (bytes.size() >= 12 && bytes.compare(4, 4, "ftyp") == 0) return ".mp4";
+    if (bytes.size() >= 4 &&
+        std::memcmp(bytes.data(), "\x1a\x45\xdf\xa3", 4) == 0) {
+        return ".webm";
+    }
+    return {};
+}
+
+size_t PngPayloadSize(const std::string& data) {
+    static const unsigned char kSig[] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (data.size() < 8 || std::memcmp(data.data(), kSig, 8) != 0) return 0;
+    size_t pos = 8;
+    while (pos + 12 <= data.size()) {
+        uint32_t len = (static_cast<unsigned char>(data[pos]) << 24) |
+                       (static_cast<unsigned char>(data[pos + 1]) << 16) |
+                       (static_cast<unsigned char>(data[pos + 2]) << 8) |
+                       static_cast<unsigned char>(data[pos + 3]);
+        if (pos + 12 + static_cast<size_t>(len) > data.size()) return 0;
+        bool iend = data[pos + 4] == 'I' && data[pos + 5] == 'E' &&
+                    data[pos + 6] == 'N' && data[pos + 7] == 'D';
+        pos += 12 + static_cast<size_t>(len);
+        if (iend) return pos;
+    }
+    return 0;
+}
+
+std::string ReadGlobalBytes(HANDLE handle) {
+    if (!handle) return {};
+    SIZE_T size = GlobalSize(handle);
+    if (size == 0) return {};
+    const void* locked = GlobalLock(handle);
+    if (!locked) return {};
+    std::string out(static_cast<const char*>(locked), size);
+    GlobalUnlock(handle);
+    return out;
+}
+
+std::string DibToBmp(const std::string& dib) {
+    if (dib.size() < sizeof(BITMAPINFOHEADER)) return {};
+    BITMAPINFOHEADER header{};
+    std::memcpy(&header, dib.data(), sizeof(header));
+    if (header.biSize < sizeof(BITMAPINFOHEADER) || header.biSize > dib.size()) return {};
+    if (header.biWidth == 0 || header.biHeight == 0) return {};
+    if (header.biCompression == BI_JPEG || header.biCompression == BI_PNG) return {};
+    size_t extra = 0;
+    if (header.biBitCount <= 8) {
+        uint32_t colors = header.biClrUsed ? header.biClrUsed : (1u << header.biBitCount);
+        extra = static_cast<size_t>(colors) * 4;
+    } else if (header.biCompression == BI_BITFIELDS &&
+               header.biSize == sizeof(BITMAPINFOHEADER)) {
+        extra = 12;
+    }
+    if (static_cast<size_t>(header.biSize) + extra > dib.size()) return {};
+    if (14 + dib.size() > kMaxImageBytes) return {};
+    std::string out;
+    out.reserve(14 + dib.size());
+    out.push_back('B');
+    out.push_back('M');
+    AppendLe32(out, static_cast<uint32_t>(14 + dib.size()));
+    AppendLe32(out, 0);
+    AppendLe32(out, static_cast<uint32_t>(14 + header.biSize + extra));
+    out.append(dib);
+    return out;
+}
+
+std::string AttachmentStem(const std::string& originalName) {
+    std::string base = originalName;
+    auto slash = base.find_last_of("/\\");
+    if (slash != std::string::npos) base = base.substr(slash + 1);
+    std::wstring wide = Utf8ToWide(base);
+    auto dot = wide.find_last_of(L'.');
+    if (dot != std::wstring::npos && dot > 0) wide = wide.substr(0, dot);
+    std::wstring cleaned;
+    for (wchar_t ch : wide) {
+        if (ch < 32 || ch == L'<' || ch == L'>' || ch == L':' || ch == L'"' ||
+            ch == L'|' || ch == L'?' || ch == L'*' || ch == L'/' || ch == L'\\') {
+            continue;
+        }
+        cleaned.push_back(ch);
+        if (cleaned.size() >= 40) break;
+    }
+    while (!cleaned.empty() && (cleaned.back() == L' ' || cleaned.back() == L'.')) {
+        cleaned.pop_back();
+    }
+    if (cleaned.empty()) return "clipboard";
+    return WideToUtf8(cleaned);
+}
+
+void PruneOldAttachments(const fs::path& dir) {
+    std::error_code ec;
+    if (!fs::exists(dir, ec)) return;
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER nowTicks;
+    nowTicks.LowPart = now.dwLowDateTime;
+    nowTicks.HighPart = now.dwHighDateTime;
+    const ULONGLONG maxAge = 14ULL * 24 * 60 * 60 * 10000000ULL;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        std::error_code fileEc;
+        if (ec || !entry.is_regular_file(fileEc)) continue;
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        if (!GetFileAttributesExW(entry.path().c_str(), GetFileExInfoStandard, &info)) continue;
+        ULARGE_INTEGER written;
+        written.LowPart = info.ftLastWriteTime.dwLowDateTime;
+        written.HighPart = info.ftLastWriteTime.dwHighDateTime;
+        if (nowTicks.QuadPart > written.QuadPart &&
+            nowTicks.QuadPart - written.QuadPart > maxAge) {
+            std::error_code removeEc;
+            fs::remove(entry.path(), removeEc);
+        }
+    }
+}
+
+}  // namespace
+
+std::string SaveAttachmentFile(const std::string& dataDir, const std::string& bytes,
+                               const std::string& ext, const std::string& originalName) {
+    if (bytes.empty()) {
+        throw std::runtime_error(UiText("附件内容为空。", "Attachment content is empty."));
+    }
+    std::string normalized = NormalizeAttachmentExt(ext);
+    if (normalized.empty()) normalized = SniffAttachmentExt(bytes);
+    if (normalized.empty() || IsDeniedAttachmentExt(normalized)) {
+        throw std::runtime_error(UiText(
+            "不支持的文件类型。请拖入图片、音视频或文档。",
+            "Unsupported file type. Drop an image, audio, video, or document."));
+    }
+    if (bytes.size() > AttachmentByteLimit(normalized)) {
+        throw std::runtime_error(UiText(
+            "文件过大，无法加入终端附件。",
+            "File is too large to attach in the terminal."));
+    }
+    fs::path dir = PathFromUtf8(dataDir) / L"attachments";
+    if (!EnsureDirectory(dir)) {
+        throw std::runtime_error(UiText("无法创建附件目录。", "Failed to create the attachment directory."));
+    }
+    PruneOldAttachments(dir);
+    std::string fileName = TimestampForFile() + "_" + RandomId().substr(0, 6) + "_" +
+                           AttachmentStem(originalName) + normalized;
+    fs::path dest = dir / PathFromUtf8(fileName);
+    if (!WriteFileUtf8(dest, bytes)) {
+        throw std::runtime_error(UiText("写入附件失败。", "Failed to write the attachment."));
+    }
+    std::error_code ec;
+    fs::path absolute = fs::absolute(dest, ec);
+    return PathToUtf8(ec ? dest : absolute);
+}
+
+json ClipboardCaptureMedia(const std::string& dataDir) {
+    if (!OpenClipboard(nullptr)) {
+        throw std::runtime_error(UiText("无法打开剪切板。", "Failed to open clipboard."));
+    }
+
+    json paths = json::array();
+    HANDLE dropHandle = GetClipboardData(CF_HDROP);
+    const bool sawFiles = dropHandle != nullptr;
+    if (dropHandle) {
+        auto drop = static_cast<HDROP>(dropHandle);
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT index = 0; index < count && paths.size() < 32; ++index) {
+            UINT length = DragQueryFileW(drop, index, nullptr, 0);
+            if (length == 0) continue;
+            std::wstring buffer(static_cast<size_t>(length) + 1, L'\0');
+            if (DragQueryFileW(drop, index, buffer.data(), length + 1) == 0) continue;
+            buffer.resize(length);
+            fs::path path(buffer);
+            std::error_code ec;
+            if (!fs::is_regular_file(path, ec)) continue;
+            std::string ext = NormalizeAttachmentExt(PathToUtf8(path.extension()));
+            if (IsDeniedAttachmentExt(ext)) continue;
+            fs::path absolute = fs::absolute(path, ec);
+            paths.push_back(PathToUtf8(ec ? path : absolute));
+        }
+    }
+
+    std::string imageBytes;
+    std::string imageExt;
+    if (paths.empty() && !sawFiles) {
+        UINT pngFormat = RegisterClipboardFormatW(L"PNG");
+        if (pngFormat) {
+            std::string png = ReadGlobalBytes(GetClipboardData(pngFormat));
+            size_t pngSize = PngPayloadSize(png);
+            if (pngSize > 0) {
+                imageBytes = png.substr(0, pngSize);
+                imageExt = ".png";
+            }
+        }
+        if (imageBytes.empty()) {
+            std::string dib = ReadGlobalBytes(GetClipboardData(CF_DIB));
+            if (dib.empty()) dib = ReadGlobalBytes(GetClipboardData(CF_DIBV5));
+            std::string bmp = DibToBmp(dib);
+            if (!bmp.empty()) {
+                imageBytes = std::move(bmp);
+                imageExt = ".bmp";
+            }
+        }
+    }
+    CloseClipboard();
+
+    if (!paths.empty()) return json{{"paths", paths}};
+    if (!imageBytes.empty()) {
+        std::string saved = SaveAttachmentFile(dataDir, imageBytes, imageExt, "clipboard");
+        return json{{"paths", json::array({saved})}};
+    }
+    return json{{"paths", json::array()}};
 }
 
 }  // namespace gs

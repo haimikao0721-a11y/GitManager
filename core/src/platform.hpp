@@ -42,6 +42,12 @@ json GitHubCreateRepo(const std::string& token, const std::string& name, bool is
 // Clipboard API is unavailable.
 std::string ClipboardReadText();
 void ClipboardWriteText(const std::string& text);
+// Copied files stay at their original paths. A screenshot bitmap is written
+// under dataDir/attachments. Returns {"paths":[...]} (empty when none).
+json ClipboardCaptureMedia(const std::string& dataDir);
+// Persists an uploaded image/media blob and returns its absolute path.
+std::string SaveAttachmentFile(const std::string& dataDir, const std::string& bytes,
+                               const std::string& ext, const std::string& originalName);
 
 // Environment diagnostics helpers
 std::string ExpandHome(const std::string& path);

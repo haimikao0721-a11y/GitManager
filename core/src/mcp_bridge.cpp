@@ -220,13 +220,16 @@ json McpBridge::HandleDispatch(const json& params) {
     std::string prompt = Trim(params.value("prompt", ""));
     std::string repoPath = Trim(params.value("repoPath", ""));
     std::string coordinatorId = Trim(params.value("coordinatorId", ""));
+    std::string autonomy = Trim(params.value("autonomy", "auto"));
+    bool autoApprove = params.value("autoApprove", autonomy != "collaborate");
     if (alias.empty()) return ToolError("alias is required");
     if (prompt.empty()) return ToolError("prompt is required");
     AgentExtension ext;
     json found = FindEnabledExtension(alias, ext);
     if (!found.value("ok", false)) return found;
     json task = AgentTaskManager::Instance().StartTask(
-        ext, repoPath, prompt, "", "", "", coordinatorId, prompt);
+        ext, repoPath, prompt, "", "", "", coordinatorId, prompt,
+        json::array(), json::object(), autoApprove, json::array(), autonomy);
     return json{{"ok", true}, {"task", task}};
 }
 
@@ -313,6 +316,9 @@ int RunMcpBridgeClient(const std::string& pipeName, const std::string& token,
                     {"alias", {{"type", "string"}, {"description", "Worker alias, e.g. dsh or opencode"}}},
                     {"prompt", {{"type", "string"}, {"description", "Task instruction for the worker"}}},
                     {"repoPath", {{"type", "string"}, {"description", "Optional absolute working directory"}}},
+                    {"autonomy", {{"type", "string"}, {"enum", json::array({"collaborate", "auto", "unattended"})},
+                                  {"description", "Execution style; auto also auto-approves permissions"}}},
+                    {"autoApprove", {{"type", "boolean"}, {"description", "Override permission auto-takeover"}}},
                 }},
                 {"required", json::array({"alias", "prompt"})},
             }},

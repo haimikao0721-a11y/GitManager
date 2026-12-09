@@ -30,7 +30,8 @@ public:
                    const json& mcpServers = json::array(),
                    const json& configValuesOverride = json::object(),
                    bool autoApprove = false,
-                   const json& attachments = json::array());
+                   const json& attachments = json::array(),
+                   const std::string& autonomy = "collaborate");
     json FollowUpTask(const std::string& parentId, const std::string& prompt,
                       const json& attachments = json::array());
     json ListTasks() const;

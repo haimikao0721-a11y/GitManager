@@ -229,6 +229,7 @@ pre,
 .terminal-transparent .xterm-viewport,
 .terminal-transparent .xterm-scrollable-element {
   background-color: transparent !important;
+  scrollbar-gutter: stable;
 }
 
 .terminal-transparent .xterm-rows,
