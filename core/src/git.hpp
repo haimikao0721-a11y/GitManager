@@ -18,6 +18,7 @@ struct GitResult {
     bool ok = false;
     int exitCode = -1;
     bool timedOut = false;
+    bool truncated = false;
     std::string output;
 
     std::string Text() const { return Trim(output); }

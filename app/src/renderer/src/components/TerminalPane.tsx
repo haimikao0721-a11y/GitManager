@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon } from '@xterm/addon-search'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -72,6 +74,7 @@ interface AppliedTerminalOptions {
   fontSize: number
   lineHeight: number
   letterSpacing: number
+  scrollback: number
   theme: ReturnType<typeof resolveTerminalTheme> & { background: string }
 }
 
@@ -132,6 +135,10 @@ export function TerminalPane({
   const mediaActionsRef = useRef<{ remove: (path: string) => void } | null>(null)
   const terminalRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
+  const searchRef = useRef<SearchAddon | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchText, setSearchText] = useState('')
   const visibleRef = useRef(visible && active)
   const activeRef = useRef(active)
   const runningRef = useRef(tab.running)
@@ -142,6 +149,7 @@ export function TerminalPane({
     fontSize: appearance.fontSize,
     lineHeight: appearance.lineHeight,
     letterSpacing: appearance.letterSpacing,
+    scrollback: appearance.scrollback,
     theme: xtermTheme
   })
   const appliedOptionsRef = useRef(desiredOptionsRef.current)
@@ -158,6 +166,7 @@ export function TerminalPane({
     fontSize: appearance.fontSize,
     lineHeight: appearance.lineHeight,
     letterSpacing: appearance.letterSpacing,
+    scrollback: appearance.scrollback,
     theme: xtermTheme
   }
   activeRef.current = active
@@ -179,7 +188,7 @@ export function TerminalPane({
       fontSize: initial.fontSize,
       lineHeight: initial.lineHeight,
       letterSpacing: initial.letterSpacing,
-      scrollback: 8000,
+      scrollback: initial.scrollback,
       rightClickSelectsWord: true,
       allowTransparency: true,
       // ConPTY needs xterm's Windows PTY workarounds; without these, resizing
@@ -189,6 +198,14 @@ export function TerminalPane({
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    const search = new SearchAddon()
+    term.loadAddon(search)
+    searchRef.current = search
+    term.loadAddon(
+      new WebLinksAddon((_event, uri) => {
+        void window.api.openExternal(uri).catch(() => undefined)
+      })
+    )
     terminalRef.current = term
     fitRef.current = fit
     openedRef.current = false
@@ -299,6 +316,9 @@ export function TerminalPane({
           if (prev.letterSpacing !== next.letterSpacing) {
             term.options.letterSpacing = next.letterSpacing
           }
+          if (prev.scrollback !== next.scrollback) {
+            term.options.scrollback = next.scrollback
+          }
           if (prev.theme !== next.theme) term.options.theme = next.theme
           if (metricsChanged) term.clearTextureAtlas()
         }
@@ -331,6 +351,7 @@ export function TerminalPane({
         term.options.fontSize = next.fontSize
         term.options.lineHeight = next.lineHeight
         term.options.letterSpacing = next.letterSpacing
+        term.options.scrollback = next.scrollback
         term.options.theme = next.theme
         appliedOptionsRef.current = next
       } catch {
@@ -2027,6 +2048,13 @@ export function TerminalPane({
       const modifier = event.ctrlKey || event.metaKey
       if (!modifier) return true
 
+      if (event.code === 'KeyF' && !event.shiftKey) {
+        event.preventDefault()
+        setSearchOpen(true)
+        window.setTimeout(() => searchInputRef.current?.focus(), 0)
+        return false
+      }
+
       if (event.code === 'KeyC') {
         // Ctrl+C with a selection copies; without a selection it stays SIGINT.
         if (term.hasSelection()) {
@@ -2280,6 +2308,67 @@ export function TerminalPane({
         }}
       >
         <div ref={containerRef} className="min-h-0 w-full flex-1 overflow-hidden" />
+        {searchOpen ? (
+          <div
+            className="absolute right-2 top-2 z-30 flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] p-1 shadow-lg"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <input
+              ref={searchInputRef}
+              value={searchText}
+              onChange={(event) => {
+                const value = event.target.value
+                setSearchText(value)
+                if (value) {
+                  searchRef.current?.findNext(value, { incremental: true })
+                } else {
+                  searchRef.current?.clearDecorations()
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  setSearchOpen(false)
+                  terminalRef.current?.focus()
+                } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (event.shiftKey) searchRef.current?.findPrevious(searchText)
+                  else searchRef.current?.findNext(searchText)
+                }
+              }}
+              placeholder={t('terminalSearchPlaceholder')}
+              aria-label={t('terminalSearchPlaceholder')}
+              className="h-7 w-[180px] rounded border border-[var(--border)] bg-[var(--panel)] px-2 text-[11px] text-[var(--text)] outline-none focus:border-[var(--accent)]"
+            />
+            <button
+              type="button"
+              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+              title={t('terminalSearchPrev')}
+              onClick={() => searchRef.current?.findPrevious(searchText)}
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+              title={t('terminalSearchNext')}
+              onClick={() => searchRef.current?.findNext(searchText)}
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              className="h-7 rounded px-1.5 text-[11px] text-[var(--muted)] hover:bg-[var(--panel-soft)] hover:text-[var(--text)]"
+              title={t('terminalSearchClose')}
+              onClick={() => {
+                setSearchOpen(false)
+                terminalRef.current?.focus()
+              }}
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
         <div className="mt-1 flex h-7 shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden">
           {stagedMedia.map((item) => (
             <span

@@ -71,6 +71,7 @@ struct TerminalAppearanceSettings {
     double lineHeight = 1.2;
     int letterSpacing = 0;
     int opacity = 100;
+    int scrollback = 8000;
     std::string colorScheme;
     std::string foreground;
     std::string background;

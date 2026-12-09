@@ -404,10 +404,13 @@ inline std::string Base64Encode(const std::vector<unsigned char>& data) {
 // Process execution
 // ------------------------------------------------------------
 
+constexpr size_t kMaxProcessOutputBytes = 32ULL * 1024ULL * 1024ULL;
+
 struct ProcessResult {
     int exitCode = -1;
     bool timedOut = false;
     bool launched = false;
+    bool truncated = false;
     std::string output;
     std::wstring error;
 };
@@ -546,7 +549,16 @@ inline ProcessResult RunProcess(
         char buffer[8192];
         DWORD read = 0;
         while (ReadFile(readPipe, buffer, sizeof(buffer), &read, nullptr) && read > 0) {
-            result.output.append(buffer, read);
+            const size_t remaining = kMaxProcessOutputBytes > result.output.size()
+                                         ? kMaxProcessOutputBytes - result.output.size()
+                                         : 0;
+            if (remaining == 0) {
+                result.truncated = true;
+                continue;
+            }
+            const size_t take = std::min<size_t>(read, remaining);
+            result.output.append(buffer, take);
+            if (take < read) result.truncated = true;
         }
     });
 

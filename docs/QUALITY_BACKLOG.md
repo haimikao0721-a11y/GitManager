@@ -1,0 +1,71 @@
+# Quality backlog
+
+Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
+
+## P0
+
+- [x] P0-01 Unified single-instance guard for native and web hosts.
+- [~] P0-02 Shared client state: agent task history now persists in the core;
+  terminal layout and some local preferences still live in per-host storage.
+- [x] P0-03 ACP follow-up snapshot now reads under the task mutex; workers are
+  counted and joined during shutdown.
+- [x] P0-04 ACP stream reads in 500 ms slices so cancel is responsive.
+- [x] P0-05 Reject leading `-` / control characters in checkout, merge, branch
+  and worktree arguments.
+- [x] P0-06 Cap subprocess output at 32 MB and expose `truncated`.
+- [x] P0-07 Retain the newest 30 config backups; rotate logs at 5 MB; cap
+  retained tasks and serialized steps.
+- [x] P0-08 Queue ACP tasks with a maximum of 4 concurrent runs and surface
+  `queued` in the UI.
+- [x] P0-09 Add a CSP to Tauri and tighten the document CSP.
+- [~] P0-10 `auto` remains the default execution style; the UI explains its
+  permission and auto-continue behavior. A first-run confirmation is still open.
+
+## P1
+
+- [~] P1-01 Default runtime no longer falls back to Direct2D; it launches the
+  same React UI in Edge/Chrome. Direct2D remains available via `--d2d` until
+  the legacy code is deleted.
+- [ ] P1-02 RPC schema/codegen and centralized validation.
+- [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
+- [ ] P1-04 Split the Zustand store by domain.
+- [ ] P1-05 Split TerminalPane / WorkspacePage and add lint/format tooling.
+- [ ] P1-06 Terminal session persistence / daemon.
+- [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and
+  configurable scrollback (shell integration and command blocks remain open).
+- [~] P1-08 Task/steps retention caps are in place; task list UI virtualization
+  remains open.
+- [~] P1-09 Auto-continue is bounded and configurable via execution style; turn
+  boundaries are still merged into one task output.
+- [ ] P1-10 Preserve richer decisions/TODOs in compacted context.
+- [~] P1-11 Add OS notifications for completed/failed/permission events; tray
+  and background daemon remain open.
+- [x] P1-12 Append-only agent audit log with permission and lifecycle events.
+- [ ] P1-13 Structured RPC error codes.
+- [x] P1-14 Log rotation.
+- [x] P1-15 Architecture/protocol docs updated; contributing/testing guide open.
+- [x] P1-16 Data directory remains visible in Settings and documented.
+- [x] P1-17 Stop adding `D:\` to the default scan roots.
+- [ ] P1-18 Split the bilingual i18n dictionary.
+- [~] P1-19 Terminal search is accessible; broader screen-reader/IME audit open.
+- [~] P1-20 Completed task history now survives restarts; resuming an
+  interrupted ACP turn is open.
+- [~] P1-21 Configurable scrollback; WebGL renderer and list virtualization open.
+
+## P2
+
+- [x] P2-01 CI now runs tests and handles pull requests.
+- [~] P2-02 Mock ACP integration coverage added (180 checks); frontend/E2E and
+  coverage gates remain open.
+- [x] P2-03 CodeQL workflow added.
+- [ ] P2-04 Enable signed releases.
+- [ ] P2-05 Auto-update.
+- [ ] P2-06 Crash reporting / diagnostics bundle.
+- [ ] P2-07 Commercial licensing/brand boundary (MIT code stays public).
+- [ ] P2-08 Cross-platform plan.
+- [ ] P2-09 First-run/WebView2 onboarding.
+- [ ] P2-10 Multi-window, tray, global hotkey.
+- [x] P2-11 Document ACP data flow to providers.
+- [x] P2-12 Document inherited API-key environment variables.
+- [ ] P2-13 Installer/upgrade port handshake race.
+- [ ] P2-14 Branding (deferred by the owner).

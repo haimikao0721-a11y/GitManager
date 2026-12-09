@@ -476,6 +476,7 @@ json TerminalAppearanceSettings::ToJson() const {
         {"lineHeight", lineHeight},
         {"letterSpacing", letterSpacing},
         {"opacity", opacity},
+        {"scrollback", scrollback},
         {"colorScheme", colorScheme},
         {"foreground", foreground},
         {"background", background},
@@ -499,6 +500,7 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.lineHeight = SafeDouble(value, "lineHeight", 1.2);
     item.letterSpacing = SafeInt(value, "letterSpacing", 0);
     item.opacity = SafeInt(value, "opacity", 100);
+    item.scrollback = SafeInt(value, "scrollback", 8000);
     item.colorScheme = SafeString(value, "colorScheme", "");
     item.foreground = SafeString(value, "foreground", "");
     item.background = SafeString(value, "background", "");
@@ -533,6 +535,7 @@ void TerminalAppearanceSettings::Normalize() {
     lineHeight = std::round(lineHeight * 100.0) / 100.0;
     letterSpacing = ClampInt(letterSpacing, -2, 4);
     opacity = ClampInt(opacity, 0, 100);
+    scrollback = ClampInt(scrollback, 1000, 100000);
     colorScheme = ToLower(Trim(colorScheme));
     if (colorScheme.size() > 48) colorScheme.resize(48);
     foreground = NormalizeHexColor(foreground);
@@ -686,7 +689,6 @@ Config Config::Default() {
     config.version = 2;
     std::string desktop = DesktopDir();
     if (!desktop.empty() && fs::exists(PathFromUtf8(desktop))) config.scanRoots.push_back(desktop);
-    if (fs::exists(PathFromUtf8("D:\\"))) config.scanRoots.push_back("D:\\");
 
     std::string userName = GitGlobalValue("user.name");
     std::string email = GitGlobalValue("user.email");
@@ -739,6 +741,28 @@ Config Config::Load(const std::string& path) {
     }
 }
 
+namespace {
+void PruneConfigBackups(const fs::path& backupDir, size_t keep) {
+    std::error_code ec;
+    std::vector<std::pair<fs::file_time_type, fs::path>> files;
+    for (const auto& entry : fs::directory_iterator(backupDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        std::string name = PathToUtf8(entry.path().filename());
+        if (!StartsWith(ToLower(name), "config-") || entry.path().extension() != L".json") continue;
+        files.emplace_back(fs::last_write_time(entry.path(), ec), entry.path());
+    }
+    if (files.size() <= keep) return;
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    });
+    const size_t removeCount = files.size() - keep;
+    for (size_t i = 0; i < removeCount; ++i) {
+        std::error_code removeEc;
+        fs::remove(files[i].second, removeEc);
+    }
+}
+}  // namespace
+
 bool Config::Save(const std::string& path) const {
     fs::path configPath = PathFromUtf8(path);
     fs::path dataDir = configPath.parent_path();
@@ -753,7 +777,11 @@ bool Config::Save(const std::string& path) const {
         }
     }
 
-    return WriteFileAtomic(configPath, ToJson().dump(2) + "\n");
+    bool saved = WriteFileAtomic(configPath, ToJson().dump(2) + "\n");
+    if (saved) {
+        PruneConfigBackups(dataDir / L"backups", 30);
+    }
+    return saved;
 }
 
 Account* Config::FindAccount(const std::string& id) {
@@ -789,7 +817,6 @@ void Config::Normalize() {
     if (scanRoots.empty()) {
         std::string desktop = DesktopDir();
         if (!desktop.empty()) scanRoots.push_back(desktop);
-        if (fs::exists(PathFromUtf8("D:\\"))) scanRoots.push_back("D:\\");
     }
 
     std::vector<std::string> uniqueRoots;

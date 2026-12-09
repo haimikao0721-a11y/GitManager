@@ -74,6 +74,7 @@ export interface TerminalAppearanceSettings {
   lineHeight: number
   letterSpacing: number
   opacity: number
+  scrollback: number
   colorScheme: string
   foreground: string
   background: string
@@ -163,6 +164,7 @@ export interface AgentAcpProbeResult {
 }
 
 export type AgentTaskStatus =
+  | 'queued'
   | 'starting'
   | 'running'
   | 'waiting_permission'

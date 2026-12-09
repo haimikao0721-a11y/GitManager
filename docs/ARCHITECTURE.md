@@ -3,26 +3,28 @@
 ## 总览
 
 ```text
-┌──────────────────────────────────────────────────────────┐
-│ Git管理器.exe (Win32 GUI 启动器, -mwindows)               │
-│  设置 GIT_SWITCHER_V2_DATA 并无窗口拉起 gitcore.exe        │
-└───────────────────────────┬──────────────────────────────┘
-                            │
-┌───────────────────────────▼──────────────────────────────┐
-│ Chrome / Edge --app 独立窗口                             │
-│ React 18 + TypeScript + Tailwind                         │
-│  fetch('/rpc', {method, params})                         │
-└───────────────────────────┬──────────────────────────────┘
-                            │ HTTP, 127.0.0.1 only
-┌───────────────────────────▼──────────────────────────────┐
-│ gitcore.exe (C++17)                                      │
-│  httplib 静态服务 + JSON-RPC 分发                         │
-│   ├─ git.exe (CreateProcessW 参数数组，无 shell)          │
-│   ├─ Windows 凭据管理器 (CredEnumerate/CredRead/Write)    │
-│   ├─ WinHTTP (GitHub REST API)                           │
-│   ├─ WinINet (系统代理刷新)                               │
-│   └─ ssh-keygen / ssh / 原生文件对话框                    │
-└──────────────────────────────────────────────────────────┘
+????????
+  Git???.exe (Win32 ???)
+    ?? GitNative.exe + WebView2 ? React 18 UI?app.local?
+         ?? WebMessage JSON-RPC ? ??? C++ ??
+
+????
+  Tauri NSIS ? gitmanager-tauri.exe
+    ?? ?? gitcore.exe --serve ? React UI?127.0.0.1?
+
+??/???
+  gitcore.exe --serve --open ? Edge/Chrome --app ? ??? React UI
+  ?WebView2 ???????????????????? Direct2D UI?
+
+gitcore.exe (C++17)
+  httplib ???? + JSON-RPC ??
+   ?? git.exe (CreateProcessW ?????? shell)
+   ?? Windows ????? (CredEnumerate/CredRead/Write)
+   ?? WinHTTP (GitHub REST API)
+   ?? WinINet (??????)
+   ?? ConPTY ???Shell ??? + WSL/Git Bash/??? exe?
+   ?? ACP stdio ??? + ???? + ????
+   ?? ssh-keygen / ssh / ???????
 ```
 
 Python 不参与运行时，仅用于构建组装、环境检查、配置迁移与集成测试。
@@ -44,7 +46,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/launcher.cpp` | Win32 GUI 启动器（打包为 `dist/Git管理器.exe`） |
 | `core/src/app.rc` | 内嵌 `assets/app.ico` 应用图标资源 |
 | `core/src/httplib.h` | cpp-httplib 单头文件 HTTP 服务器 |
-| `app/src/renderer/src/App.tsx` | 根布局、`Ctrl+1~4` / `Ctrl+K` 快捷键、页面调度 |
+| `app/src/renderer/src/App.tsx` | 根布局、`Ctrl+1~6` / `Ctrl+K` 快捷键、页面调度 |
 | `app/src/renderer/src/main.tsx` | 桌面化防护（屏蔽右键查看源码、DevTools 快捷键与元素拖拽） |
 | `app/src/renderer/src/components/` | `Sidebar`、`TitleBar`、`CommandPalette`、`HistoryView`、`Toasts`、`ui` |
 | `app/src/renderer/src/pages/` | `AccountsPage`、`ReposPage`、`WorkspacePage`、`TerminalPage`、`SettingsPage` |
@@ -63,10 +65,10 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 ## 进程与生命周期
 
 1. 用户启动 `dist\Git管理器.exe`（或 `start.ps1`）。
-2. 启动器设置 `GIT_SWITCHER_V2_DATA=<root>\data`，以 `CREATE_NO_WINDOW` 启动 `gitcore.exe --serve --open --web-root <root>\web`。
-3. `gitcore.exe` 通过命名互斥量 `Local\GitAccountSwitcherV2` 检查单实例；若已运行则读取 `data/runtime.json` 端口并拉起新窗口后退出。
-4. 首次启动绑定 `127.0.0.1:17893`（占用则顺延），写入 `data/runtime.json`，并使用独立 `--user-data-dir=<data>\browser-profile` 启动 Chrome/Edge `--app` 窗口（`1460×940`）。
-5. 页面每 5 秒发送 `POST /app/heartbeat`，窗口关闭且超过 90 秒无心跳时核心自动退出；点击退出按钮会触发 `POST /app/quit` 并通过 `CloseAppWindows()` 关闭匹配标题 `Git管理器` 的应用窗口。
+2. 默认路径是 `GitNative.exe + WebView2`：React 页面通过 WebMessage 直接调用同进程 C++ 后端，不经过 HTTP 端口。
+3. 安装版由 Tauri 启动 `gitcore.exe --serve --no-open`，窗口加载 `127.0.0.1:<port>`；便携版 `start.ps1` 也可回退到 `gitcore --serve --open` + Edge/Chrome `--app`。
+4. 所有宿主共享命名互斥量 `Local\GitAccountSwitcherV2`：原生实例持有锁并写入 `runtime.json`（`port=0`），Web 实例检测到已有实例时聚焦已有窗口或打开其端口后退出，避免两个进程同时写配置。
+5. 页面每 5 秒发送 `POST /app/heartbeat`；Web 模式下窗口关闭且超过 90 秒无心跳时核心自动退出。
 
 ## 配置与数据目录
 
@@ -79,7 +81,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 5. `%USERPROFILE%\GitAccountSwitcherV2`
 6. `%TEMP%\GitAccountSwitcherV2`
 
-配置保存采用临时文件写入 + `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 原子替换，覆盖前将旧配置复制到 `backups/`。
+配置保存采用临时文件写入 + `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` 原子替换，覆盖前将旧配置复制到 `backups/`；备份按时间保留最近 30 份，日志按 5 MB 轮转。
 
 ## 工作区与提交历史 DAG
 
@@ -90,14 +92,23 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 
 ## 内嵌终端
 
-- `gitcore.exe` 使用 Windows ConPTY 为每个仓库启动独立 Shell 会话（`pwsh` / `powershell` / `cmd` 白名单），工作目录固定为该仓库路径。
-- 前端使用 xterm.js 渲染；输出通过 `POST /terminal/read` 长轮询按 Base64 分块取回，输入和尺寸调整走独立 POST，避免长连接在代理/浏览器环境下被缓冲。
+- `gitcore.exe` 使用 Windows ConPTY 为每个仓库启动独立 Shell 会话；支持 `pwsh` / `powershell` / `cmd` / `wsl` / `git-bash` 与绝对路径自定义 Shell，工作目录为该仓库路径。
+- 前端使用 xterm.js 渲染，回滚缓冲可在终端设置中调整（默认 8000 行）；输出通过 `POST /terminal/read` 长轮询按 Base64 分块取回。
 - 每个终端会话有 4 MB 输出缓冲上限；关闭标签、关闭应用或心跳退出时通过 Job Object 结束 Shell 进程树。
+- 终端快捷键包括 `Ctrl+Shift+T` 新建、`Ctrl+Shift+W` 关闭、`Ctrl+Tab` 切换、`Ctrl+Shift+D` 分屏。
 - 终端接口与 `/rpc` 共用本地 token、`Origin`、`Host` 与 `Sec-Fetch-Site` 校验；会话数量有硬上限（16）。
+
+## Agent 任务与审计
+
+- `AgentTaskManager` 最多同时运行 4 个任务，其余进入 `queued`；取消会唤醒排队任务并缩短流读取等待，避免长时间无响应。
+- 任务启动、自动权限接管、破坏性权限等待和最终状态写入 `data/logs/agent-audit.log`（5 MB 轮转）。
+- `auto` / `unattended` 执行风格会在首条提示注入执行契约，并在确认式收尾时复用同一 ACP 会话自动续跑（2 / 4 轮）。
+- 删除、强推、`git reset --hard`、格式化等破坏性权限即使开启自动接管也会等待人工确认。
 
 ## 安全边界
 
-- HTTP 服务仅监听 `127.0.0.1`，无外网暴露。
-- 所有 Git / SSH 进程调用使用 `CreateProcessW` 参数数组，杜绝 shell 注入。
+- HTTP 服务仅监听 `127.0.0.1`，无外网暴露；Tauri 与 WebView2 均配置 CSP。
+- 所有 Git / SSH 进程调用使用 `CreateProcessW` 参数数组，杜绝 shell 注入；分支/签出/合并参数拒绝 leading `-` 和控制字符。
 - Git 凭据页面在前端过滤仅显示 Git / 代码托管相关条目，默认遮挡敏感 Token。
-- 破坏性操作均需二次确认，修改代理与全局配置前自动备份。
+- 破坏性操作均需二次确认，修改代理与全局配置前自动备份；配置备份与日志有保留/轮转上限。
+- 子进程输出限制为 32 MB，超出时标记 `truncated`，避免超大 diff/日志拖垮内存。

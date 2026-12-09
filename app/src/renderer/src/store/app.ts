@@ -81,6 +81,29 @@ function errorMessage(error: unknown): string {
   return String(error)
 }
 
+function notifyDesktop(title: string, body: string): void {
+  try {
+    if (typeof Notification === 'undefined') return
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') return
+    const show = () => {
+      try {
+        new Notification(title, { body: body.slice(0, 240) })
+      } catch {
+        // Notifications may be blocked by the host.
+      }
+    }
+    if (Notification.permission === 'granted') {
+      show()
+    } else if (Notification.permission === 'default') {
+      void Notification.requestPermission().then((permission) => {
+        if (permission === 'granted') show()
+      })
+    }
+  } catch {
+    // Ignore notification failures.
+  }
+}
+
 const THEME_CHROME_COLORS: Record<Theme, { color: string; scheme: 'dark' | 'light' }> = {
   dark: { color: '#14161a', scheme: 'dark' },
   light: { color: '#fbfbfc', scheme: 'light' },
@@ -316,7 +339,7 @@ function loadAgentTaskHistory(): AgentTask[] {
       const task = entry as AgentTask
       if (!task.id || !task.alias) continue
       const interrupted =
-        task.status === 'starting' ||
+        task.status === 'queued' || task.status === 'starting' ||
         task.status === 'running' ||
         task.status === 'waiting_permission'
       tasks.push(
@@ -2905,7 +2928,7 @@ export const useAppStore = create<AppState>()((set, get) => {
         return null
       }
       if (
-        parent.status === 'starting' ||
+        parent.status === 'queued' || parent.status === 'starting' ||
         parent.status === 'running' ||
         parent.status === 'waiting_permission'
       ) {
@@ -3743,6 +3766,10 @@ export const useAppStore = create<AppState>()((set, get) => {
           tStatic('agentTaskCompletedToast', { alias: task.alias }),
           preview || task.prompt
         )
+        notifyDesktop(
+          tStatic('agentTaskCompletedToast', { alias: task.alias }),
+          preview || task.prompt
+        )
         if (task.repoPath && task.repoPath === get().selectedRepoPath) {
           void get().refreshRepo({ history: 'ifHeadChanged' })
         }
@@ -3752,9 +3779,17 @@ export const useAppStore = create<AppState>()((set, get) => {
           tStatic('agentTaskFailedToast', { alias: task.alias }),
           task.error || task.prompt
         )
+        notifyDesktop(
+          tStatic('agentTaskFailedToast', { alias: task.alias }),
+          task.error || task.prompt
+        )
       } else if (event === 'permission_required') {
         get().toast(
           'info',
+          tStatic('agentTaskPermToast', { alias: task.alias }),
+          task.pendingPermission?.title || task.prompt
+        )
+        notifyDesktop(
           tStatic('agentTaskPermToast', { alias: task.alias }),
           task.pendingPermission?.title || task.prompt
         )

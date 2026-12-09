@@ -453,6 +453,12 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             HANDLE handle = nullptr;
             LaunchBrowser(port, pid, handle);
             if (handle) CloseHandle(handle);
+        } else {
+            HWND native = FindWindowW(L"GitManagerNativeD2DWindow", L"Git管理器");
+            if (native) {
+                ShowWindow(native, SW_RESTORE);
+                SetForegroundWindow(native);
+            }
         }
         CloseHandle(mutex);
         return 0;

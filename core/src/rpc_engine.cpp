@@ -48,6 +48,22 @@ std::vector<std::string> SA(const json& params, const std::string& key) {
     return out;
 }
 
+bool IsSafeGitArg(const std::string& value) {
+    if (value.empty() || value.size() > 512) return false;
+    if (value.front() == '-') return false;
+    for (unsigned char ch : value) {
+        if (ch < 0x20 || ch == 0x7f || ch == ' ' || ch == '\t') return false;
+    }
+    return true;
+}
+
+void RequireSafeGitArg(const std::string& value, const char* labelZh, const char* labelEn) {
+    if (!IsSafeGitArg(value)) {
+        throw std::runtime_error(UiText(std::string("非法的") + labelZh + "：" + value,
+                                        std::string("Invalid ") + labelEn + ": " + value));
+    }
+}
+
 }  // namespace
 
 bool IsAllowedImageExt(const std::string& ext) {
@@ -108,10 +124,21 @@ std::string MakeBackgroundFileName(const std::string& ext) {
 
 void Log(const std::string& message) {
     std::cerr << "[core] " << message << std::endl;
+    static std::mutex logMutex;
+    std::lock_guard<std::mutex> lock(logMutex);
     try {
         fs::path dir = PathFromUtf8(g_dataDir) / L"logs";
         EnsureDirectory(dir);
-        std::ofstream file(dir / L"core.log", std::ios::app);
+        fs::path logPath = dir / L"core.log";
+        std::error_code ec;
+        constexpr uintmax_t kMaxLogBytes = 5ULL * 1024ULL * 1024ULL;
+        if (fs::exists(logPath, ec) && fs::file_size(logPath, ec) > kMaxLogBytes && !ec) {
+            fs::path rotated = dir / L"core.1.log";
+            std::error_code removeEc;
+            fs::remove(rotated, removeEc);
+            fs::rename(logPath, rotated, ec);
+        }
+        std::ofstream file(logPath, std::ios::app);
         if (file) file << IsoNow() << "  " << message << "\n";
     } catch (...) {
     }
@@ -714,6 +741,10 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "repo.worktreeAdd") {
         std::string path = S(params, "path");
         EnsureRepo(path);
+        std::string branch = Trim(S(params, "branch"));
+        std::string baseRef = Trim(S(params, "baseRef"));
+        if (!branch.empty()) RequireSafeGitArg(branch, "分支名", "branch name");
+        if (!baseRef.empty()) RequireSafeGitArg(baseRef, "基准分支", "base ref");
         Config snapshot = SnapshotConfig();
         json res = WorktreeAddJson(path, params, snapshot);
         std::string boundAcct = res.value("accountId", std::string{});
@@ -728,12 +759,14 @@ json Dispatch(const std::string& method, const json& params) {
         std::string path = S(params, "path");
         EnsureRepo(path);
         std::string targetPath = S(params, "targetPath");
+        std::string branchName = Trim(S(params, "branchName"));
+        if (!branchName.empty()) RequireSafeGitArg(branchName, "分支名", "branch name");
         json res = WorktreeRemoveJson(
             path,
             targetPath,
             B(params, "force", false),
             B(params, "deleteBranch", false),
-            S(params, "branchName"));
+            branchName);
         std::string removedPath = res.value("removedPath", targetPath);
         if (!removedPath.empty()) {
             Config updated = bindRepoAccount(removedPath, "");
@@ -915,7 +948,9 @@ json Dispatch(const std::string& method, const json& params) {
         if (name.empty()) {
             throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
         }
+        RequireSafeGitArg(name, "分支名", "branch name");
         std::string base = Trim(S(params, "base"));
+        if (!base.empty()) RequireSafeGitArg(base, "基准分支", "base ref");
         bool switchTo = B(params, "switch", true);
         std::vector<std::string> args = switchTo ? std::vector<std::string>{"switch", "-c", name}
                                                  : std::vector<std::string>{"branch", name};
@@ -929,6 +964,7 @@ json Dispatch(const std::string& method, const json& params) {
         if (name.empty()) {
             throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
         }
+        RequireSafeGitArg(name, "分支名", "branch name");
         auto localCheck = RunGit(path, {"show-ref", "--verify", "--quiet", "refs/heads/" + name}, false, 15000);
         if (localCheck.ok) {
             return RunChecked(path, {"switch", name}, false, 60000);
@@ -947,6 +983,7 @@ json Dispatch(const std::string& method, const json& params) {
         if (name.empty()) {
             throw std::runtime_error(UiText("分支名不能为空。", "Branch name cannot be empty."));
         }
+        RequireSafeGitArg(name, "分支名", "branch name");
         bool force = B(params, "force", false);
         return RunChecked(path, {"branch", force ? "-D" : "-d", name}, false, 60000);
     }
@@ -957,7 +994,8 @@ json Dispatch(const std::string& method, const json& params) {
         if (target.empty()) {
             throw std::runtime_error(UiText("缺少签出目标。", "Missing checkout target."));
         }
-        return RunChecked(path, {"checkout", target}, false, 60000);
+        RequireSafeGitArg(target, "签出目标", "checkout target");
+        return RunChecked(path, {"checkout", target, "--"}, false, 60000);
     }
     if (method == "repo.merge") {
         std::string path = S(params, "path");
@@ -966,6 +1004,7 @@ json Dispatch(const std::string& method, const json& params) {
         if (target.empty()) {
             throw std::runtime_error(UiText("缺少合并目标分支。", "Missing merge target branch."));
         }
+        RequireSafeGitArg(target, "合并目标", "merge target");
         std::vector<std::string> args = {"merge"};
         if (B(params, "noFf", false)) args.push_back("--no-ff");
         args.push_back(target);
@@ -1858,6 +1897,8 @@ void InitBackendState(const std::string& configPathOverride) {
     g_config = Config::Load(g_configPath);
     if (!existed) g_config.Save(g_configPath);
     Log("core started, config=" + g_configPath);
+    AgentTaskManager::Instance().RestoreTasks(
+        PathToUtf8(PathFromUtf8(g_dataDir) / L"agent-tasks.json"), g_config);
     McpBridge::Instance().Start();
 }
 

@@ -193,7 +193,9 @@ Content-Type: application/json
 
 `autonomy` 为 `collaborate`（默认）/ `auto` / `unattended`。`auto` 会在首条指令前注入执行契约，并允许最多 2 次“确认式收尾”后的自动续跑；`unattended` 使用更强的自主契约，最多 4 次。自动续跑复用同一 ACP 会话继续 `session/prompt`，不会新建进程。`autoApprove=true` 时权限请求优先选择 `allow_always`（其次 `allow_once`），并对该任务后续请求持续生效；包含删除、强推、`git reset --hard` 等破坏性模式的请求仍会等待人工确认。若 ACP 在 `session/new` 返回 `modes`，客户端会自动避开 `ask`/`plan`，优先 `build`/`code`/`agent`。
 
-任务状态：`queued` / `running` / `waiting_permission` / `completed` / `failed` / `cancelled`。桌面 GUI（Cursor Desktop 等）请用 `POST /app/openEditor`，不要当作 ACP 会话。
+任务状态：`queued` / `starting` / `running` / `waiting_permission` / `completed` / `failed` / `cancelled`。同一次最多运行 4 个任务，其余保持 `queued`；取消排队任务会立即转为 `cancelled`。桌面 GUI（Cursor Desktop 等）请用 `POST /app/openEditor`，不要当作 ACP 会话。
+
+任务生命周期、自动权限接管与破坏性权限等待会写入 `data/logs/agent-audit.log`。子进程输出上限 32 MB，超出时相关结果会带 `truncated=true`。
 
 ## SSH
 

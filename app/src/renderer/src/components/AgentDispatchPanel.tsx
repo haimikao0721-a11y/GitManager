@@ -410,6 +410,7 @@ export function AgentDispatchPanel() {
             ) : (
               agentTasks.map((task) => {
                 const running =
+                  task.status === 'queued' ||
                   task.status === 'starting' ||
                   task.status === 'running' ||
                   task.status === 'waiting_permission'
@@ -433,6 +434,8 @@ export function AgentDispatchPanel() {
                             </Badge>
                           ) : task.status === 'cancelled' ? (
                             <Badge variant="muted">已取消</Badge>
+                          ) : task.status === 'queued' ? (
+                            <Badge variant="muted">排队中</Badge>
                           ) : task.status === 'waiting_permission' ? (
                             <Badge variant="warning">
                               <AlertTriangle className="mr-1 h-3 w-3" />

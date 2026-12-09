@@ -207,6 +207,7 @@ export default function App() {
 
   const hasRunningAgentTasks = agentTasks.some(
     (task) =>
+      task.status === 'queued' ||
       task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'

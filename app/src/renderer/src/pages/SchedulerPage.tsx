@@ -192,6 +192,9 @@ function statusBadge(status: AgentTask['status'], en: boolean) {
   if (status === 'cancelled') {
     return <Badge variant="muted">{en ? 'Cancelled' : '已取消'}</Badge>
   }
+  if (status === 'queued') {
+    return <Badge variant="muted">{en ? 'Queued' : '排队中'}</Badge>
+  }
   if (status === 'waiting_permission') {
     return (
       <Badge variant="warning">
@@ -243,7 +246,8 @@ function AgentMonitorCard({
   const running = agentTasks.filter(
     (task) =>
       task.alias === ext.alias &&
-      (task.status === 'starting' ||
+      (task.status === 'queued' ||
+        task.status === 'starting' ||
         task.status === 'running' ||
         task.status === 'waiting_permission')
   ).length
@@ -360,6 +364,7 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
   const [followBusy, setFollowBusy] = useState(false)
   const [retryBusy, setRetryBusy] = useState(false)
   const running =
+    task.status === 'queued' ||
     task.status === 'starting' ||
     task.status === 'running' ||
     task.status === 'waiting_permission'
@@ -716,6 +721,7 @@ export function SchedulerPage({
     if (filter === 'running') {
       list = list.filter(
         (task) =>
+          task.status === 'queued' ||
           task.status === 'starting' ||
           task.status === 'running' ||
           task.status === 'waiting_permission'
@@ -735,6 +741,7 @@ export function SchedulerPage({
 
   const runningCount = agentTasks.filter(
     (task) =>
+      task.status === 'queued' ||
       task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'

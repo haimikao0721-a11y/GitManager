@@ -361,6 +361,7 @@ GitResult RunGitOnce(const std::string& repoPath, const std::vector<std::string>
     GitResult result;
     result.exitCode = process.exitCode;
     result.timedOut = process.timedOut;
+    result.truncated = process.truncated;
     result.output = process.output;
     result.ok = process.launched && !process.timedOut && process.exitCode == 0;
     return result;
@@ -1033,7 +1034,7 @@ json RepoDiffJson(const std::string& path, bool staged, const std::string& file)
     if (!file.empty()) args.push_back(file);
     auto result = RunGitRead(path, args, 60000);
     if (!result.ok) {
-        return json{{"diff", ""}, {"error", result.Text()}};
+        return json{{"diff", ""}, {"error", result.Text()}, {"truncated", result.truncated}};
     }
     if (result.output.empty() && !staged && !file.empty()) {
         auto fileStatus = RunGitRead(path, {"status", "--porcelain", "--", file}, 15000);
@@ -1043,11 +1044,11 @@ json RepoDiffJson(const std::string& path, bool staged, const std::string& file)
                                          "--", "/dev/null", file},
                                         60000);
             if (untracked.output.find("diff --git") != std::string::npos) {
-                return json{{"diff", untracked.output}};
+                return json{{"diff", untracked.output}, {"truncated", untracked.truncated}};
             }
         }
     }
-    return json{{"diff", result.output}};
+    return json{{"diff", result.output}, {"truncated", result.truncated}};
 }
 
 json RepoShowJson(const std::string& path, const std::string& hash, const std::string& file) {
@@ -1060,9 +1061,9 @@ json RepoShowJson(const std::string& path, const std::string& hash, const std::s
     if (!file.empty()) args.push_back(file);
     auto result = RunGitRead(path, args, 120000);
     if (!result.ok) {
-        return json{{"diff", ""}, {"error", result.Text()}};
+        return json{{"diff", ""}, {"error", result.Text()}, {"truncated", result.truncated}};
     }
-    return json{{"diff", result.output}};
+    return json{{"diff", result.output}, {"truncated", result.truncated}};
 }
 
 namespace {

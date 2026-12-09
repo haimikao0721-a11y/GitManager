@@ -47,7 +47,7 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
   const extensions = config?.agentExtensions ?? []
   const running = tasks.filter(
     (task) =>
-      task.status === 'starting' ||
+      task.status === 'queued' || task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length

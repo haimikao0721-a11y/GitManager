@@ -127,7 +127,7 @@ function Workbench() {
     return agentTasks.filter((task) => {
       if (filter === 'running') {
         return (
-          task.status === 'starting' ||
+          task.status === 'queued' || task.status === 'starting' ||
           task.status === 'running' ||
           task.status === 'waiting_permission'
         )
@@ -140,7 +140,7 @@ function Workbench() {
 
   const runningCount = agentTasks.filter(
     (task) =>
-      task.status === 'starting' ||
+      task.status === 'queued' || task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length

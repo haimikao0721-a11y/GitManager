@@ -55,6 +55,8 @@ const SHELL_OPTIONS: Array<{ value: string; label: string; labelKey?: 'terminalA
   { value: 'auto', label: 'Auto', labelKey: 'terminalAutoShell' },
   { value: 'pwsh', label: 'PowerShell 7' },
   { value: 'powershell', label: 'Windows PowerShell' },
+  { value: 'wsl', label: 'WSL' },
+  { value: 'git-bash', label: 'Git Bash' },
   { value: 'cmd', label: 'cmd.exe' }
 ]
 
@@ -546,6 +548,39 @@ export function TerminalPage({ active }: { active: boolean }) {
       </div>
     )
   }
+
+  useEffect(() => {
+    if (!active) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 't') {
+        event.preventDefault()
+        event.stopPropagation()
+        void newTerminal()
+        return
+      }
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'w') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (activeTab) void closeTerminalTab(activeTab.id)
+        return
+      }
+      if (event.ctrlKey && event.key === 'Tab' && repoTabs.length > 1) {
+        event.preventDefault()
+        event.stopPropagation()
+        const index = repoTabs.findIndex((tab) => tab.id === activeTab?.id)
+        const nextIndex = (index + (event.shiftKey ? -1 : 1) + repoTabs.length) % repoTabs.length
+        setActiveTerminal(workspacePath, repoTabs[nextIndex].id)
+        return
+      }
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault()
+        event.stopPropagation()
+        void splitTerminal('row')
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [active, activeTab, closeTerminalTab, newTerminal, repoTabs, setActiveTerminal, splitTerminal, workspacePath])
 
   return (
     <div

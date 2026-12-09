@@ -385,6 +385,15 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
               unit="%"
               onChange={(opacity) => void updateTerminalAppearance({ opacity })}
             />
+            <RangeRow
+              label={t('terminalScrollback')}
+              value={appearance.scrollback}
+              min={1000}
+              max={50000}
+              step={1000}
+              unit=""
+              onChange={(scrollback) => void updateTerminalAppearance({ scrollback })}
+            />
           </div>
 
           <Field label={t('terminalColorScheme')}>

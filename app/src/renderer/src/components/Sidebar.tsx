@@ -76,7 +76,7 @@ export function Sidebar() {
   const loading = useAppStore((state) => state.loading)
   const runningTasksCount = agentTasks.filter(
     (task) =>
-      task.status === 'starting' ||
+      task.status === 'queued' || task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length

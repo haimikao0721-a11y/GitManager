@@ -2,8 +2,10 @@
 
 #include "config.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <memory>
+#include <mutex>
 
 namespace gs {
 
@@ -41,6 +43,8 @@ public:
     bool CancelTask(const std::string& id);
     void CancelAll();
     size_t ClearFinishedTasks(const std::string& repoPath = {});
+    void RestoreTasks(const std::string& path, const Config& config);
+    void PersistTasks();
 
 private:
     AgentTaskManager() = default;
@@ -51,11 +55,19 @@ private:
     json TaskToJsonLocked(const TaskState& task) const;
     void EmitEvent(const std::string& eventName, const json& taskJson);
     void RunTaskWorker(std::shared_ptr<TaskState> task);
+    void FinishWorker();
 
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::shared_ptr<TaskState>> tasks_;
     std::vector<std::string> order_;
     EventSink sink_;
+    std::atomic<int> activeWorkers_{0};
+    std::mutex workerMutex_;
+    std::condition_variable workerCv_;
+    std::mutex queueMutex_;
+    std::condition_variable queueCv_;
+    int activeRuns_ = 0;
+    static constexpr int kMaxConcurrentRuns = 4;
 };
 
 }  // namespace gs

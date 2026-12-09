@@ -14,6 +14,7 @@ export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   lineHeight: 1.2,
   letterSpacing: 0,
   opacity: 100,
+  scrollback: 8000,
   colorScheme: '',
   foreground: '',
   background: '',
@@ -107,6 +108,11 @@ export function normalizeTerminalAppearance(
       Math.round(raw?.opacity ?? DEFAULT_TERMINAL_APPEARANCE.opacity),
       0,
       100
+    ),
+    scrollback: clamp(
+      Math.round(raw?.scrollback ?? DEFAULT_TERMINAL_APPEARANCE.scrollback),
+      1000,
+      100000
     ),
     colorScheme: (raw?.colorScheme ?? '').trim().toLowerCase(),
     foreground: normalizeHex(raw?.foreground),

@@ -7,7 +7,38 @@
 
 namespace gs {
 
+extern std::string g_dataDir;
+
 namespace {
+
+void AuditLog(const std::string& event, const std::string& taskId, const std::string& detail) {
+    static std::mutex auditMutex;
+    std::lock_guard<std::mutex> lock(auditMutex);
+    try {
+        if (g_dataDir.empty()) return;
+        fs::path dir = PathFromUtf8(g_dataDir) / L"logs";
+        EnsureDirectory(dir);
+        fs::path path = dir / L"agent-audit.log";
+        std::error_code ec;
+        constexpr uintmax_t kMaxAuditBytes = 5ULL * 1024ULL * 1024ULL;
+        if (fs::exists(path, ec) && fs::file_size(path, ec) > kMaxAuditBytes && !ec) {
+            fs::path rotated = dir / L"agent-audit.1.log";
+            std::error_code removeEc;
+            fs::remove(rotated, removeEc);
+            fs::rename(path, rotated, ec);
+        }
+        std::string safe = detail;
+        for (char& ch : safe) {
+            if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+        }
+        if (safe.size() > 800) safe.resize(800);
+        std::ofstream file(path, std::ios::app);
+        if (file) {
+            file << IsoNow() << "\t" << event << "\t" << taskId << "\t" << safe << "\n";
+        }
+    } catch (...) {
+    }
+}
 
 std::wstring ExpandEnvVars(const std::wstring& input) {
     if (input.find(L'%') == std::wstring::npos) return input;
@@ -1358,6 +1389,14 @@ AgentTaskManager& AgentTaskManager::Instance() {
 
 AgentTaskManager::~AgentTaskManager() {
     CancelAll();
+    std::unique_lock<std::mutex> lock(workerMutex_);
+    workerCv_.wait(lock, [this]() { return activeWorkers_.load() == 0; });
+}
+
+void AgentTaskManager::FinishWorker() {
+    activeWorkers_.fetch_sub(1);
+    std::lock_guard<std::mutex> lock(workerMutex_);
+    workerCv_.notify_all();
 }
 
 void AgentTaskManager::SetEventSink(EventSink sink) {
@@ -1381,6 +1420,12 @@ void AgentTaskManager::EmitEvent(const std::string& eventName, const json& taskJ
 }
 
 json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
+    json steps = task.steps;
+    if (steps.is_array() && steps.size() > 400) {
+        json recent = json::array();
+        for (size_t i = steps.size() - 400; i < steps.size(); ++i) recent.push_back(steps[i]);
+        steps = std::move(recent);
+    }
     return json{
         {"id", task.id},
         {"alias", task.alias},
@@ -1400,7 +1445,7 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"thoughtText", task.thoughtText},
         {"stopReason", task.stopReason},
         {"error", task.error},
-        {"steps", task.steps},
+        {"steps", steps},
         {"attachments", task.attachments},
         {"pendingPermission", task.pendingPermission},
         {"autoApprove", task.autoApprove.load()},
@@ -1454,7 +1499,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
             }
         }
     }
-    task->status = "starting";
+    task->status = "queued";
     task->createdAt = IsoNow();
     task->updatedAt = task->createdAt;
     task->startedTick = static_cast<long long>(GetTickCount64());
@@ -1464,39 +1509,89 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     json snapshot;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        constexpr size_t kMaxRetainedTasks = 200;
+        while (order_.size() >= kMaxRetainedTasks) {
+            bool removed = false;
+            for (auto it = order_.begin(); it != order_.end(); ++it) {
+                auto found = tasks_.find(*it);
+                if (found == tasks_.end()) {
+                    order_.erase(it);
+                    removed = true;
+                    break;
+                }
+                const std::string& status = found->second->status;
+                if (status == "completed" || status == "failed" || status == "cancelled") {
+                    tasks_.erase(found);
+                    order_.erase(it);
+                    removed = true;
+                    break;
+                }
+            }
+            if (!removed) break;
+        }
         tasks_[task->id] = task;
         order_.push_back(task->id);
         snapshot = TaskToJsonLocked(*task);
     }
 
     EmitEvent("created", snapshot);
-    task->worker = std::thread([this, task]() { RunTaskWorker(task); });
-    task->worker.detach();
+    AuditLog("task.start", task->id,
+             "alias=@" + ext.alias + " repo=" + repoPath + " autonomy=" + task->autonomy +
+                 " autoApprove=" + (autoApprove ? "true" : "false") +
+                 " attachments=" + std::to_string(task->attachments.size()));
+    PersistTasks();
+    activeWorkers_.fetch_add(1);
+    try {
+        task->worker = std::thread([this, task]() { RunTaskWorker(task); });
+        task->worker.detach();
+    } catch (...) {
+        activeWorkers_.fetch_sub(1);
+        throw;
+    }
     return snapshot;
 }
 
 json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::string& prompt,
                                    const json& attachments) {
-    std::shared_ptr<TaskState> parent;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        parent = FindTaskLocked(parentId);
-    }
-    if (!parent) {
-        throw std::runtime_error(UiText("找不到要追问的任务。", "Follow-up task not found."));
-    }
-    if (parent->status == "starting" || parent->status == "running" ||
-        parent->status == "waiting_permission") {
-        throw std::runtime_error(UiText("当前任务仍在执行，请等待完成后再追问。",
-                                        "The task is still running; wait for it to finish."));
-    }
-    if (Trim(prompt).empty()) {
+    const std::string trimmedPrompt = Trim(prompt);
+    if (trimmedPrompt.empty()) {
         throw std::runtime_error(UiText("请输入追问内容。", "Please enter a follow-up prompt."));
     }
 
-    std::string lastRequest =
-        parent->displayPrompt.empty() ? parent->prompt : parent->displayPrompt;
-    std::string previousOutput = parent->outputText;
+    AgentExtension extension;
+    std::string lastRequest;
+    std::string previousOutput;
+    std::string repoPath;
+    std::string filePath;
+    std::string selectedText;
+    std::string threadId;
+    json parentAttachments = json::array();
+    bool autoApprove = false;
+    std::string autonomy = "collaborate";
+
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto parent = FindTaskLocked(parentId);
+        if (!parent) {
+            throw std::runtime_error(UiText("找不到要追问的任务。", "Follow-up task not found."));
+        }
+        if (parent->status == "starting" || parent->status == "running" ||
+            parent->status == "waiting_permission") {
+            throw std::runtime_error(UiText("当前任务仍在执行，请等待完成后再追问。",
+                                            "The task is still running; wait for it to finish."));
+        }
+        extension = parent->extension;
+        lastRequest = parent->displayPrompt.empty() ? parent->prompt : parent->displayPrompt;
+        previousOutput = parent->outputText;
+        repoPath = parent->repoPath;
+        filePath = parent->filePath;
+        selectedText = parent->selectedText;
+        threadId = parent->threadId.empty() ? parent->id : parent->threadId;
+        parentAttachments = parent->attachments;
+        autoApprove = parent->autoApprove.load();
+        autonomy = parent->autonomy;
+    }
+
     constexpr size_t kMaxContext = 12000;
     if (previousOutput.size() > kMaxContext) {
         previousOutput = previousOutput.substr(previousOutput.size() - kMaxContext);
@@ -1507,15 +1602,13 @@ json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::stri
         "This is a follow-up to a previous task in the same workspace.\n\n"
         "Previous user request:\n" + lastRequest + "\n\n"
         "Previous assistant result:\n" + previousOutput + "\n\n"
-        "Follow-up request:\n" + Trim(prompt);
+        "Follow-up request:\n" + trimmedPrompt;
 
-    std::string threadId = parent->threadId.empty() ? parent->id : parent->threadId;
     json nextAttachments = NormalizeAttachments(attachments);
-    if (nextAttachments.empty()) nextAttachments = parent->attachments;
-    return StartTask(parent->extension, parent->repoPath, context, parent->filePath,
-                     parent->selectedText, parent->id, threadId, Trim(prompt),
-                     json::array(), json::object(), parent->autoApprove.load(), nextAttachments,
-                     parent->autonomy);
+    if (nextAttachments.empty()) nextAttachments = parentAttachments;
+    return StartTask(extension, repoPath, context, filePath, selectedText, parentId, threadId,
+                     trimmedPrompt, json::array(), json::object(), autoApprove, nextAttachments,
+                     autonomy);
 }
 
 json AgentTaskManager::ListTasks() const {
@@ -1582,6 +1675,7 @@ bool AgentTaskManager::CancelTask(const std::string& id) {
         task->permissionAnswered = true;
     }
     task->permCv.notify_all();
+    queueCv_.notify_all();
     return true;
 }
 
@@ -1600,6 +1694,7 @@ void AgentTaskManager::CancelAll() {
         }
         t->permCv.notify_all();
     }
+    queueCv_.notify_all();
 }
 
 size_t AgentTaskManager::ClearFinishedTasks(const std::string& repoPath) {
@@ -1625,7 +1720,129 @@ size_t AgentTaskManager::ClearFinishedTasks(const std::string& repoPath) {
     return removed;
 }
 
+void AgentTaskManager::PersistTasks() {
+    if (g_dataDir.empty()) return;
+    json arr = json::array();
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        constexpr size_t kPersistLimit = 100;
+        for (auto it = order_.rbegin(); it != order_.rend() && arr.size() < kPersistLimit; ++it) {
+            auto found = tasks_.find(*it);
+            if (found == tasks_.end()) continue;
+            json snap = TaskToJsonLocked(*found->second);
+            std::string output = snap.value("outputText", std::string{});
+            if (output.size() > 16000) {
+                output = output.substr(output.size() - 16000);
+                snap["outputText"] = output;
+            }
+            std::string thought = snap.value("thoughtText", std::string{});
+            if (thought.size() > 16000) {
+                thought = thought.substr(thought.size() - 16000);
+                snap["thoughtText"] = thought;
+            }
+            if (snap.contains("steps") && snap["steps"].is_array() && snap["steps"].size() > 80) {
+                json steps = json::array();
+                for (size_t i = snap["steps"].size() - 80; i < snap["steps"].size(); ++i) {
+                    steps.push_back(snap["steps"][i]);
+                }
+                snap["steps"] = std::move(steps);
+            }
+            arr.push_back(std::move(snap));
+        }
+    }
+    try {
+        static std::mutex persistMutex;
+        std::lock_guard<std::mutex> persistLock(persistMutex);
+        fs::path path = PathFromUtf8(g_dataDir) / L"agent-tasks.json";
+        WriteFileAtomic(path, arr.dump());
+    } catch (...) {
+    }
+}
+
+void AgentTaskManager::RestoreTasks(const std::string& path, const Config& config) {
+    try {
+        if (path.empty() || !fs::exists(PathFromUtf8(path))) return;
+        json parsed = json::parse(ReadFileUtf8(PathFromUtf8(path)));
+        if (!parsed.is_array()) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        constexpr size_t kRestoreLimit = 100;
+        std::vector<std::shared_ptr<TaskState>> restored;
+        for (auto it = parsed.rbegin(); it != parsed.rend() && restored.size() < kRestoreLimit; ++it) {
+            if (!it->is_object()) continue;
+            const json& obj = *it;
+            std::string id = obj.value("id", "");
+            if (id.empty() || tasks_.count(id)) continue;
+            auto task = std::make_shared<TaskState>();
+            task->id = id;
+            task->alias = obj.value("alias", "");
+            task->extensionId = obj.value("extensionId", "");
+            task->extensionName = obj.value("extensionName", task->alias);
+            task->repoPath = obj.value("repoPath", "");
+            task->filePath = obj.value("filePath", "");
+            task->prompt = obj.value("prompt", "");
+            task->displayPrompt = task->prompt;
+            task->parentId = obj.value("parentId", "");
+            task->threadId = obj.value("threadId", "");
+            task->createdAt = obj.value("createdAt", IsoNow());
+            task->updatedAt = obj.value("updatedAt", task->createdAt);
+            task->durationMs = obj.value("durationMs", 0LL);
+            task->outputText = obj.value("outputText", "");
+            task->thoughtText = obj.value("thoughtText", "");
+            task->stopReason = obj.value("stopReason", "");
+            task->error = obj.value("error", "");
+            task->status = obj.value("status", "failed");
+            if (task->status == "queued" || task->status == "starting" ||
+                task->status == "running" || task->status == "waiting_permission") {
+                task->status = "failed";
+                if (task->error.empty()) {
+                    task->error = UiText("应用在任务完成前退出，任务已标记为中断。",
+                                         "The app exited before the task finished; marked as interrupted.");
+                }
+            }
+            if (obj.contains("steps") && obj["steps"].is_array()) task->steps = obj["steps"];
+            if (obj.contains("attachments") && obj["attachments"].is_array()) {
+                task->attachments = obj["attachments"];
+            }
+            if (obj.contains("usage")) task->usage = obj["usage"];
+            task->autoApprove.store(obj.value("autoApprove", false));
+            task->autonomy = NormalizeAutonomy(obj.value("autonomy", "collaborate"));
+            task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
+            task->autoContinues = obj.value("autoContinues", 0);
+            bool foundExtension = false;
+            for (const auto& ext : config.agentExtensions) {
+                if (IEquals(ext.id, task->extensionId) || IEquals(ext.alias, task->alias)) {
+                    task->extension = ext;
+                    foundExtension = true;
+                    break;
+                }
+            }
+            if (!foundExtension) {
+                task->extension.id = task->extensionId;
+                task->extension.alias = task->alias;
+                task->extension.name = task->extensionName;
+                task->extension.enabled = false;
+            }
+            if (obj.contains("configValues") && obj["configValues"].is_object()) {
+                for (auto cf = obj["configValues"].begin(); cf != obj["configValues"].end(); ++cf) {
+                    if (cf.value().is_string()) {
+                        task->extension.configValues[cf.key()] = cf.value().get<std::string>();
+                    }
+                }
+            }
+            tasks_[task->id] = task;
+            order_.push_back(task->id);
+            restored.push_back(task);
+        }
+    } catch (...) {
+    }
+}
+
 void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
+    struct WorkerDone {
+        AgentTaskManager* self;
+        ~WorkerDone() { self->FinishWorker(); }
+    } workerDone{this};
+
     auto updateAndEmit = [&](const std::string& eventName, const std::function<void()>& fn) {
         json snap;
         {
@@ -1636,7 +1853,45 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
             snap = TaskToJsonLocked(*task);
         }
         EmitEvent(eventName, snap);
+        if (eventName == "completed" || eventName == "failed" || eventName == "cancelled") {
+            AuditLog("task." + eventName, task->id,
+                     "status=" + task->status + " stop=" + task->stopReason +
+                         " autoContinues=" + std::to_string(task->autoContinues) +
+                         " error=" + task->error);
+            PersistTasks();
+        }
     };
+
+    {
+        std::unique_lock<std::mutex> lock(queueMutex_);
+        queueCv_.wait(lock, [&]() {
+            return task->cancelRequested.load() || activeRuns_ < kMaxConcurrentRuns;
+        });
+        if (task->cancelRequested.load()) {
+            updateAndEmit("cancelled", [&]() {
+                task->status = "cancelled";
+                task->pendingPermission = nullptr;
+                if (task->error.empty()) {
+                    task->error = UiText("任务在排队时被取消。", "Task cancelled while queued.");
+                }
+            });
+            return;
+        }
+        ++activeRuns_;
+    }
+    struct RunSlot {
+        std::mutex* mutex;
+        std::condition_variable* cv;
+        int* active;
+        ~RunSlot() {
+            {
+                std::lock_guard<std::mutex> lock(*mutex);
+                --(*active);
+            }
+            cv->notify_one();
+        }
+    } runSlot{&queueMutex_, &queueCv_, &activeRuns_};
+    updateAndEmit("update", [&]() { task->status = "starting"; });
 
     ResolvedExe resolved = ResolveCommandTarget(task->extension.command);
     if (resolved.path.empty()) {
@@ -1945,7 +2200,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         while (!task->cancelRequested.load() && !continueTurn) {
             std::string line;
             bool eof = false;
-            if (!proc.NextLine(line, eof, 180)) {
+            if (!proc.NextLine(line, eof, 500)) {
                 if (eof) {
                     updateAndEmit("failed", [&]() {
                         task->status = "failed";
@@ -2084,20 +2339,26 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                         firstAllowId = options[0].value("optionId", "");
                     }
                     const bool destructive = LooksDestructivePermission(params);
+                    std::string permTitle = params.value("title", "");
+                    if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
+                        permTitle = params["toolCall"].value(
+                            "title", params["toolCall"].value("name", "Permission required"));
+                    }
 
                     if ((task->extension.permissionMode == "auto" || task->autoApprove.load()) &&
                         !destructive && !firstAllowId.empty()) {
+                        AuditLog("permission.auto", task->id,
+                                 "option=" + firstAllowId + " title=" + permTitle);
                         proc.WriteJsonLine(json{
                             {"jsonrpc", "2.0"},
                             {"id", rpcId},
                             {"result", {{"outcome", {{"outcome", "selected"}, {"optionId", firstAllowId}}}}}
                         });
                     } else {
-                        std::string permTitle = params.value("title", "");
-                        if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
-                            permTitle = params["toolCall"].value("title", params["toolCall"].value("name", "Permission required"));
-                        }
                         bool autoAnswered = false;
+                        if (destructive && task->autoApprove.load()) {
+                            AuditLog("permission.destructive_wait", task->id, permTitle);
+                        }
                         {
                             std::lock_guard<std::mutex> plock(task->permMutex);
                             task->permissionAnswered = false;
@@ -2114,6 +2375,8 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                         if (autoAnswered) {
                             // Auto-takeover was enabled between the initial check and
                             // the wait setup; answer without emitting a popup.
+                            AuditLog("permission.auto", task->id,
+                                     "option=" + firstAllowId + " title=" + permTitle);
                             proc.WriteJsonLine(json{
                                 {"jsonrpc", "2.0"},
                                 {"id", rpcId},

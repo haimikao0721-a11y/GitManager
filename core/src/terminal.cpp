@@ -70,6 +70,43 @@ std::wstring ResolveShell(const std::string& requested, std::string& display,
         if (path.empty()) error = UiText("找不到 cmd.exe。", "cmd.exe not found.");
         return path;
     }
+    if (option == "wsl" || option == "wsl.exe") {
+        std::wstring path = resolve(L"wsl.exe");
+        if (path.empty()) error = UiText("找不到 wsl.exe。", "wsl.exe not found.");
+        return path;
+    }
+    if (option == "git-bash" || option == "gitbash" || option == "bash") {
+        std::wstring path = resolve(L"bash.exe");
+        if (path.empty()) {
+            const std::string programFiles = GetEnvUtf8("PROGRAMFILES");
+            const std::string localAppData = GetEnvUtf8("LOCALAPPDATA");
+            std::vector<fs::path> candidates;
+            if (!programFiles.empty()) {
+                candidates.push_back(PathFromUtf8(programFiles) / L"Git" / L"bin" / L"bash.exe");
+                candidates.push_back(PathFromUtf8(programFiles) / L"Git" / L"usr" / L"bin" / L"bash.exe");
+            }
+            if (!localAppData.empty()) {
+                candidates.push_back(PathFromUtf8(localAppData) / L"Programs" / L"Git" / L"bin" / L"bash.exe");
+            }
+            for (const auto& candidate : candidates) {
+                if (fs::exists(candidate)) {
+                    path = candidate.wstring();
+                    display = "bash.exe";
+                    break;
+                }
+            }
+        }
+        if (path.empty()) error = UiText("找不到 Git Bash（bash.exe）。", "Git Bash (bash.exe) not found.");
+        return path;
+    }
+
+    // Allow an explicit shell path such as C:\Tools\nu\bin\nu.exe.
+    fs::path custom = PathFromUtf8(requested);
+    std::error_code ec;
+    if (custom.is_absolute() && fs::is_regular_file(custom, ec)) {
+        display = PathToUtf8(custom.filename());
+        return custom.wstring();
+    }
 
     error = UiText("不支持的终端 Shell：" + requested, "Unsupported terminal shell: " + requested);
     return {};

@@ -159,7 +159,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONIOENCODING: utf-8
-        run: python tools/pipeline/build.py --skip-tests
+        run: python tools/pipeline/build.py
 
       - name: Check core version
         shell: pwsh

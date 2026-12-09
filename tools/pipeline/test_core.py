@@ -1433,6 +1433,95 @@ def main() -> int:
             pruned = core.rpc("repo.worktreePrune", {"path": str(repo)})
             check(len(pruned.get("worktrees") or []) == 1, f"worktreeRemove & prune left only main worktree ({pruned})")
 
+            # ACP orchestration: session mode selection, streaming and bounded
+            # auto-continue against a deterministic mock agent.
+            mock_script = ROOT / "tools" / "pipeline" / "mock_acp.py"
+            mock_log = work / "mock-acp.log"
+            agent_cfg = core.rpc("config.get")["config"]
+            agent_cfg["agentExtensions"].append(
+                {
+                    "id": "mock-acp",
+                    "alias": "mock",
+                    "name": "Mock ACP",
+                    "protocol": "acp",
+                    "command": sys.executable,
+                    "acpArgs": [str(mock_script), str(mock_log)],
+                    "installCommand": "",
+                    "loginCommand": "",
+                    "versionArgs": "--version",
+                    "description": "integration test agent",
+                    "enabled": True,
+                    "acpConfigured": True,
+                    "autoListen": False,
+                    "permissionMode": "ask",
+                    "builtin": False,
+                    "allowAutoTest": True,
+                    "configValues": {},
+                }
+            )
+            core.rpc("config.save", {"config": agent_cfg})
+            started = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mock",
+                    "prompt": "Finish the integration test task.",
+                    "repoPath": str(repo),
+                    "autonomy": "auto",
+                    "autoApprove": True,
+                },
+            )["task"]
+            check(started.get("autonomy") == "auto", "agent.task.start persists autonomy")
+            check(started.get("autoApprove") is True, "agent.task.start enables auto-approve")
+            finished = started
+            for _ in range(120):
+                finished = core.rpc("agent.task.get", {"id": started["id"]})["task"]
+                if finished.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            check(finished.get("status") == "completed", f"agent task completed ({finished.get('status')})")
+            check(
+                finished.get("autoContinues") == 1,
+                f"agent auto-continue stopped after one turn ({finished.get('autoContinues')})",
+            )
+            check(
+                "Completed the remaining work." in finished.get("outputText", ""),
+                "agent auto-continue reused the live ACP session",
+            )
+            step_ids = {step.get("toolCallId") for step in finished.get("steps", [])}
+            check("auto-continue-1" in step_ids, "agent auto-continue step is recorded")
+            check(
+                any(step.get("toolCallId") == "session-mode" and step.get("status") == "completed"
+                    for step in finished.get("steps", [])),
+                "agent session mode switched away from ask/plan",
+            )
+            mock_entries = [
+                json.loads(line)
+                for line in mock_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if mock_log.exists() else []
+            check(
+                any(entry.get("method") == "session/set_mode"
+                    and (entry.get("params") or {}).get("modeId") == "build"
+                    for entry in mock_entries),
+                "agent selected the build session mode",
+            )
+            check(
+                sum(1 for entry in mock_entries if entry.get("method") == "session/prompt") == 2,
+                "agent issued two prompts for one auto-continued task",
+            )
+            audit_log = core.config.parent / "logs" / "agent-audit.log"
+            audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""
+            check(
+                "task.start" in audit_text and "task.completed" in audit_text,
+                "agent audit log records task lifecycle",
+            )
+            persisted_tasks = core.config.parent / "agent-tasks.json"
+            check(
+                persisted_tasks.exists()
+                and started["id"] in persisted_tasks.read_text(encoding="utf-8"),
+                "agent task history is persisted beside the config",
+            )
+
             # Verify app/quit completes promptly while /repo/events stream is still open.
             quit_started = time.time()
             core.stop()
