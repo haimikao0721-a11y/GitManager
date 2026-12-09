@@ -1,0 +1,295 @@
+import type { AgentAutonomy, AgentTask, AgentUsageRecord } from '@/types/api'
+import type { RpcMethod } from '@/types/rpc-methods.generated'
+import { tStatic } from '@/lib/i18n'
+import { prepareFollowUpContext } from '@/lib/agentContext'
+import {
+  AGENT_TASK_HISTORY_LIMIT,
+  loadAgentAutonomy,
+  loadAgentTaskHistory,
+  loadAgentUsage,
+  persistAgentAutonomy,
+  persistAgentTaskHistory,
+  persistAgentUsage
+} from '@/store/agentStorage'
+
+function call<T = any>(method: RpcMethod, params: Record<string, unknown> = {}): Promise<T> {
+  return window.api.invoke<T>(method, params)
+}
+
+type SetFn = (partial: any) => void
+type GetFn = () => any
+
+export interface AgentTaskSlice {
+  agentTasks: AgentTask[]
+  agentUsageHistory: AgentUsageRecord[]
+  agentAutonomy: AgentAutonomy
+  setAgentAutonomy: (value: AgentAutonomy) => void
+  startAgentTask: (params: {
+    aliasOrId: string
+    prompt: string
+    repoPath?: string
+    filePath?: string
+    selectedText?: string
+    attachments?: AgentTask['attachments']
+    mcpServers?: unknown[]
+    configValues?: Record<string, string>
+    displayPrompt?: string
+    parentId?: string
+    threadId?: string
+    autoApprove?: boolean
+    autonomy?: AgentAutonomy
+    silent?: boolean
+  }) => Promise<AgentTask | null>
+  followUpAgentTask: (
+    parentId: string,
+    prompt: string,
+    attachments?: AgentTask['attachments']
+  ) => Promise<AgentTask | null>
+  refreshAgentTasks: () => Promise<void>
+  recordAgentUsage: (task: AgentTask) => void
+  handleAgentTaskEvent: (payload: { event: string; task: AgentTask }) => void
+}
+
+export interface AgentTaskSliceDeps {
+  set: SetFn
+  get: GetFn
+  fail: (error: unknown, title?: string) => void
+  notifyDesktop: (title: string, body: string) => void
+}
+
+export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
+  const { set, get, fail, notifyDesktop } = deps
+  return {
+    agentTasks: loadAgentTaskHistory(),
+    agentUsageHistory: loadAgentUsage(),
+    agentAutonomy: loadAgentAutonomy(),
+
+    setAgentAutonomy: (value) => {
+      persistAgentAutonomy(value)
+      set({ agentAutonomy: value })
+    },
+
+    startAgentTask: async ({
+      aliasOrId,
+      prompt,
+      repoPath,
+      filePath,
+      selectedText,
+      attachments,
+      mcpServers,
+      configValues,
+      displayPrompt,
+      parentId,
+      threadId,
+      autoApprove,
+      autonomy,
+      silent
+    }) => {
+      try {
+        const mode = autonomy ?? get().agentAutonomy
+        const res = await call<{ task: AgentTask }>('agent.task.start', {
+          alias: aliasOrId,
+          prompt,
+          repoPath: repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? '',
+          filePath: filePath ?? '',
+          selectedText: selectedText ?? '',
+          attachments: attachments ?? [],
+          mcpServers: mcpServers ?? [],
+          configValues: configValues ?? {},
+          displayPrompt: displayPrompt ?? '',
+          parentId: parentId ?? '',
+          threadId: threadId ?? '',
+          autoApprove: autoApprove ?? mode !== 'collaborate',
+          autonomy: mode
+        })
+        set((state: any) => ({
+          agentTasks: [res.task, ...state.agentTasks.filter((t: AgentTask) => t.id !== res.task.id)],
+          agentDispatchOpen: false
+        }))
+        persistAgentTaskHistory(get().agentTasks)
+        if (!silent) {
+          get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+        }
+        return res.task
+      } catch (error) {
+        fail(error)
+        return null
+      }
+    },
+
+    followUpAgentTask: async (parentId, prompt, attachments) => {
+      const parent = get().agentTasks.find((task: AgentTask) => task.id === parentId)
+      if (!parent) {
+        get().toast('error', tStatic('agentTaskNotFound'))
+        return null
+      }
+      if (
+        parent.status === 'queued' ||
+        parent.status === 'starting' ||
+        parent.status === 'running' ||
+        parent.status === 'waiting_permission'
+      ) {
+        get().toast('error', tStatic('agentTaskBusy'))
+        return null
+      }
+      if (!prompt.trim()) return null
+      try {
+        const prep = prepareFollowUpContext({
+          allTasks: get().agentTasks,
+          parent,
+          prompt,
+          repoPath: parent.repoPath
+        })
+        const task = await get().startAgentTask({
+          aliasOrId: parent.alias,
+          prompt: prep.context,
+          repoPath: parent.repoPath,
+          filePath: parent.filePath,
+          attachments:
+            attachments && attachments.length > 0
+              ? attachments
+              : parent.attachments ?? [],
+          displayPrompt: prompt,
+          parentId: parent.id,
+          threadId: parent.threadId || parent.id,
+          autoApprove: parent.autoApprove ?? false,
+          autonomy: parent.autonomy,
+          silent: true
+        })
+        if (task) {
+          get().toast(
+            'info',
+            tStatic('agentTaskStartedToast', { alias: parent.alias })
+          )
+        }
+        return task
+      } catch (error) {
+        fail(error)
+        return null
+      }
+    },
+
+    refreshAgentTasks: async () => {
+      try {
+        const previous = get().agentTasks
+        const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
+        const merged = new Map<string, AgentTask>()
+        for (const task of previous) merged.set(task.id, task)
+        for (const task of res.tasks ?? []) merged.set(task.id, task)
+        const next = Array.from(merged.values())
+          .sort(
+            (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+          )
+          .slice(0, AGENT_TASK_HISTORY_LIMIT)
+        set({ agentTasks: next })
+        persistAgentTaskHistory(next)
+        for (const task of res.tasks ?? []) {
+          const old = previous.find((item: AgentTask) => item.id === task.id)
+          if (!old || old.status === task.status) continue
+          if (
+            task.status === 'completed' ||
+            task.status === 'failed' ||
+            task.status === 'waiting_permission'
+          ) {
+            get().handleAgentTaskEvent({
+              event:
+                task.status === 'waiting_permission'
+                  ? 'permission_required'
+                  : task.status,
+              task
+            })
+          }
+        }
+      } catch {
+        // Ignore background task list errors.
+      }
+    },
+
+    recordAgentUsage: (task) => {
+      if (
+        task.status !== 'completed' &&
+        task.status !== 'failed' &&
+        task.status !== 'cancelled'
+      ) {
+        return
+      }
+      const timestamp = Date.parse(task.updatedAt) || Date.now()
+      const record: AgentUsageRecord = {
+        id: task.id,
+        alias: task.alias,
+        extensionId: task.extensionId,
+        status: task.status,
+        timestamp,
+        durationMs: task.durationMs || 0,
+        used: Number(task.usage?.used ?? 0) || 0,
+        size: Number(task.usage?.size ?? 0) || 0,
+        costAmount: Number(task.usage?.cost?.amount ?? 0) || 0,
+        currency: String(task.usage?.cost?.currency ?? ''),
+        repoPath: task.repoPath,
+        model: task.configValues?.model || ''
+      }
+      set((state: any) => {
+        if (state.agentUsageHistory.some((item: AgentUsageRecord) => item.id === record.id)) {
+          return state
+        }
+        const next = [...state.agentUsageHistory, record].slice(-2000)
+        persistAgentUsage(next)
+        return { agentUsageHistory: next }
+      })
+    },
+
+    handleAgentTaskEvent: ({ event, task }) => {
+      set((state: any) => {
+        const exists = state.agentTasks.some((t: AgentTask) => t.id === task.id)
+        const nextTasks = exists
+          ? state.agentTasks.map((t: AgentTask) => (t.id === task.id ? task : t))
+          : [task, ...state.agentTasks]
+        return { agentTasks: nextTasks }
+      })
+      persistAgentTaskHistory(get().agentTasks)
+      if (
+        task.status === 'completed' ||
+        task.status === 'failed' ||
+        task.status === 'cancelled'
+      ) {
+        get().recordAgentUsage(task)
+      }
+      if (event === 'completed') {
+        const preview = task.outputText.trim().slice(0, 140)
+        get().toast(
+          'success',
+          tStatic('agentTaskCompletedToast', { alias: task.alias }),
+          preview || task.prompt
+        )
+        notifyDesktop(
+          tStatic('agentTaskCompletedToast', { alias: task.alias }),
+          preview || task.prompt
+        )
+        if (task.repoPath && task.repoPath === get().selectedRepoPath) {
+          void get().refreshRepo({ history: 'ifHeadChanged' })
+        }
+      } else if (event === 'failed') {
+        get().toast(
+          'error',
+          tStatic('agentTaskFailedToast', { alias: task.alias }),
+          task.error || task.prompt
+        )
+        notifyDesktop(
+          tStatic('agentTaskFailedToast', { alias: task.alias }),
+          task.error || task.prompt
+        )
+      } else if (event === 'permission_required') {
+        get().toast(
+          'info',
+          tStatic('agentTaskPermToast', { alias: task.alias }),
+          task.pendingPermission?.title || task.prompt
+        )
+        notifyDesktop(
+          tStatic('agentTaskPermToast', { alias: task.alias }),
+          task.pendingPermission?.title || task.prompt
+        )
+        set({ agentDrawerOpen: true })
+      }
+    }
+  }
+}

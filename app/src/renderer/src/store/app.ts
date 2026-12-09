@@ -64,19 +64,14 @@ import {
   type TerminalSlice
 } from '@/store/terminalSlice'
 import {
-  AGENT_TASK_HISTORY_LIMIT,
   cacheAgentModels,
   initialAgentModelCache,
-  loadAgentAutonomy,
   loadAgentFusionHistory,
-  loadAgentTaskHistory,
-  loadAgentUsage,
-  persistAgentAutonomy,
   persistAgentFusionHistory,
   persistAgentTaskHistory,
-  persistAgentUsage,
   removeAgentModelsCache
 } from '@/store/agentStorage'
+import { createAgentTaskSlice, type AgentTaskSlice } from '@/store/agentTaskSlice'
 
 type LoadingKey =
   | 'bootstrap'
@@ -302,7 +297,7 @@ function persistRepos(repos: RepoInfo[]): void {
 }
 
 
-interface AppState extends TerminalSlice {
+interface AppState extends TerminalSlice, AgentTaskSlice {
   config: AppConfig | null
   system: SystemInfo | null
   version: string
@@ -354,8 +349,6 @@ interface AppState extends TerminalSlice {
   detectingExtensions: boolean
   probingExtensionId: string
   loadingModels: Record<string, boolean>
-  agentTasks: AgentTask[]
-  agentUsageHistory: AgentUsageRecord[]
   agentPlans: AgentPlan[]
   agentCoordinator: AgentCoordinatorRun | null
   agentFusionHistory: AgentCoordinatorRun[]
@@ -363,7 +356,6 @@ interface AppState extends TerminalSlice {
   agentDispatchPrefill: string
   agentDrawerOpen: boolean
   workspaceAgentFloatOpen: boolean
-  agentAutonomy: AgentAutonomy
 
   setEnvSetupOpen: (open: boolean) => void
   dismissEnvBanner: () => void
@@ -377,24 +369,6 @@ interface AppState extends TerminalSlice {
   setAgentDispatchOpen: (open: boolean, prefill?: string) => void
   setAgentDrawerOpen: (open: boolean) => void
   setWorkspaceAgentFloatOpen: (open: boolean) => void
-  setAgentAutonomy: (value: AgentAutonomy) => void
-  startAgentTask: (params: {
-    aliasOrId: string
-    prompt: string
-    repoPath?: string
-    filePath?: string
-    selectedText?: string
-    attachments?: AgentAttachment[]
-    mcpServers?: unknown[]
-    configValues?: Record<string, string>
-    displayPrompt?: string
-    parentId?: string
-    threadId?: string
-    autoApprove?: boolean
-    autonomy?: AgentAutonomy
-    silent?: boolean
-  }) => Promise<AgentTask | null>
-  followUpAgentTask: (parentId: string, prompt: string, attachments?: AgentAttachment[]) => Promise<AgentTask | null>
   runAgentPlan: (params: {
     name: string
     steps: Array<{ alias: string; prompt: string }>
@@ -415,12 +389,9 @@ interface AppState extends TerminalSlice {
     attachments?: AgentAttachment[]
   }) => Promise<string | null>
   cancelAgentCoordinator: () => void
-  refreshAgentTasks: () => Promise<void>
   clearAgentSessionHistory: (repoPath?: string) => Promise<number>
   respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled' | 'auto', optionId?: string) => Promise<void>
   cancelAgentTask: (id: string) => Promise<void>
-  handleAgentTaskEvent: (payload: { event: string; task: AgentTask }) => void
-  recordAgentUsage: (task: AgentTask) => void
   setupGitDefaults: (params?: {
     userName?: string
     userEmail?: string
@@ -723,6 +694,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
   return {
     ...createTerminalSlice({ set, get, setLoading, fail }),
+    ...createAgentTaskSlice({ set, get, fail, notifyDesktop }),
     config: null,
     system: null,
     version: '0.1.5',
@@ -776,8 +748,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     detectingExtensions: false,
     probingExtensionId: '',
     loadingModels: {},
-    agentTasks: loadAgentTaskHistory(),
-    agentUsageHistory: loadAgentUsage(),
     agentPlans: [],
     agentCoordinator: null,
     agentFusionHistory: loadAgentFusionHistory(),
@@ -785,7 +755,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     agentDispatchPrefill: '',
     agentDrawerOpen: false,
     workspaceAgentFloatOpen: false,
-    agentAutonomy: loadAgentAutonomy(),
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -2586,95 +2555,6 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
 
-    setAgentAutonomy: (value) => {
-      persistAgentAutonomy(value)
-      set({ agentAutonomy: value })
-    },
-
-    startAgentTask: async ({ aliasOrId, prompt, repoPath, filePath, selectedText, attachments, mcpServers, configValues, displayPrompt, parentId, threadId, autoApprove, autonomy, silent }) => {
-      try {
-        const mode = autonomy ?? get().agentAutonomy
-        const res = await call<{ task: AgentTask }>('agent.task.start', {
-          alias: aliasOrId,
-          prompt,
-          repoPath: repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? '',
-          filePath: filePath ?? '',
-          selectedText: selectedText ?? '',
-          attachments: attachments ?? [],
-          mcpServers: mcpServers ?? [],
-          configValues: configValues ?? {},
-          displayPrompt: displayPrompt ?? '',
-          parentId: parentId ?? '',
-          threadId: threadId ?? '',
-          autoApprove: autoApprove ?? mode !== 'collaborate',
-          autonomy: mode
-        })
-        set((state) => ({
-          agentTasks: [res.task, ...state.agentTasks.filter((t) => t.id !== res.task.id)],
-          agentDispatchOpen: false
-        }))
-        persistAgentTaskHistory(get().agentTasks)
-        if (!silent) {
-          get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
-        }
-        return res.task
-      } catch (error) {
-        fail(error)
-        return null
-      }
-    },
-
-    followUpAgentTask: async (parentId, prompt, attachments) => {
-      const parent = get().agentTasks.find((task) => task.id === parentId)
-      if (!parent) {
-        get().toast('error', tStatic('agentTaskNotFound'))
-        return null
-      }
-      if (
-        parent.status === 'queued' || parent.status === 'starting' ||
-        parent.status === 'running' ||
-        parent.status === 'waiting_permission'
-      ) {
-        get().toast('error', tStatic('agentTaskBusy'))
-        return null
-      }
-      if (!prompt.trim()) return null
-      try {
-        const prep = prepareFollowUpContext({
-          allTasks: get().agentTasks,
-          parent,
-          prompt,
-          repoPath: parent.repoPath
-        })
-        const task = await get().startAgentTask({
-          aliasOrId: parent.alias,
-          prompt: prep.context,
-          repoPath: parent.repoPath,
-          filePath: parent.filePath,
-          attachments:
-            attachments && attachments.length > 0
-              ? attachments
-              : parent.attachments ?? [],
-          displayPrompt: prompt,
-          parentId: parent.id,
-          threadId: parent.threadId || parent.id,
-          autoApprove: parent.autoApprove ?? false,
-          autonomy: parent.autonomy,
-          silent: true
-        })
-        if (task) {
-          get().toast(
-            'info',
-            tStatic('agentTaskStartedToast', { alias: parent.alias })
-          )
-        }
-        return task
-      } catch (error) {
-        fail(error)
-        return null
-      }
-    },
-
     runAgentPlan: async ({ name, steps, repoPath, passPrevious }) => {
       if (steps.length === 0) return null
       const planId = `plan_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -3324,39 +3204,6 @@ export const useAppStore = create<AppState>()((set, get) => {
       }))
     },
 
-    refreshAgentTasks: async () => {
-      try {
-        const previous = get().agentTasks
-        const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
-        const merged = new Map<string, AgentTask>()
-        for (const task of previous) merged.set(task.id, task)
-        for (const task of res.tasks ?? []) merged.set(task.id, task)
-        const next = Array.from(merged.values())
-          .sort(
-            (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
-          )
-          .slice(0, AGENT_TASK_HISTORY_LIMIT)
-        set({ agentTasks: next })
-        persistAgentTaskHistory(next)
-        for (const task of res.tasks ?? []) {
-          const old = previous.find((item) => item.id === task.id)
-          if (!old || old.status === task.status) continue
-          if (
-            task.status === 'completed' ||
-            task.status === 'failed' ||
-            task.status === 'waiting_permission'
-          ) {
-            get().handleAgentTaskEvent({
-              event: task.status === 'waiting_permission' ? 'permission_required' : task.status,
-              task
-            })
-          }
-        }
-      } catch {
-        // Ignore background task list errors.
-      }
-    },
-
     clearAgentSessionHistory: async (repoPath) => {
       try {
         await call('agent.task.clear', { repoPath: repoPath ?? '' })
@@ -3415,90 +3262,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
-    recordAgentUsage: (task) => {
-      if (
-        task.status !== 'completed' &&
-        task.status !== 'failed' &&
-        task.status !== 'cancelled'
-      ) {
-        return
-      }
-      const timestamp = Date.parse(task.updatedAt) || Date.now()
-      const record: AgentUsageRecord = {
-        id: task.id,
-        alias: task.alias,
-        extensionId: task.extensionId,
-        status: task.status,
-        timestamp,
-        durationMs: task.durationMs || 0,
-        used: Number(task.usage?.used ?? 0) || 0,
-        size: Number(task.usage?.size ?? 0) || 0,
-        costAmount: Number(task.usage?.cost?.amount ?? 0) || 0,
-        currency: String(task.usage?.cost?.currency ?? ''),
-        repoPath: task.repoPath,
-        model: task.configValues?.model || ''
-      }
-      set((state) => {
-        if (state.agentUsageHistory.some((item) => item.id === record.id)) return state
-        const next = [...state.agentUsageHistory, record].slice(-2000)
-        persistAgentUsage(next)
-        return { agentUsageHistory: next }
-      })
-    },
 
-    handleAgentTaskEvent: ({ event, task }) => {
-      set((state) => {
-        const exists = state.agentTasks.some((t) => t.id === task.id)
-        const nextTasks = exists
-          ? state.agentTasks.map((t) => (t.id === task.id ? task : t))
-          : [task, ...state.agentTasks]
-        return { agentTasks: nextTasks }
-      })
-      persistAgentTaskHistory(get().agentTasks)
-      if (
-        task.status === 'completed' ||
-        task.status === 'failed' ||
-        task.status === 'cancelled'
-      ) {
-        get().recordAgentUsage(task)
-      }
-      if (event === 'completed') {
-        const preview = task.outputText.trim().slice(0, 140)
-        get().toast(
-          'success',
-          tStatic('agentTaskCompletedToast', { alias: task.alias }),
-          preview || task.prompt
-        )
-        notifyDesktop(
-          tStatic('agentTaskCompletedToast', { alias: task.alias }),
-          preview || task.prompt
-        )
-        if (task.repoPath && task.repoPath === get().selectedRepoPath) {
-          void get().refreshRepo({ history: 'ifHeadChanged' })
-        }
-      } else if (event === 'failed') {
-        get().toast(
-          'error',
-          tStatic('agentTaskFailedToast', { alias: task.alias }),
-          task.error || task.prompt
-        )
-        notifyDesktop(
-          tStatic('agentTaskFailedToast', { alias: task.alias }),
-          task.error || task.prompt
-        )
-      } else if (event === 'permission_required') {
-        get().toast(
-          'info',
-          tStatic('agentTaskPermToast', { alias: task.alias }),
-          task.pendingPermission?.title || task.prompt
-        )
-        notifyDesktop(
-          tStatic('agentTaskPermToast', { alias: task.alias }),
-          task.pendingPermission?.title || task.prompt
-        )
-        set({ agentDrawerOpen: true })
-      }
-    }
   }
 })
 
