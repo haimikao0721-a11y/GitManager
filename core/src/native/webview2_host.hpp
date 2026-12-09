@@ -6,6 +6,7 @@
 #include <d2d1.h>
 #include <dwrite.h>
 #include <dwmapi.h>
+#include <shellapi.h>
 #include <wincodec.h>
 
 #include <atomic>
@@ -20,6 +21,7 @@
 namespace gs::native {
 
 constexpr UINT WM_APP_WV_POST_JSON = WM_APP + 201;
+constexpr UINT WM_APP_TRAY = WM_APP + 202;
 
 class WebView2Host {
 public:
@@ -65,9 +67,14 @@ private:
 
     void ToggleFullscreen();
     void ApplyThemeHeader(const std::string& theme);
+    void AddTrayIcon();
+    void RemoveTrayIcon();
+    void ShowTrayMenu(POINT point);
 
     HINSTANCE hInstance_ = nullptr;
     HWND hwnd_ = nullptr;
+    NOTIFYICONDATAW trayData_{};
+    bool trayAdded_ = false;
     float dpiScale_ = 1.0f;
     float widthDip_ = 1440.0f;
     float heightDip_ = 900.0f;

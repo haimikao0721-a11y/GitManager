@@ -135,6 +135,7 @@ WebView2Host::WebView2Host() {
 }
 
 WebView2Host::~WebView2Host() {
+    RemoveTrayIcon();
     AgentTaskManager::Instance().SetEventSink(nullptr);
     AgentTaskManager::Instance().CancelAll();
     UnsubscribeWatcher();
@@ -446,6 +447,7 @@ bool WebView2Host::InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::str
                             CW_USEDEFAULT, CW_USEDEFAULT, 1460, 920,
                             nullptr, nullptr, hInstance, this);
     if (!hwnd_) return false;
+    AddTrayIcon();
 
     UpdateDpi(GetDpiForWindow(hwnd_));
     RECT rc{};
@@ -983,6 +985,45 @@ void WebView2Host::ApplyThemeHeader(const std::string& theme) {
     }
 }
 
+void WebView2Host::AddTrayIcon() {
+    if (!hwnd_ || trayAdded_) return;
+    ZeroMemory(&trayData_, sizeof(trayData_));
+    trayData_.cbSize = sizeof(trayData_);
+    trayData_.hWnd = hwnd_;
+    trayData_.uID = 1;
+    trayData_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    trayData_.uCallbackMessage = WM_APP_TRAY;
+    trayData_.hIcon = LoadIconW(hInstance_, MAKEINTRESOURCEW(1));
+    wcscpy_s(trayData_.szTip, L"Git管理器");
+    trayAdded_ = Shell_NotifyIconW(NIM_ADD, &trayData_) != FALSE;
+}
+
+void WebView2Host::RemoveTrayIcon() {
+    if (!trayAdded_) return;
+    Shell_NotifyIconW(NIM_DELETE, &trayData_);
+    trayAdded_ = false;
+}
+
+void WebView2Host::ShowTrayMenu(POINT point) {
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING, 1, L"显示窗口 / Show");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 2, L"退出 / Quit");
+    SetForegroundWindow(hwnd_);
+    const int command = TrackPopupMenu(
+        menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, hwnd_,
+        nullptr);
+    DestroyMenu(menu);
+    if (command == 1) {
+        ShowWindow(hwnd_, SW_RESTORE);
+        SetForegroundWindow(hwnd_);
+    } else if (command == 2) {
+        g_shuttingDown.store(true);
+        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    }
+}
+
 LRESULT CALLBACK WebView2Host::WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     WebView2Host* self = nullptr;
     if (msg == WM_NCCREATE) {
@@ -1047,7 +1088,24 @@ LRESULT WebView2Host::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_APP_WV_POST_JSON:
             FlushOutboundJson();
             return 0;
+        case WM_APP_TRAY:
+            if (lParam == WM_LBUTTONDBLCLK) {
+                ShowWindow(hwnd_, SW_RESTORE);
+                SetForegroundWindow(hwnd_);
+            } else if (lParam == WM_RBUTTONUP) {
+                POINT point{};
+                GetCursorPos(&point);
+                ShowTrayMenu(point);
+            }
+            return 0;
+        case WM_CLOSE:
+            if (trayAdded_ && !g_shuttingDown.load()) {
+                ShowWindow(hwnd_, SW_HIDE);
+                return 0;
+            }
+            break;
         case WM_DESTROY:
+            RemoveTrayIcon();
             g_shuttingDown.store(true);
             KillTimer(hwnd_, splashTimerId_);
             KillTimer(hwnd_, 2);
