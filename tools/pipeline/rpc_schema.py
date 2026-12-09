@@ -78,24 +78,55 @@ def render_ts(methods: list[str]) -> str:
     return "\n".join(lines)
 
 
+PARAM_RE = re.compile(r'\b(SA|S|B|I)\(params,\s*"([^"]+)"')
+PARAM_VALUE_RE = re.compile(r'params\.(?:value|contains)\("([^"]+)"')
+PARAM_TYPES = {"S": "string", "B": "boolean", "I": "integer", "SA": "string[]"}
+
+
+def collect_params() -> dict[str, dict[str, str]]:
+    source = DISPATCH.read_text(encoding="utf-8")
+    matches = list(re.finditer(r'if \(method == "([^"]+)"\) \{', source))
+    out: dict[str, dict[str, str]] = {}
+    for index, match in enumerate(matches):
+        method = match.group(1)
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(source)
+        block = source[match.end() : end]
+        params: dict[str, str] = {}
+        for helper, key in PARAM_RE.findall(block):
+            params.setdefault(key, PARAM_TYPES.get(helper, "unknown"))
+        for key in PARAM_VALUE_RE.findall(block):
+            params.setdefault(key, "unknown")
+        out[method] = dict(sorted(params.items()))
+    return out
+
+
 def render_docs(methods: list[str]) -> str:
     groups: dict[str, list[str]] = {}
     for method in methods:
         prefix = method.split(".", 1)[0]
         groups.setdefault(prefix, []).append(method)
+    params = collect_params()
     lines = [
         "# RPC 方法清单（自动生成）",
         "",
         "> 由 `tools/pipeline/rpc_schema.py` 从 `core/src/rpc_engine.cpp` 生成，",
         "> 请勿手工编辑。新增/删除 RPC 后运行 `python tools/pipeline/rpc_schema.py`。",
+        "> 参数类型是从 `S/B/I/SA` 与 `params.value` 调用推断的，未标注 required。",
         "",
     ]
     for prefix in sorted(groups):
         lines.append(f"## {prefix}")
         lines.append("")
         for method in groups[prefix]:
-            lines.append(f"- `{method}`")
-        lines.append("")
+            lines.append(f"### `{method}`")
+            lines.append("")
+            method_params = params.get(method, {})
+            if method_params:
+                for key, type_name in method_params.items():
+                    lines.append(f"- `{key}`: `{type_name}`")
+            else:
+                lines.append("- 无显式参数")
+            lines.append("")
     return "\n".join(lines)
 
 

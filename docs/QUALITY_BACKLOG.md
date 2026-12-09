@@ -27,11 +27,12 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   same React UI in Edge/Chrome. Direct2D remains available via `--d2d` until
   the legacy code is deleted.
 - [~] P1-02 Generated RPC method contract (C++ whitelist, TS `RpcMethod`,
-  docs) and runtime method validation; full per-parameter schema and validation
-  remain open.
+  docs with inferred parameter types) and runtime method validation; required
+  parameter schemas and runtime validation remain open.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
-- [~] P1-04 Terminal state/actions moved into `store/terminalSlice.ts`; other
-  domains still live in `store/app.ts`.
+- [~] Terminal state/actions moved into `store/terminalSlice.ts` and agent
+  storage helpers into `store/agentStorage.ts`; agent/repo action slices still
+  live in `store/app.ts`.
 - [~] P1-05 Terminal search extracted to `TerminalSearchBar.tsx`; TerminalPane /
   WorkspacePage and lint/format tooling remain open.
 - [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
@@ -52,8 +53,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-15 Architecture/protocol docs updated; contributing/testing guide open.
 - [x] P1-16 Data directory remains visible in Settings and documented.
 - [x] P1-17 Stop adding `D:\` to the default scan roots.
-- [ ] P1-18 Split the bilingual i18n dictionary.
-- [~] P1-19 Terminal search is accessible; broader screen-reader/IME audit open.
+- [x] P1-18 i18n dictionaries split into `lib/i18n/zh-CN.ts` and `lib/i18n/en.ts`.
+- [~] P1-19 Added screen-reader terminal mode, toast live region, nav
+  `aria-current` and search labels; full accessibility/IME audit remains open.
 - [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
   with automatic `session/new` fallback; completed history survives restarts.
 - [~] P1-21 Configurable scrollback; WebGL renderer and list virtualization open.

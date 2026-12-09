@@ -250,6 +250,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={t('navWorkspace')}
+                aria-current={activePage === 'workspace' ? 'page' : undefined}
                 onClick={() => setActivePage('workspace')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -277,6 +278,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={t('navRepos')}
+                aria-current={activePage === 'repos' ? 'page' : undefined}
                 onClick={() => setActivePage('repos')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -301,6 +303,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={t('terminalPageTitle')}
+                aria-current={activePage === 'terminal' ? 'page' : undefined}
                 onClick={() => setActivePage('terminal')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -325,6 +328,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={t('agentHubTitle')}
+                aria-current={activePage === 'agent' ? 'page' : undefined}
                 onClick={() => setActivePage('agent')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -355,6 +359,7 @@ export function Sidebar() {
               <button
                 type="button"
                 aria-label={t('appearanceTitle')}
+                aria-current={activePage === 'theme' ? 'page' : undefined}
                 onClick={() => setActivePage('theme')}
                 className={cn(
                   'focus-ring relative flex h-9 w-full items-center justify-center rounded-md transition-colors',
@@ -484,7 +489,8 @@ export function Sidebar() {
                   <button
                     type="button"
                     aria-label={t('navRepos')}
-                    onClick={() => setActivePage('repos')}
+                    aria-current={activePage === 'repos' ? 'page' : undefined}
+                onClick={() => setActivePage('repos')}
                     className={cn(
                       'focus-ring flex h-6 w-6 items-center justify-center rounded transition-colors',
                       activePage === 'repos'
@@ -499,7 +505,8 @@ export function Sidebar() {
                   <button
                     type="button"
                     aria-label={t('terminalPageTitle')}
-                    onClick={() => setActivePage('terminal')}
+                    aria-current={activePage === 'terminal' ? 'page' : undefined}
+                onClick={() => setActivePage('terminal')}
                     className={cn(
                       'focus-ring flex h-6 w-6 items-center justify-center rounded transition-colors',
                       activePage === 'terminal'
@@ -678,7 +685,8 @@ export function Sidebar() {
           <div className="shrink-0 space-y-2 border-t border-[var(--border)] p-2.5">
             <button
               type="button"
-              onClick={() => setActivePage('agent')}
+              aria-current={activePage === 'agent' ? 'page' : undefined}
+                onClick={() => setActivePage('agent')}
               className={cn(
                 'focus-ring flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors',
                 activePage === 'agent'
@@ -697,7 +705,8 @@ export function Sidebar() {
             </button>
             <button
               type="button"
-              onClick={() => setActivePage('terminal')}
+              aria-current={activePage === 'terminal' ? 'page' : undefined}
+                onClick={() => setActivePage('terminal')}
               className={cn(
                 'focus-ring flex h-8 w-full items-center gap-2 rounded-md border px-2.5 text-left text-xs transition-colors',
                 activePage === 'terminal'
@@ -797,7 +806,8 @@ export function Sidebar() {
               <Tooltip content={t('openAppearanceAndPreview')}>
                 <button
                   type="button"
-                  onClick={() => setActivePage('theme')}
+                  aria-current={activePage === 'theme' ? 'page' : undefined}
+                onClick={() => setActivePage('theme')}
                   className={cn(
                     'focus-ring flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors',
                     themeActive

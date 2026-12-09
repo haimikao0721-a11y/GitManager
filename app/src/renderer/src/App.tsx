@@ -491,7 +491,10 @@ export default function App() {
       {immersiveTerminal ? null : <TitleBar />}
       <div className="relative z-10 flex min-h-0 flex-1">
         {immersiveTerminal ? null : <Sidebar />}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main
+          aria-label={t('appName')}
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        >
           {showEnvBanner ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-xs">
               <div className="flex min-w-0 items-center gap-2">

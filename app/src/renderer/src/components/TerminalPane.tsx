@@ -189,6 +189,7 @@ export function TerminalPane({
       lineHeight: initial.lineHeight,
       letterSpacing: initial.letterSpacing,
       scrollback: initial.scrollback,
+      screenReaderMode: true,
       rightClickSelectsWord: true,
       allowTransparency: true,
       // ConPTY needs xterm's Windows PTY workarounds; without these, resizing

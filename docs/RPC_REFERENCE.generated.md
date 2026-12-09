@@ -2,145 +2,522 @@
 
 > 由 `tools/pipeline/rpc_schema.py` 从 `core/src/rpc_engine.cpp` 生成，
 > 请勿手工编辑。新增/删除 RPC 后运行 `python tools/pipeline/rpc_schema.py`。
+> 参数类型是从 `S/B/I/SA` 与 `params.value` 调用推断的，未标注 required。
 
 ## accounts
 
-- `accounts.delete`
-- `accounts.save`
-- `accounts.setDefault`
+### `accounts.delete`
+
+- `id`: `string`
+
+### `accounts.save`
+
+- `account`: `unknown`
+- `makeDefault`: `boolean`
+
+### `accounts.setDefault`
+
+- `id`: `string`
 
 ## agent
 
-- `agent.task.cancel`
-- `agent.task.clear`
-- `agent.task.followUp`
-- `agent.task.get`
-- `agent.task.list`
-- `agent.task.permission`
-- `agent.task.start`
+### `agent.task.cancel`
+
+- `id`: `string`
+
+### `agent.task.clear`
+
+- `repoPath`: `string`
+
+### `agent.task.followUp`
+
+- `attachments`: `unknown`
+- `id`: `string`
+- `parentId`: `string`
+- `prompt`: `string`
+
+### `agent.task.get`
+
+- `id`: `string`
+
+### `agent.task.list`
+
+- 无显式参数
+
+### `agent.task.permission`
+
+- `optionId`: `string`
+- `outcome`: `string`
+- `taskId`: `string`
+
+### `agent.task.start`
+
+- `alias`: `string`
+- `attachments`: `unknown`
+- `autoApprove`: `boolean`
+- `autonomy`: `string`
+- `configValues`: `unknown`
+- `displayPrompt`: `string`
+- `extensionId`: `string`
+- `filePath`: `string`
+- `mcpServers`: `unknown`
+- `parentId`: `string`
+- `prompt`: `string`
+- `repoPath`: `string`
+- `selectedText`: `string`
+- `threadId`: `string`
 
 ## appearance
 
-- `appearance.clearBackground`
-- `appearance.deleteCombo`
-- `appearance.resolveBackgroundUrl`
-- `appearance.saveCombo`
-- `appearance.setBackground`
+### `appearance.clearBackground`
+
+- 无显式参数
+
+### `appearance.deleteCombo`
+
+- `id`: `string`
+
+### `appearance.resolveBackgroundUrl`
+
+- `url`: `string`
+
+### `appearance.saveCombo`
+
+- `appearance`: `unknown`
+- `combo`: `unknown`
+- `id`: `string`
+- `name`: `string`
+- `theme`: `string`
+
+### `appearance.setBackground`
+
+- `path`: `string`
+- `sourcePath`: `string`
 
 ## config
 
-- `config.get`
-- `config.save`
+### `config.get`
+
+- 无显式参数
+
+### `config.save`
+
+- `config`: `unknown`
 
 ## credentials
 
-- `credentials.clearGithub`
-- `credentials.delete`
-- `credentials.get`
-- `credentials.list`
-- `credentials.store`
+### `credentials.clearGithub`
+
+- 无显式参数
+
+### `credentials.delete`
+
+- `target`: `string`
+
+### `credentials.get`
+
+- 无显式参数
+
+### `credentials.list`
+
+- 无显式参数
+
+### `credentials.store`
+
+- `localMachine`: `boolean`
+- `secret`: `string`
+- `target`: `string`
+- `userName`: `string`
 
 ## env
 
-- `env.quickSetupAccount`
-- `env.setupGit`
-- `env.status`
+### `env.quickSetupAccount`
+
+- 无显式参数
+
+### `env.setupGit`
+
+- 无显式参数
+
+### `env.status`
+
+- 无显式参数
 
 ## extensions
 
-- `extensions.delete`
-- `extensions.detect`
-- `extensions.list`
-- `extensions.models`
-- `extensions.probeAcp`
-- `extensions.save`
+### `extensions.delete`
+
+- `id`: `string`
+
+### `extensions.detect`
+
+- `id`: `string`
+
+### `extensions.list`
+
+- 无显式参数
+
+### `extensions.models`
+
+- `cwd`: `string`
+- `id`: `string`
+
+### `extensions.probeAcp`
+
+- `cwd`: `string`
+- `id`: `string`
+
+### `extensions.save`
+
+- `extension`: `unknown`
 
 ## github
 
-- `github.createRepo`
-- `github.listRepos`
-- `github.test`
+### `github.createRepo`
+
+- `autoInit`: `boolean`
+- `description`: `string`
+- `name`: `string`
+- `private`: `boolean`
+- `token`: `string`
+
+### `github.listRepos`
+
+- 无显式参数
+
+### `github.test`
+
+- 无显式参数
 
 ## mcp
 
-- `mcp.info`
+### `mcp.info`
+
+- `coordinatorId`: `string`
+- `repoPath`: `string`
 
 ## proxy
 
-- `proxy.git.clear`
-- `proxy.git.get`
-- `proxy.git.set`
-- `proxy.system.clear`
-- `proxy.system.get`
-- `proxy.system.set`
+### `proxy.git.clear`
+
+- 无显式参数
+
+### `proxy.git.get`
+
+- 无显式参数
+
+### `proxy.git.set`
+
+- `url`: `string`
+
+### `proxy.system.clear`
+
+- `target`: `string`
+
+### `proxy.system.get`
+
+- 无显式参数
+
+### `proxy.system.set`
+
+- `server`: `string`
 
 ## repo
 
-- `repo.branch.create`
-- `repo.branch.delete`
-- `repo.branch.switch`
-- `repo.branches`
-- `repo.checkout`
-- `repo.cherryPick`
-- `repo.cherryPick.abort`
-- `repo.cherryPick.continue`
-- `repo.clearLock`
-- `repo.commit`
-- `repo.commitDetails`
-- `repo.conflict.inspect`
-- `repo.conflict.resolve`
-- `repo.conflict.save`
-- `repo.conflict.undo`
-- `repo.diff`
-- `repo.discard`
-- `repo.fetch`
-- `repo.file`
-- `repo.history`
-- `repo.info`
-- `repo.init`
-- `repo.lockStatus`
-- `repo.merge`
-- `repo.merge.abort`
-- `repo.merge.continue`
-- `repo.patch`
-- `repo.pull`
-- `repo.push`
-- `repo.remotes`
-- `repo.show`
-- `repo.splitPatchToWorktree`
-- `repo.stage`
-- `repo.stash.apply`
-- `repo.stash.diff`
-- `repo.stash.drop`
-- `repo.stash.pop`
-- `repo.stash.push`
-- `repo.stashes`
-- `repo.status`
-- `repo.switchAccount`
-- `repo.tree`
-- `repo.unstage`
-- `repo.workspaceBundle`
-- `repo.worktreeAdd`
-- `repo.worktreePrune`
-- `repo.worktreeRemove`
-- `repo.worktrees`
+### `repo.branch.create`
+
+- `base`: `string`
+- `name`: `string`
+- `path`: `string`
+- `switch`: `boolean`
+
+### `repo.branch.delete`
+
+- `force`: `boolean`
+- `name`: `string`
+- `path`: `string`
+
+### `repo.branch.switch`
+
+- `name`: `string`
+- `path`: `string`
+
+### `repo.branches`
+
+- `path`: `string`
+
+### `repo.checkout`
+
+- `path`: `string`
+- `target`: `string`
+
+### `repo.cherryPick`
+
+- `hash`: `string`
+- `path`: `string`
+- `target`: `string`
+
+### `repo.cherryPick.abort`
+
+- `path`: `string`
+
+### `repo.cherryPick.continue`
+
+- `path`: `string`
+
+### `repo.clearLock`
+
+- `force`: `boolean`
+- `path`: `string`
+
+### `repo.commit`
+
+- `amend`: `boolean`
+- `message`: `string`
+- `path`: `string`
+
+### `repo.commitDetails`
+
+- `hash`: `string`
+- `path`: `string`
+
+### `repo.conflict.inspect`
+
+- `file`: `string`
+- `path`: `string`
+
+### `repo.conflict.resolve`
+
+- `file`: `string`
+- `path`: `string`
+- `side`: `string`
+
+### `repo.conflict.save`
+
+- `content`: `string`
+- `file`: `string`
+- `path`: `string`
+
+### `repo.conflict.undo`
+
+- `file`: `string`
+- `path`: `string`
+
+### `repo.diff`
+
+- `file`: `string`
+- `path`: `string`
+- `staged`: `boolean`
+
+### `repo.discard`
+
+- `files`: `unknown`
+- `path`: `string`
+
+### `repo.fetch`
+
+- `path`: `string`
+
+### `repo.file`
+
+- `file`: `string`
+- `path`: `string`
+- `ref`: `string`
+
+### `repo.history`
+
+- `filter`: `string`
+- `limit`: `integer`
+- `path`: `string`
+
+### `repo.info`
+
+- `includeStatus`: `boolean`
+- `path`: `string`
+
+### `repo.init`
+
+- `path`: `string`
+- `remoteUrl`: `string`
+
+### `repo.lockStatus`
+
+- `path`: `string`
+
+### `repo.merge`
+
+- `noFf`: `boolean`
+- `path`: `string`
+- `target`: `string`
+
+### `repo.merge.abort`
+
+- `path`: `string`
+
+### `repo.merge.continue`
+
+- `path`: `string`
+
+### `repo.patch`
+
+- `cached`: `boolean`
+- `patch`: `string`
+- `path`: `string`
+- `reverse`: `boolean`
+
+### `repo.pull`
+
+- `path`: `string`
+
+### `repo.push`
+
+- `path`: `string`
+
+### `repo.remotes`
+
+- `path`: `string`
+
+### `repo.show`
+
+- `file`: `string`
+- `hash`: `string`
+- `path`: `string`
+
+### `repo.splitPatchToWorktree`
+
+- `path`: `string`
+
+### `repo.stage`
+
+- `path`: `string`
+- `paths`: `string[]`
+
+### `repo.stash.apply`
+
+- 无显式参数
+
+### `repo.stash.diff`
+
+- `index`: `integer`
+- `path`: `string`
+
+### `repo.stash.drop`
+
+- 无显式参数
+
+### `repo.stash.pop`
+
+- 无显式参数
+
+### `repo.stash.push`
+
+- `includeUntracked`: `boolean`
+- `index`: `integer`
+- `message`: `string`
+- `path`: `string`
+
+### `repo.stashes`
+
+- `path`: `string`
+
+### `repo.status`
+
+- `path`: `string`
+
+### `repo.switchAccount`
+
+- `accountId`: `string`
+- `path`: `string`
+- `protocol`: `string`
+
+### `repo.tree`
+
+- `path`: `string`
+- `ref`: `string`
+
+### `repo.unstage`
+
+- `path`: `string`
+- `paths`: `string[]`
+
+### `repo.workspaceBundle`
+
+- `path`: `string`
+
+### `repo.worktreeAdd`
+
+- `baseRef`: `string`
+- `branch`: `string`
+- `path`: `string`
+
+### `repo.worktreePrune`
+
+- `path`: `string`
+
+### `repo.worktreeRemove`
+
+- `branchName`: `string`
+- `deleteBranch`: `boolean`
+- `force`: `boolean`
+- `path`: `string`
+- `targetPath`: `string`
+
+### `repo.worktrees`
+
+- `path`: `string`
 
 ## repos
 
-- `repos.scan`
+### `repos.scan`
+
+- `roots`: `string[]`
 
 ## ssh
 
-- `ssh.config.upsert`
-- `ssh.generate`
-- `ssh.list`
-- `ssh.test`
+### `ssh.config.upsert`
+
+- `host`: `string`
+- `hostName`: `string`
+- `identityFile`: `string`
+- `token`: `string`
+- `user`: `string`
+
+### `ssh.generate`
+
+- `comment`: `string`
+- `keyPath`: `string`
+- `overwrite`: `boolean`
+
+### `ssh.list`
+
+- 无显式参数
+
+### `ssh.test`
+
+- 无显式参数
 
 ## system
 
-- `system.clearBinding`
-- `system.clipboard.get`
-- `system.clipboard.media`
-- `system.clipboard.set`
-- `system.git`
-- `system.info`
+### `system.clearBinding`
+
+- 无显式参数
+
+### `system.clipboard.get`
+
+- 无显式参数
+
+### `system.clipboard.media`
+
+- `refresh`: `boolean`
+
+### `system.clipboard.set`
+
+- `text`: `string`
+
+### `system.git`
+
+- 无显式参数
+
+### `system.info`
+
+- 无显式参数

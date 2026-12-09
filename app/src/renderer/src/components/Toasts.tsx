@@ -28,7 +28,12 @@ export function Toasts() {
   const { t } = useI18n()
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[120] flex w-[340px] flex-col gap-2">
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label="Notifications"
+      className="pointer-events-none fixed bottom-4 right-4 z-[120] flex w-[340px] flex-col gap-2"
+    >
       <AnimatePresence initial={false}>
         {toasts.map((toast) => {
           const Icon = icons[toast.kind]
