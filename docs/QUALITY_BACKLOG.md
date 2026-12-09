@@ -71,8 +71,10 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   and a diagnostics bundle remain open.
 - [ ] P2-07 Commercial licensing/brand boundary (MIT code stays public).
 - [ ] P2-08 Cross-platform plan.
-- [ ] P2-09 First-run/WebView2 onboarding.
-- [ ] P2-10 Multi-window, tray, global hotkey.
+- [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
+  execution styles).
+- [~] P2-10 Tauri tray icon with show/quit; portable native tray, multi-window
+  and global hotkey remain open.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
 - [ ] P2-13 Installer/upgrade port handshake race.

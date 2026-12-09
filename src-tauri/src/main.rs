@@ -9,7 +9,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
+};
 
 struct CoreState(Mutex<Option<Child>>);
 
@@ -212,6 +216,29 @@ fn main() {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(960.0, 600.0)
                 .build()?;
+            let show = MenuItem::with_id(app, "show", "显示窗口 / Show", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "退出 / Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let mut tray_builder = TrayIconBuilder::with_id("main")
+                .menu(&menu)
+                .show_menu_on_left_click(false);
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let tray = tray_builder
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            app.manage(tray);
             spawn_core_monitor(app.handle().clone(), port);
             spawn_fullscreen_sync(app.handle().clone());
             Ok(())
