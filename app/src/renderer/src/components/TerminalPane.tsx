@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
 import { WebLinksAddon } from '@xterm/addon-web-links'
+import { WebglAddon } from '@xterm/addon-webgl'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -206,6 +207,13 @@ export function TerminalPane({
         void window.api.openExternal(uri).catch(() => undefined)
       })
     )
+    try {
+      const webgl = new WebglAddon()
+      webgl.onContextLoss(() => webgl.dispose())
+      term.loadAddon(webgl)
+    } catch {
+      // Software rendering / restricted WebGL: xterm's canvas renderer remains.
+    }
     terminalRef.current = term
     fitRef.current = fit
     openedRef.current = false

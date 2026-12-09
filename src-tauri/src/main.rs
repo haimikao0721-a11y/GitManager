@@ -187,7 +187,9 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
     for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(100));
         if let Some(port) = runtime_port(&runtime) {
-            if is_port_ready(port) {
+            if is_port_ready(port)
+                && core_version(port).as_deref() == Some(env!("CARGO_PKG_VERSION"))
+            {
                 return Ok((port, Some(child)));
             }
         }
