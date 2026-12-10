@@ -29,21 +29,21 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-02 Generated RPC method contract (C++ whitelist + required/type
   validation, TS `RpcMethod`, parameter reference docs) and runtime validation.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
-- [~] Terminal state/actions moved into `store/terminalSlice.ts` and agent
-  storage helpers into `store/agentStorage.ts`; agent/repo action slices still
-  live in `store/app.ts`.
-- [~] Terminal search, tab bar and Workspace branch/file components extracted;
-  TerminalPane internals and lint/format tooling remain open.
+- [x] Store split into `terminalSlice`, `agentTaskSlice`, `repoSlice`, agent
+  storage and repo storage/types; the main store keeps state declarations.
+- [~] Terminal search/tab/media bars, clipboard and file-drop handlers, and
+  Workspace branch/file components extracted; agent dispatch remains inside
+  TerminalPane. ESLint + Prettier tooling added and run by the build.
 - [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
   when the core process is gone. A true daemon for app-close persistence is open.
 - [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and
   configurable scrollback (shell integration and command blocks remain open).
-- [~] P1-08 Task/steps retention caps are in place; task list UI virtualization
-  remains open.
+- [x] P1-08 Task/steps retention caps plus a dynamic virtualized task drawer
+  (`@tanstack/react-virtual`).
 - [~] P1-09 Auto-continue is bounded and configurable via execution style; turn
   boundaries are still merged into one task output.
-- [~] P1-10 Digest/recent turns now keep the tail of long output; explicit
-  decision/TODO extraction remains open.
+- [x] P1-10 Compacted digests keep the output tail and extract TODO/next-step
+  signals.
 - [~] P1-11 Add OS notifications for completed/failed/permission events; tray
   and background daemon remain open.
 - [x] P1-12 Append-only agent audit log with permission and lifecycle events.
@@ -58,12 +58,12 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   labels and contrast fixes.
 - [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
   with automatic `session/new` fallback; completed history survives restarts.
-- [~] P1-21 Configurable scrollback; WebGL renderer and list virtualization open.
+- [x] P1-21 Configurable scrollback, WebGL renderer and list virtualization.
 
 ## P2
 
 - [x] P2-01 CI now runs tests and handles pull requests.
-- [~] P2-02 Mock ACP integration coverage added (180 checks); frontend/E2E and
+- [~] Mock ACP integration coverage added (184 checks); frontend/E2E and
   coverage gates remain open.
 - [x] P2-03 CodeQL workflow added.
 - [ ] P2-04 Enable signed releases (blocked on SignPath secrets; see
@@ -76,9 +76,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [ ] P2-08 Cross-platform plan.
 - [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
   execution styles).
-- [~] Tauri tray has show/new-window/quit; portable WebView2 tray has
-  show/quit and close-to-tray. Both hosts register Ctrl+Alt+G. Native portable
-  multi-window and autostart remain open.
+- [~] Tauri tray has show/new-window/autostart/quit; portable WebView2 tray has
+  show/autostart/quit and close-to-tray. Both hosts register Ctrl+Alt+G. Native
+  portable multi-window remains open.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
 - [ ] P2-13 Installer/upgrade port handshake race.

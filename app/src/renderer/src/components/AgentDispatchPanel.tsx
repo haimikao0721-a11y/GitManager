@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   AlertTriangle,
   Bot,
@@ -73,12 +74,17 @@ export function AgentDispatchPanel() {
   const [followUpAttachments, setFollowUpAttachments] = useState<AgentAttachment[]>([])
   const [followUpBusy, setFollowUpBusy] = useState(false)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const taskScrollRef = useRef<HTMLDivElement | null>(null)
+  const taskVirtualizer = useVirtualizer({
+    count: agentTasks.length,
+    getScrollElement: () => taskScrollRef.current,
+    estimateSize: () => 150,
+    overscan: 4,
+    getItemKey: (index) => agentTasks[index]?.id ?? index
+  })
 
   const extensions = config?.agentExtensions ?? []
-  const enabledExtensions = useMemo(
-    () => extensions.filter((ext) => ext.enabled),
-    [extensions]
-  )
+  const enabledExtensions = useMemo(() => extensions.filter((ext) => ext.enabled), [extensions])
   const selectedRepo = repos.find((r) => r.path === selectedRepoPath)
 
   useEffect(() => {
@@ -103,9 +109,7 @@ export function AgentDispatchPanel() {
     }
   }, [input])
 
-  const matchedExt = enabledExtensions.find(
-    (ext) => ext.alias.toLowerCase() === parsed.alias
-  )
+  const matchedExt = enabledExtensions.find((ext) => ext.alias.toLowerCase() === parsed.alias)
   const matchedConfigOptions = matchedExt ? extensionModels[matchedExt.id] : undefined
   const matchedOptions = selectableConfigOptions(matchedConfigOptions)
 
@@ -243,8 +247,7 @@ export function AgentDispatchPanel() {
                             <ConfigPicker
                               size="sm"
                               value={
-                                dispatchConfig[option.id] ??
-                                configOptionValue(matchedExt, option)
+                                dispatchConfig[option.id] ?? configOptionValue(matchedExt, option)
                               }
                               values={values}
                               onChange={(next) =>
@@ -283,8 +286,7 @@ export function AgentDispatchPanel() {
                       </div>
                     )}
                   </div>
-                  {extensionModelsError[matchedExt.id] &&
-                  matchedOptions.length === 0 ? (
+                  {extensionModelsError[matchedExt.id] && matchedOptions.length === 0 ? (
                     <div className="line-clamp-2 text-[10px] leading-4 text-[var(--warning)]">
                       {extensionModelsError[matchedExt.id]}
                     </div>
@@ -317,9 +319,7 @@ export function AgentDispatchPanel() {
                 <span>{t('agentAutonomyLabel')}</span>
                 <Select
                   value={agentAutonomy}
-                  onChange={(event) =>
-                    setAgentAutonomy(event.target.value as AgentAutonomy)
-                  }
+                  onChange={(event) => setAgentAutonomy(event.target.value as AgentAutonomy)}
                   className="h-7 w-[108px] text-[10px]"
                   title={autonomyHint}
                 >
@@ -340,7 +340,9 @@ export function AgentDispatchPanel() {
                         onChange={(e) => setAttachFile(e.target.checked)}
                         className="accent-[var(--accent)]"
                       />
-                      <span>{t('agentAttachFileLabel')}: {selectedWorkFile.path}</span>
+                      <span>
+                        {t('agentAttachFileLabel')}: {selectedWorkFile.path}
+                      </span>
                     </label>
                   ) : (
                     <span>Enter 发送 · Shift+Enter 换行</span>
@@ -369,7 +371,7 @@ export function AgentDispatchPanel() {
       {agentDrawerOpen ? (
         <div
           style={{ boxShadow: 'var(--shadow-lg)' }}
-          className="fixed bottom-4 right-4 z-[95] flex max-h-[75vh] w-[460px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--panel-solid)]"
+          className="fixed bottom-4 right-4 z-[95] flex h-[min(560px,75vh)] w-[460px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--panel-solid)]"
         >
           <div className="flex items-center justify-between border-b border-[var(--border)] px-3.5 py-2.5">
             <div className="flex items-center gap-2">
@@ -402,243 +404,263 @@ export function AgentDispatchPanel() {
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+          <div ref={taskScrollRef} className="min-h-0 flex-1 overflow-y-auto p-3">
             {agentTasks.length === 0 ? (
               <div className="py-8 text-center text-xs text-[var(--muted)]">
                 {t('agentTasksEmpty')}
               </div>
             ) : (
-              agentTasks.map((task) => {
-                const running =
-                  task.status === 'queued' ||
-                  task.status === 'starting' ||
-                  task.status === 'running' ||
-                  task.status === 'waiting_permission'
-                return (
-                  <Card key={task.id} className="content-auto space-y-2 p-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline" className="code-font">
-                            @{task.alias}
-                          </Badge>
-                          {task.status === 'completed' ? (
-                            <Badge variant="success">
-                              <CheckCircle2 className="mr-1 h-3 w-3" />
-                              完成 · {formatDuration(task.durationMs)}
-                            </Badge>
-                          ) : task.status === 'failed' ? (
-                            <Badge variant="danger">
-                              <XCircle className="mr-1 h-3 w-3" />
-                              失败
-                            </Badge>
-                          ) : task.status === 'cancelled' ? (
-                            <Badge variant="muted">已取消</Badge>
-                          ) : task.status === 'queued' ? (
-                            <Badge variant="muted">排队中</Badge>
-                          ) : task.status === 'waiting_permission' ? (
-                            <Badge variant="warning">
-                              <AlertTriangle className="mr-1 h-3 w-3" />
-                              等待确认
-                            </Badge>
-                          ) : (
-                            <Badge variant="accent">
-                              <Spinner className="mr-1 h-2.5 w-2.5" />
-                              执行中
-                            </Badge>
-                          )}
-                          {task.autoApprove ? (
-                            <Badge variant="success">
-                              <ShieldCheck className="mr-1 h-3 w-3" />
-                              {t('agentPermissionAutoTakeoverShort')}
-                            </Badge>
-                          ) : null}
-                          {task.autoContinues ? (
-                            <Badge variant="accent">
-                              {t('agentAutoContinueBadge', {
-                                count: String(task.autoContinues)
-                              })}
-                            </Badge>
-                          ) : null}
-                          {task.configValues?.model ? (
-                            <span
-                              className="code-font min-w-0 truncate text-[10px] text-[var(--faint)]"
-                              title={task.configValues.model}
-                            >
-                              {formatModelLabel(task.configValues.model)}
-                            </span>
-                          ) : null}
-                          {task.configValues?.mode ? (
-                            <Badge variant="muted" className="code-font">
-                              {task.configValues.mode}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <div className="mt-1 line-clamp-2 text-xs font-medium text-[var(--text-strong)]">
-                          {task.prompt}
-                        </div>
-                      </div>
-
-                      {running ? (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void cancelAgentTask(task.id)}
-                        >
-                          <Square className="h-3 w-3" />
-                          {t('agentCancelBtn')}
-                        </Button>
-                      ) : (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            setActivePage('workspace')
-                            setAgentDrawerOpen(false)
-                          }}
-                        >
-                          {t('agentOpenDiffBtn')}
-                        </Button>
-                      )}
-                    </div>
-
-                    {task.steps && task.steps.length > 0 ? (
-                      <div className="space-y-1 rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1.5 text-[11px]">
-                        {task.steps.slice(-4).map((step, idx) => (
-                          <div key={step.toolCallId || idx} className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[var(--text)]">{step.title}</span>
-                            <span className="shrink-0 text-[10px] text-[var(--faint)]">{step.status}</span>
+              <div
+                className="relative w-full"
+                style={{ height: `${taskVirtualizer.getTotalSize()}px` }}
+              >
+                {taskVirtualizer.getVirtualItems().map((virtualItem) => {
+                  const task = agentTasks[virtualItem.index]
+                  if (!task) return null
+                  const running =
+                    task.status === 'queued' ||
+                    task.status === 'starting' ||
+                    task.status === 'running' ||
+                    task.status === 'waiting_permission'
+                  return (
+                    <div
+                      key={task.id}
+                      data-index={virtualItem.index}
+                      ref={taskVirtualizer.measureElement}
+                      className="absolute left-0 top-0 w-full pb-2.5"
+                      style={{ transform: `translateY(${virtualItem.start}px)` }}
+                    >
+                      <Card className="space-y-2 p-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="outline" className="code-font">
+                                @{task.alias}
+                              </Badge>
+                              {task.status === 'completed' ? (
+                                <Badge variant="success">
+                                  <CheckCircle2 className="mr-1 h-3 w-3" />
+                                  完成 · {formatDuration(task.durationMs)}
+                                </Badge>
+                              ) : task.status === 'failed' ? (
+                                <Badge variant="danger">
+                                  <XCircle className="mr-1 h-3 w-3" />
+                                  失败
+                                </Badge>
+                              ) : task.status === 'cancelled' ? (
+                                <Badge variant="muted">已取消</Badge>
+                              ) : task.status === 'queued' ? (
+                                <Badge variant="muted">排队中</Badge>
+                              ) : task.status === 'waiting_permission' ? (
+                                <Badge variant="warning">
+                                  <AlertTriangle className="mr-1 h-3 w-3" />
+                                  等待确认
+                                </Badge>
+                              ) : (
+                                <Badge variant="accent">
+                                  <Spinner className="mr-1 h-2.5 w-2.5" />
+                                  执行中
+                                </Badge>
+                              )}
+                              {task.autoApprove ? (
+                                <Badge variant="success">
+                                  <ShieldCheck className="mr-1 h-3 w-3" />
+                                  {t('agentPermissionAutoTakeoverShort')}
+                                </Badge>
+                              ) : null}
+                              {task.autoContinues ? (
+                                <Badge variant="accent">
+                                  {t('agentAutoContinueBadge', {
+                                    count: String(task.autoContinues)
+                                  })}
+                                </Badge>
+                              ) : null}
+                              {task.configValues?.model ? (
+                                <span
+                                  className="code-font min-w-0 truncate text-[10px] text-[var(--faint)]"
+                                  title={task.configValues.model}
+                                >
+                                  {formatModelLabel(task.configValues.model)}
+                                </span>
+                              ) : null}
+                              {task.configValues?.mode ? (
+                                <Badge variant="muted" className="code-font">
+                                  {task.configValues.mode}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            <div className="mt-1 line-clamp-2 text-xs font-medium text-[var(--text-strong)]">
+                              {task.prompt}
+                            </div>
                           </div>
-                        ))}
-                      </div>
-                    ) : null}
 
-                    {task.pendingPermission ? (
-                      <div className="space-y-2 rounded-md border border-[var(--warning)]/40 bg-[var(--warning-soft)]/25 p-2.5">
-                        <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-strong)]">
-                          <ShieldCheck className="h-3.5 w-3.5 text-[var(--warning)]" />
-                          {task.pendingPermission.title}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {(task.pendingPermission.options ?? []).map((opt) => (
+                          {running ? (
                             <Button
-                              key={opt.optionId}
                               size="sm"
-                              variant={opt.kind.startsWith('allow') ? 'primary' : 'ghost'}
-                              onClick={() =>
-                                void respondAgentPermission(task.id, 'selected', opt.optionId)
-                              }
+                              variant="ghost"
+                              onClick={() => void cancelAgentTask(task.id)}
                             >
-                              {opt.name || opt.optionId}
+                              <Square className="h-3 w-3" />
+                              {t('agentCancelBtn')}
                             </Button>
-                          ))}
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void respondAgentPermission(task.id, 'cancelled')}
-                          >
-                            {t('cancel')}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            title={t('agentPermissionAutoTakeover')}
-                            onClick={() => void respondAgentPermission(task.id, 'auto')}
-                          >
-                            {t('agentPermissionAutoTakeoverShort')}
-                          </Button>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setActivePage('workspace')
+                                setAgentDrawerOpen(false)
+                              }}
+                            >
+                              {t('agentOpenDiffBtn')}
+                            </Button>
+                          )}
                         </div>
-                      </div>
-                    ) : null}
 
-                    {task.outputText ? (
-                      <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--input-bg)] p-2 text-[11.5px] leading-5 text-[var(--text)]">
-                        {task.outputText}
-                      </div>
-                    ) : null}
+                        {task.steps && task.steps.length > 0 ? (
+                          <div className="space-y-1 rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2.5 py-1.5 text-[11px]">
+                            {task.steps.slice(-4).map((step, idx) => (
+                              <div
+                                key={step.toolCallId || idx}
+                                className="flex items-center justify-between gap-2"
+                              >
+                                <span className="truncate text-[var(--text)]">{step.title}</span>
+                                <span className="shrink-0 text-[10px] text-[var(--faint)]">
+                                  {step.status}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
 
-                    {task.thoughtText ? (
-                      <details className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 px-2 py-1 text-[11px] text-[var(--muted)]">
-                        <summary className="cursor-pointer select-none text-[10px] font-medium uppercase tracking-wide text-[var(--faint)]">
-                          {t('agentReasoningLabel')}
-                        </summary>
-                        <div className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words leading-5">
-                          {task.thoughtText}
-                        </div>
-                      </details>
-                    ) : null}
-
-                    {task.error ? (
-                      <div className="whitespace-pre-wrap break-words rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] p-2 text-[11px] text-[var(--danger)]">
-                        {task.error}
-                      </div>
-                    ) : null}
-
-                    {!running ? (
-                      <div className="space-y-2 border-t border-[var(--border)] pt-2">
-                        {followUpTaskId === task.id ? (
-                          <div className="space-y-1.5">
-                            <Textarea
-                              rows={2}
-                              value={followUpText}
-                              onChange={(event) => setFollowUpText(event.target.value)}
-                              placeholder={t('agentFollowUpPlaceholder')}
-                              className="text-xs"
-                            />
-                            <AgentAttachmentPicker
-                              value={followUpAttachments}
-                              onChange={setFollowUpAttachments}
-                              disabled={followUpBusy}
-                              compact
-                            />
-                            <div className="flex items-center justify-end gap-1.5">
+                        {task.pendingPermission ? (
+                          <div className="space-y-2 rounded-md border border-[var(--warning)]/40 bg-[var(--warning-soft)]/25 p-2.5">
+                            <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-strong)]">
+                              <ShieldCheck className="h-3.5 w-3.5 text-[var(--warning)]" />
+                              {task.pendingPermission.title}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {(task.pendingPermission.options ?? []).map((opt) => (
+                                <Button
+                                  key={opt.optionId}
+                                  size="sm"
+                                  variant={opt.kind.startsWith('allow') ? 'primary' : 'ghost'}
+                                  onClick={() =>
+                                    void respondAgentPermission(task.id, 'selected', opt.optionId)
+                                  }
+                                >
+                                  {opt.name || opt.optionId}
+                                </Button>
+                              ))}
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => {
-                                  setFollowUpTaskId('')
-                                  setFollowUpText('')
-                                  setFollowUpAttachments([])
-                                }}
+                                onClick={() => void respondAgentPermission(task.id, 'cancelled')}
                               >
                                 {t('cancel')}
                               </Button>
                               <Button
                                 size="sm"
-                                variant="primary"
-                                loading={followUpBusy}
-                                disabled={!followUpText.trim()}
-                                onClick={() => void handleFollowUp(task.id)}
+                                variant="secondary"
+                                title={t('agentPermissionAutoTakeover')}
+                                onClick={() => void respondAgentPermission(task.id, 'auto')}
                               >
-                                {t('agentFollowUpSendBtn')}
+                                {t('agentPermissionAutoTakeoverShort')}
                               </Button>
                             </div>
                           </div>
-                        ) : (
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] leading-4 text-[var(--faint)]">
-                              {task.threadId
-                                ? t('agentFollowUpThreadHint')
-                                : t('agentFollowUpHint')}
-                            </span>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                setFollowUpTaskId(task.id)
-                                setFollowUpText('')
-                                setFollowUpAttachments([])
-                              }}
-                            >
-                              {t('agentFollowUpBtn')}
-                            </Button>
+                        ) : null}
+
+                        {task.outputText ? (
+                          <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--input-bg)] p-2 text-[11.5px] leading-5 text-[var(--text)]">
+                            {task.outputText}
                           </div>
-                        )}
-                      </div>
-                    ) : null}
-                  </Card>
-                )
-              })
+                        ) : null}
+
+                        {task.thoughtText ? (
+                          <details className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 px-2 py-1 text-[11px] text-[var(--muted)]">
+                            <summary className="cursor-pointer select-none text-[10px] font-medium uppercase tracking-wide text-[var(--faint)]">
+                              {t('agentReasoningLabel')}
+                            </summary>
+                            <div className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap break-words leading-5">
+                              {task.thoughtText}
+                            </div>
+                          </details>
+                        ) : null}
+
+                        {task.error ? (
+                          <div className="whitespace-pre-wrap break-words rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] p-2 text-[11px] text-[var(--danger)]">
+                            {task.error}
+                          </div>
+                        ) : null}
+
+                        {!running ? (
+                          <div className="space-y-2 border-t border-[var(--border)] pt-2">
+                            {followUpTaskId === task.id ? (
+                              <div className="space-y-1.5">
+                                <Textarea
+                                  rows={2}
+                                  value={followUpText}
+                                  onChange={(event) => setFollowUpText(event.target.value)}
+                                  placeholder={t('agentFollowUpPlaceholder')}
+                                  className="text-xs"
+                                />
+                                <AgentAttachmentPicker
+                                  value={followUpAttachments}
+                                  onChange={setFollowUpAttachments}
+                                  disabled={followUpBusy}
+                                  compact
+                                />
+                                <div className="flex items-center justify-end gap-1.5">
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setFollowUpTaskId('')
+                                      setFollowUpText('')
+                                      setFollowUpAttachments([])
+                                    }}
+                                  >
+                                    {t('cancel')}
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    loading={followUpBusy}
+                                    disabled={!followUpText.trim()}
+                                    onClick={() => void handleFollowUp(task.id)}
+                                  >
+                                    {t('agentFollowUpSendBtn')}
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] leading-4 text-[var(--faint)]">
+                                  {task.threadId
+                                    ? t('agentFollowUpThreadHint')
+                                    : t('agentFollowUpHint')}
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setFollowUpTaskId(task.id)
+                                    setFollowUpText('')
+                                    setFollowUpAttachments([])
+                                  }}
+                                >
+                                  {t('agentFollowUpBtn')}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ) : null}
+                      </Card>
+                    </div>
+                  )
+                })}
+              </div>
             )}
           </div>
         </div>

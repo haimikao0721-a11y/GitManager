@@ -10,10 +10,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem},
     tray::TrayIconBuilder,
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::{
     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
 };
@@ -212,6 +213,10 @@ fn main() {
     let hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyG);
     let handler_hotkey = hotkey.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -239,7 +244,17 @@ fn main() {
             let new_window =
                 MenuItem::with_id(app, "new", "新窗口 / New Window", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出 / Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &new_window, &quit])?;
+            let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+            let autostart = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "开机自启 / Start with Windows",
+                true,
+                autostart_enabled,
+                None::<&str>,
+            )?;
+            let menu = Menu::with_items(app, &[&show, &new_window, &autostart, &quit])?;
+            let autostart_item = autostart.clone();
             let mut tray_builder = TrayIconBuilder::with_id("main")
                 .menu(&menu)
                 .show_menu_on_left_click(false);
@@ -247,7 +262,7 @@ fn main() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let tray = tray_builder
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
@@ -272,6 +287,18 @@ fn main() {
                             .inner_size(1280.0, 820.0)
                             .min_inner_size(960.0, 600.0)
                             .build();
+                    }
+                    "autostart" => {
+                        let next = !autostart_item.is_checked().unwrap_or(false);
+                        let manager = app.autolaunch();
+                        let result = if next {
+                            manager.enable()
+                        } else {
+                            manager.disable()
+                        };
+                        if result.is_ok() {
+                            let _ = autostart_item.set_checked(next);
+                        }
                     }
                     "quit" => app.exit(0),
                     _ => {}

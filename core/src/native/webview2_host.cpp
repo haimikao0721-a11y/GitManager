@@ -1005,10 +1005,54 @@ void WebView2Host::RemoveTrayIcon() {
     trayAdded_ = false;
 }
 
+namespace {
+constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr wchar_t kRunValue[] = L"GitManager";
+
+std::wstring ExecutablePath() {
+    wchar_t buffer[MAX_PATH * 2]{};
+    const DWORD len = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(MAX_PATH * 2));
+    return std::wstring(buffer, len);
+}
+
+bool IsAutostartEnabled() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return false;
+    }
+    wchar_t value[MAX_PATH * 2]{};
+    DWORD size = sizeof(value);
+    DWORD type = 0;
+    const LSTATUS status =
+        RegQueryValueExW(key, kRunValue, nullptr, &type, reinterpret_cast<LPBYTE>(value), &size);
+    RegCloseKey(key);
+    return status == ERROR_SUCCESS && type == REG_SZ;
+}
+
+void SetAutostartEnabled(bool enabled) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) != ERROR_SUCCESS) {
+        return;
+    }
+    if (enabled) {
+        const std::wstring command = L"\"" + ExecutablePath() + L"\"";
+        RegSetValueExW(key, kRunValue, 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
+                       static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+    } else {
+        RegDeleteValueW(key, kRunValue);
+    }
+    RegCloseKey(key);
+}
+}  // namespace
+
 void WebView2Host::ShowTrayMenu(POINT point) {
     HMENU menu = CreatePopupMenu();
     if (!menu) return;
+    const bool autostart = IsAutostartEnabled();
     AppendMenuW(menu, MF_STRING, 1, L"显示窗口 / Show");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (autostart ? MF_CHECKED : MF_UNCHECKED), 3,
+                L"开机自启 / Start with Windows");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, 2, L"退出 / Quit");
     SetForegroundWindow(hwnd_);
@@ -1022,6 +1066,8 @@ void WebView2Host::ShowTrayMenu(POINT point) {
     } else if (command == 2) {
         g_shuttingDown.store(true);
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+    } else if (command == 3) {
+        SetAutostartEnabled(!autostart);
     }
 }
 

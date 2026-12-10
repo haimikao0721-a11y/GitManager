@@ -8,6 +8,7 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <wincodec.h>
+#include <winreg.h>
 
 #include <atomic>
 #include <deque>

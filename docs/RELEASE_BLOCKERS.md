@@ -30,7 +30,10 @@ larger host work. They are not code-complete blockers for the portable build.
 - The Tauri tray can open additional windows sharing the same core URL.
 - Both desktop hosts register the global hotkey Ctrl+Alt+G to show/focus the
   main window.
-- Native portable multi-window and autostart are not implemented yet.
+- Both hosts expose a tray toggle for Windows autostart
+  (`HKCU\...\Run\GitManager` for the portable host).
+- Native portable multi-window is not implemented yet: the portable host keeps a
+  single-instance mutex and one WebView2 controller.
 
 ## Platform scope (P2-08)
 
