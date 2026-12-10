@@ -17,6 +17,7 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
+import { createTerminalAgentCommands } from '@/lib/terminalAgentCommands'
 import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
 import { attachTerminalFusionStream } from '@/lib/terminalFusionStream'
 import {
@@ -1452,296 +1453,43 @@ export function TerminalPane({
       return null
     }
 
-    const isPermissionCommand = (line: string) =>
-      /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(line)
-
-    const handleFollowUpLine = (line: string) => {
-      const text = line.trim()
-      if (!text) {
-        if (
-          pendingAttachments.length > 0 &&
-          !findPendingPermissionTask() &&
-          (pendingAlias || followUpTask || fusionLevel)
-        ) {
-          const prompt = mediaOnlyPrompt()
-          if (fusionLevel) {
-            void runFusion(fusionLevel, prompt)
-            return
-          }
-          if (pendingAlias) {
-            const alias = pendingAlias
-            const context = handoffContext
-            pendingAlias = null
-            handoffContext = ''
-            followUpReady = false
-            const full = context ? `${context}\n\nNew user request:\n${prompt}` : prompt
-            writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${alias}\x1b[0m ${prompt}\r\n`)
-            startTask(alias, full, false, prompt)
-            return
-          }
-          if (followUpTask) {
-            const parent = followUpTask
-            writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${prompt}\r\n`)
-            startTask(parent.alias, prompt, true)
-            return
-          }
-        }
-        if (pendingAlias) printAliasPrompt(pendingAlias, false)
-        else if (followUpTask) printFollowUpPrompt(followUpTask, false)
-        else if (fusionLevel) printFusionPrompt(fusionLevel)
-        return
-      }
-      if (text === '/exit' || text === '/shell') {
-        exitFollowUp()
-        return
-      }
-      const pendingTask = findPendingPermissionTask()
-      if (pendingTask) {
-        const options = pendingTask.pendingPermission?.options ?? []
-        const approveMatch = text.match(/^\/(?:approve|allow|yes)(?:\s+(\d+))?$/i)
-        if (approveMatch || /^\d+$/.test(text)) {
-          const raw = approveMatch?.[1] ?? (/^\d+$/.test(text) ? text : '')
-          const index = raw ? Number(raw) - 1 : -1
-          const chosen =
-            index >= 0
-              ? options[index]
-              : (options.find((opt) => opt.kind.startsWith('allow')) ?? options[0])
-          if (!chosen) {
-            writeLocal(
-              `\r\n\x1b[33m[${t('terminalAgentPermissionBadOption', {
-                index: raw || '1'
-              })}]\x1b[0m\r\n`
-            )
-            reprintAgentPrompt()
-            return
-          }
-          void useAppStore
-            .getState()
-            .respondAgentPermission(pendingTask.id, 'selected', chosen.optionId)
-          writeLocal(
-            `\r\n\x1b[32m[${t('terminalAgentPermissionApproved', {
-              option: chosen.name || chosen.optionId
-            })}]\x1b[0m\r\n`
-          )
-          reprintAgentPrompt()
-          return
-        }
-        if (/^\/(?:auto|takeover)$/i.test(text)) {
-          void useAppStore.getState().respondAgentPermission(pendingTask.id, 'auto')
-          writeLocal(`\r\n\x1b[32m[${t('terminalAgentPermissionAuto')}]\x1b[0m\r\n`)
-          reprintAgentPrompt()
-          return
-        }
-        if (/^\/(?:deny|reject|no)$/i.test(text)) {
-          void useAppStore.getState().respondAgentPermission(pendingTask.id, 'cancelled')
-          writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionDenied')}]\x1b[0m\r\n`)
-          reprintAgentPrompt()
-          return
-        }
-      } else if (/^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(text)) {
-        writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionNotFound')}]\x1b[0m\r\n`)
-        reprintAgentPrompt()
-        return
-      }
-      const fusionMatch = text.match(/^\/fusion(?:\s+(.*))?$/i)
-      if (fusionMatch) {
-        handleFusionCommand(fusionMatch[1] ?? '')
-        return
-      }
-      const sessionMatch = text.match(/^\/sessions?(?:\s+(.*))?$/i)
-      if (sessionMatch) {
-        handleSessionCommand(sessionMatch[1] ?? '')
-        return
-      }
-      const compactMatch = text.match(/^\/compact(?:\s+(.*))?$/i)
-      if (compactMatch) {
-        handleCompactCommand(compactMatch[1] ?? '')
-        return
-      }
-      const modelsMatch = text.match(/^\/models(?:\s+(.*))?$/i)
-      if (modelsMatch) {
-        void handleConfigCommand('model', modelsMatch[1] ?? '')
-        return
-      }
-      const effortMatch = text.match(/^\/effort(?:\s+(.*))?$/i)
-      if (effortMatch) {
-        void handleConfigCommand('effort', effortMatch[1] ?? '')
-        return
-      }
-      if (/^\/(?:docs|help)(?:\s|$)/i.test(text)) {
-        printTerminalDocs()
-        reprintAgentPrompt()
-        return
-      }
-      const attachMatch = text.match(/^\/attach(?:\s+(.*))?$/i)
-      if (attachMatch) {
-        void handleAttachCommand(attachMatch[1] ?? '')
-        return
-      }
-      if (/^\/attachments?(?:\s|$)/i.test(text)) {
-        printPendingAttachments()
-        reprintAgentPrompt()
-        return
-      }
-      if (/^\/detach(?:\s|$)/i.test(text)) {
-        assignPending([])
-        writeLocal(`\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
-        reprintAgentPrompt()
-        return
-      }
-      if (pendingAlias) {
-        if (text === '/think' && followUpTask) {
-          writeTerminalThought(followUpTask, writeLocal)
-          reprintAgentPrompt()
-          return
-        }
-        if (text.startsWith('/')) {
-          // Unknown terminal command: let the ACP agent handle its own
-          // slash commands (for example /compact) as a new prompt.
-          const alias = pendingAlias
-          pendingAlias = null
-          followUpReady = false
-          startTask(alias, text, false)
-          return
-        }
-        const alias = pendingAlias
-        const context = handoffContext
-        pendingAlias = null
+    const agentCommands = createTerminalAgentCommands({
+      t,
+      writeLocal,
+      writePty,
+      getPendingAlias: () => pendingAlias,
+      setPendingAlias: (value) => {
+        pendingAlias = value
+      },
+      getFollowUpTask: () => followUpTask,
+      getFusionLevel: () => fusionLevel,
+      getHandoffContext: () => handoffContext,
+      clearHandoffContext: () => {
         handoffContext = ''
-        followUpReady = false
-        const prompt = context ? `${context}\n\nNew user request:\n${text}` : text
-        startTask(alias, prompt, false, text)
-        return
-      }
-      if (text === '/think') {
-        writeTerminalThought(followUpTask, writeLocal)
-        reprintAgentPrompt()
-        return
-      }
-      if (fusionLevel) {
-        void runFusion(fusionLevel, text)
-        return
-      }
-      if (text.startsWith('/')) {
-        // Pass unknown slash commands through to the agent; this preserves
-        // agent-native commands such as /compact or /model.
-        if (!followUpTask) {
-          writeLocal(`\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`)
-          return
-        }
-        const parent = followUpTask
-        writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`)
-        startTask(parent.alias, text, true)
-        return
-      }
-
-      const nextTask = text.match(/^@([a-zA-Z0-9_-]+)\s+([\s\S]+)$/)
-      if (nextTask) {
-        startTask(nextTask[1].toLowerCase(), nextTask[2].trim(), false)
-        return
-      }
-
-      if (!followUpTask) {
-        writeLocal(`\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`)
-        return
-      }
-      const parent = followUpTask
-      writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`)
-      startTask(parent.alias, text, true)
-    }
-
-    const handleShellSlashCommand = (line: string) => {
-      if (isPermissionCommand(line)) {
-        handleFollowUpLine(line)
-        if (!pendingAlias && !followUpTask && !fusionLevel) writePty('\r')
-        return
-      }
-      const isManaged =
-        /^\/fusion(?:\s|$)/i.test(line) ||
-        /^\/sessions?(?:\s|$)/i.test(line) ||
-        /^\/compact(?:\s|$)/i.test(line) ||
-        /^\/models(?:\s|$)/i.test(line) ||
-        /^\/effort(?:\s|$)/i.test(line) ||
-        /^\/attach(?:\s|$)/i.test(line) ||
-        /^\/attachments?(?:\s|$)/i.test(line) ||
-        /^\/detach(?:\s|$)/i.test(line) ||
-        /^\/(?:docs|help)(?:\s|$)/i.test(line)
-      if (findPendingPermissionTask() && !isManaged) {
-        writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionHint')}]\x1b[0m\r\n`)
-        reprintAgentPrompt()
-        return
-      }
-      const isClear = /^\/sessions?\s+(clear|reset)\b/i.test(line)
-      const fusion = line.match(/^\/fusion(?:\s+(.*))?$/i)
-      const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
-      const compact = line.match(/^\/compact(?:\s+(.*))?$/i)
-      const models = line.match(/^\/models(?:\s+(.*))?$/i)
-      const effort = line.match(/^\/effort(?:\s+(.*))?$/i)
-      const attach = line.match(/^\/attach(?:\s+(.*))?$/i)
-      let asyncHandled = false
-      if (fusion) {
-        handleFusionCommand(fusion[1] ?? '')
-      } else if (session) {
-        handleSessionCommand(session[1] ?? '')
-      } else if (compact) {
-        handleCompactCommand(compact[1] ?? '')
-      } else if (models) {
-        asyncHandled = true
-        void handleConfigCommand('model', models[1] ?? '')
-      } else if (effort) {
-        asyncHandled = true
-        void handleConfigCommand('effort', effort[1] ?? '')
-      } else if (attach) {
-        asyncHandled = true
-        void handleAttachCommand(attach[1] ?? '')
-      } else if (/^\/attachments?(?:\s|$)/i.test(line)) {
-        printPendingAttachments()
-      } else if (/^\/detach(?:\s|$)/i.test(line)) {
-        assignPending([])
-        writeLocal(`\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
-      } else if (/^\/(?:docs|help)(?:\s|$)/i.test(line)) {
-        printTerminalDocs()
-      } else {
-        return
-      }
-      if (!asyncHandled && !isClear && !pendingAlias && !followUpTask && !fusionLevel) {
-        // The command printed plain output at the shell prompt; ask the shell
-        // for a fresh prompt so the cursor is usable again.
-        writePty('\r')
-      }
-    }
-
-    const isSlashCommand = (line: string) => {
-      if (!line.startsWith('/')) return false
-      if (line === '/' && findPendingPermissionTask()) return true
-      if (isPermissionCommand(line)) return true
-      if (findPendingPermissionTask()) return true
-      const lower = line.toLowerCase()
-      return (
-        /^\/fusion(?:\s|$)/i.test(line) ||
-        /^\/sessions?(?:\s|$)/i.test(line) ||
-        /^\/compact(?:\s|$)/i.test(line) ||
-        /^\/models(?:\s|$)/i.test(line) ||
-        /^\/effort(?:\s|$)/i.test(line) ||
-        /^\/attach(?:\s|$)/i.test(line) ||
-        /^\/attachments?(?:\s|$)/i.test(line) ||
-        /^\/detach(?:\s|$)/i.test(line) ||
-        /^\/(?:docs|help)(?:\s|$)/i.test(line) ||
-        [
-          '/fusion',
-          '/session',
-          '/sessions',
-          '/compact',
-          '/models',
-          '/effort',
-          '/attach',
-          '/attachments',
-          '/detach',
-          '/docs',
-          '/help'
-        ].some((command) => command.startsWith(lower))
-      )
-    }
+      },
+      setFollowUpReady: (value) => {
+        followUpReady = value
+      },
+      getPendingAttachments: () => pendingAttachments,
+      assignPending,
+      mediaOnlyPrompt,
+      printAliasPrompt,
+      printFollowUpPrompt,
+      printFusionPrompt,
+      reprintAgentPrompt,
+      startTask,
+      exitFollowUp,
+      findPendingPermissionTask,
+      runFusion,
+      handleFusionCommand,
+      handleSessionCommand,
+      handleCompactCommand,
+      handleConfigCommand,
+      handleAttachCommand,
+      printTerminalDocs,
+      printPendingAttachments,
+      writeThought: (task) => writeTerminalThought(task, writeLocal)
+    })
 
     const router = createTerminalAtRouter({
       getEnabledAliases: () =>
@@ -1751,7 +1499,7 @@ export function TerminalPane({
       writePty,
       echoLocal: writeLocal,
       isFollowUpReady: () => followUpReady,
-      onFollowUp: handleFollowUpLine,
+      onFollowUp: agentCommands.handleFollowUpLine,
       onFollowUpCancel: () => {
         if (pendingAlias) {
           handoffContext = ''
@@ -1762,8 +1510,8 @@ export function TerminalPane({
           printFusionPrompt(fusionLevel)
         }
       },
-      isSlashCommand,
-      onSlashCommand: handleShellSlashCommand,
+      isSlashCommand: agentCommands.isSlashCommand,
+      onSlashCommand: agentCommands.handleShellSlashCommand,
       onDispatch: (alias, prompt) => {
         startTask(alias, prompt, false)
       },

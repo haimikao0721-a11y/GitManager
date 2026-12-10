@@ -32,9 +32,10 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] Store split into `terminalSlice`, `agentTaskSlice`, `repoSlice`, agent
   storage and repo storage/types; the main store keeps state declarations and
   `repoSlice` is fully typed (no `@ts-nocheck`).
-- [~] Terminal search/tab/media bars, clipboard and file-drop handlers, and
-  Workspace branch/file components extracted; agent dispatch remains inside
-  TerminalPane. ESLint + Prettier tooling added and run by the build.
+- [~] Terminal search/tab/media bars, clipboard/file-drop handlers, Workspace
+  branch/file components and the agent slash/permission command router
+  (`lib/terminalAgentCommands.ts`) extracted; task/fusion runners still live in
+  the TerminalPane effect. ESLint + Prettier tooling added and run by the build.
 - [~] P1-06 Terminal tabs/layout restore across reloads; shells are recreated
   when the core process is gone. A true daemon for app-close persistence is open.
 - [x] P1-07 Terminal search, links, keybindings, WSL/Git Bash profiles and
