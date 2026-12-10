@@ -18,8 +18,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P0-08 Queue ACP tasks with a maximum of 4 concurrent runs and surface
   `queued` in the UI.
 - [x] P0-09 Add a CSP to Tauri and tighten the document CSP.
-- [~] P0-10 `auto` remains the default execution style; the UI explains its
-  permission and auto-continue behavior. A first-run confirmation is still open.
+- [x] P0-10 `auto` remains the default execution style; the first-run dialog
+  explains it and lets the user keep Auto or switch to Collaborate.
 
 ## P1
 

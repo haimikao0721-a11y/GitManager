@@ -9,7 +9,13 @@ export const zhCN = {
   welcomeTerminalTitle: '终端',
   welcomeTerminalDesc: '标签和分屏会自动保存；支持搜索、链接、WSL/Git Bash 和 Agent 直连。',
   welcomeAgentTitle: 'Agent 执行',
-  welcomeAgentDesc: '输入框下方可选择协作/自动/无人值守；自动模式会接管安全权限，破坏性操作仍会询问。',
+  welcomeAgentDesc:
+    '输入框下方可选择协作/自动/无人值守；自动模式会接管安全权限，破坏性操作仍会询问。',
+  welcomeAutonomyTitle: '执行风格',
+  welcomeAutonomyDesc:
+    '默认使用“自动”：安全权限会自动接管，删除、强推等破坏性操作仍会询问。首次使用请确认默认风格。',
+  welcomeUseCollaborate: '改用协作模式',
+  welcomeKeepAuto: '继续使用自动模式',
   welcomeStart: '开始使用',
   booting: '启动中',
   bootErrorTitle: '无法启动核心',
@@ -226,7 +232,8 @@ export const zhCN = {
   noRepoSelectedDesc: '请先在仓库页扫描或选择一个仓库。',
   viewScanProgress: '查看扫描进度',
   selectRepoBtn: '选择仓库',
-  localIdentityTitle: '当前仓库局部 Git 身份：{name} <{email}>\n仅修改当前仓库配置，不影响全局默认账号',
+  localIdentityTitle:
+    '当前仓库局部 Git 身份：{name} <{email}>\n仅修改当前仓库配置，不影响全局默认账号',
   localIdentityDefaultTitle: '切换当前仓库的局部 Git 身份与远程协议',
   localIdentityAria: '当前仓库 Git 身份切换',
   noAccountConfigured: '未配置账号',
@@ -290,10 +297,14 @@ export const zhCN = {
   secondsUnit: '{count} 秒',
   activeGitLabel: '活跃 git 进程',
   procsCountUnit: '{count} 个',
-  lockDirNotWritable: '锁文件不存在，但 Git 仍无法创建它。通常是 .git 目录只读、权限不足，或安全软件拦截写入。',
-  lockHeldMsg: '另一个 Git 操作仍持有锁，暂不能清理。请等待 Cursor / PyCharm 等编辑器中的 Git 操作结束后再试。',
-  lockSafeClearMsg: '当前没有 Git 进程持有该锁，可以安全地把它移到 `.git/index.lock.stale-*` 备份后重试。',
-  lockReadonlyMsg: '无法在 .git 目录创建文件。请检查目录只读属性、ACL 权限，或安全软件是否拦截了写入。',
+  lockDirNotWritable:
+    '锁文件不存在，但 Git 仍无法创建它。通常是 .git 目录只读、权限不足，或安全软件拦截写入。',
+  lockHeldMsg:
+    '另一个 Git 操作仍持有锁，暂不能清理。请等待 Cursor / PyCharm 等编辑器中的 Git 操作结束后再试。',
+  lockSafeClearMsg:
+    '当前没有 Git 进程持有该锁，可以安全地把它移到 `.git/index.lock.stale-*` 备份后重试。',
+  lockReadonlyMsg:
+    '无法在 .git 目录创建文件。请检查目录只读属性、ACL 权限，或安全软件是否拦截了写入。',
   win32ErrorSuffix: '（Win32 错误 {code}）',
   stashDiffTitle: '储藏 · stash@{index}',
   stashDiffDesc: '查看该储藏中缓存的改动。',
@@ -435,7 +446,8 @@ export const zhCN = {
   localResetSection: '本机重置',
   localResetDesc: '清除本机 Git 全局身份、GitHub 凭据与全局 Git 代理（会先备份到数据目录）。',
   clearBindingTitle: '清除本机 Git 绑定',
-  clearBindingDesc: '将清除 GitHub 凭据、.git-credentials 中的 GitHub 记录、全局 user.name/user.email 与 Git 代理。',
+  clearBindingDesc:
+    '将清除 GitHub 凭据、.git-credentials 中的 GitHub 记录、全局 user.name/user.email 与 Git 代理。',
   clearAllConfirm: '全部清除',
   clearBindingBtn: '清除本机绑定',
   envInfoSection: '环境信息',
@@ -475,7 +487,8 @@ export const zhCN = {
   envItemDefaultBranch: '默认分支 (init.defaultBranch)',
   envItemFonts: '推荐终端等宽字体',
   envQuickLoginPatLabel: 'GitHub 访问令牌 (PAT)',
-  envQuickLoginPatHint: '留空则仅保存账号；填写 PAT 将自动验证登录名、存入 Windows 凭据并启用 manager。',
+  envQuickLoginPatHint:
+    '留空则仅保存账号；填写 PAT 将自动验证登录名、存入 Windows 凭据并启用 manager。',
   envCreatePatLink: '前往 GitHub 生成 Token',
   envApplyGlobalSwitch: '同时设为全局 Git 身份 (user.name / user.email) 与默认账号',
   envQuickSetupSubmitHttps: '一键验证并完成配置',
@@ -694,7 +707,8 @@ export const zhCN = {
   modeSummaryStandard: '{theme} · 标准模式',
   bgThemeComboTitle: '背景 × 主题自由组合',
   currentComboPrefix: '当前组合：',
-  customPaletteBanner: '当前启用了自定义色板并覆盖了基础配色；点击下方「深色 / 浅色 / 护眼」将自动切回标准主题，且会保留你当前的背景底图。',
+  customPaletteBanner:
+    '当前启用了自定义色板并覆盖了基础配色；点击下方「深色 / 浅色 / 护眼」将自动切回标准主题，且会保留你当前的背景底图。',
   disableCustomPalette: '关闭自定义色板',
   baseThemeFieldLabel: '基础主题（保留当前背景，任意搭配）',
   themeSchemesHeading: '主题配色与质感方案',
@@ -715,7 +729,8 @@ export const zhCN = {
   bgUrlFieldLabel: '动态壁纸 URL',
   bgUrlApplyParse: '解析并应用',
   bgUrlNeedPost: '需帖子链接',
-  bgUrlHintDefault: '支持图片/GIF、视频直链、X/Twitter 帖子、Instagram/TikTok/YouTube/Vimeo/Bilibili 链接和可嵌入网页',
+  bgUrlHintDefault:
+    '支持图片/GIF、视频直链、X/Twitter 帖子、Instagram/TikTok/YouTube/Vimeo/Bilibili 链接和可嵌入网页',
   bgUrlHintTwitterPost: 'X/Twitter 帖子：会自动解析为帖子内的 GIF/视频；解析服务由第三方提供',
   bgUrlHintTwitterNeedPost: '这是 X/Twitter 页面；请使用具体帖子链接（包含 /status/...）',
   bgUrlHintVideo: '检测为视频直链，将静音循环播放',
@@ -798,7 +813,8 @@ export const zhCN = {
   terminalAppearanceTitle: '终端外观',
   terminalAppearanceResetTitle: '终端外观已恢复默认',
   terminalAppearanceResetDesc: '颜色重新跟随当前主题。',
-  terminalAppearanceNote: '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。',
+  terminalAppearanceNote:
+    '对所有终端会话全局生效。终端背景透明度独立可调，不跟随全局面板透明度或毛玻璃；顶部栏和标签栏保持不透明。',
   terminalFontFamily: '字体',
   terminalFontSize: '全局字号',
   terminalLineHeight: '行高',
@@ -879,7 +895,8 @@ export const zhCN = {
   conflictDialogTitle: '左右对比冲突解决视窗',
   conflictPendingFilesCount: '待解决 {count} 个文件',
   conflictAllFilesResolved: '所有冲突文件已解决',
-  conflictDialogDefaultDesc: '左侧为当前分支 (Ours)，右侧为传入分支 (Theirs)，选择保留方案后保存并暂存即可继续提交。',
+  conflictDialogDefaultDesc:
+    '左侧为当前分支 (Ours)，右侧为传入分支 (Theirs)，选择保留方案后保存并暂存即可继续提交。',
   abortCherryPickBtn: '中止 Cherry-pick',
   abortMergeBtn: '中止合并',
   conflictFilesSidebarHeader: '冲突文件 ({count} 未解决)',
@@ -915,7 +932,8 @@ export const zhCN = {
   theirsFirstShort: '传入优先',
   mergedResultEditorHeader: '最终合并结果（非对比视图，点击展开手动微调）',
   manuallyEditedBadge: '已手动编辑',
-  remainingMarkersWarning: '仍包含未解决的冲突标记，请完成选择或手动删除 <<<<<<< / ======= / >>>>>>>',
+  remainingMarkersWarning:
+    '仍包含未解决的冲突标记，请完成选择或手动删除 <<<<<<< / ======= / >>>>>>>',
   noMarkersReady: '无冲突标记，可保存',
 
   conflictCompareOpenedDesc: '已开启左右对比冲突处理视窗',
@@ -1023,8 +1041,10 @@ export const zhCN = {
   agentHubTitle: 'Agent 工作台',
   agentHubDesc: '选 Agent、下指令、看结果；安装登录与多步编排收在旁边',
   extensionsTitle: 'Agent 扩展与 ACP 调度',
-  extensionsSubtitle: '按需检测、终端安装并由用户独立登录各 AI 工具，确认后通过标准 ACP 协议在后台调度并弹窗通知。',
-  extComplianceBanner: '防封号与权限声明：所有扩展默认关闭且不读取任何客户端凭据；安装与登录均在内置终端透明执行，是否启用及监听完全由你控制。',
+  extensionsSubtitle:
+    '按需检测、终端安装并由用户独立登录各 AI 工具，确认后通过标准 ACP 协议在后台调度并弹窗通知。',
+  extComplianceBanner:
+    '防封号与权限声明：所有扩展默认关闭且不读取任何客户端凭据；安装与登录均在内置终端透明执行，是否启用及监听完全由你控制。',
   extDetectAllBtn: '一键检测',
   extDetectingBtn: '检测中…',
   extAddCustomBtn: '添加自定义 ACP',
@@ -1080,7 +1100,8 @@ export const zhCN = {
   extDescLabel: '说明（可选）',
   agentDispatchBtn: '@Agent 调度',
   agentDispatchTitle: '@Agent 后台任务调度',
-  agentDispatchDesc: '输入 @别名 与指令，无需跳转终端；任务将在后台通过标准 ACP 协议运行，完成后弹窗通知。',
+  agentDispatchDesc:
+    '输入 @别名 与指令，无需跳转终端；任务将在后台通过标准 ACP 协议运行，完成后弹窗通知。',
   agentDispatchPlaceholder: '例如：@opencode 检查当前仓库架构并列出主要模块',
   agentDispatchSendBtn: '后台执行',
   agentNoEnabledExt: '暂无已启用的扩展，请先前往「扩展插件」检测、登录并开启至少一个工具。',
@@ -1131,24 +1152,29 @@ export const zhCN = {
   terminalAgentThoughtStream: '思考链',
   terminalAgentThoughtCollapsed: '思考链已折叠 · {chars} 字 · 输入 /think 展开',
   terminalAgentThoughtEmpty: '（没有思考链）',
-  terminalAgentFollowUpHint: '拖入或粘贴图片/音视频后回车即发送 · 直接输入继续追问 · /session 切换会话 · /exit Shell',
+  terminalAgentFollowUpHint:
+    '拖入或粘贴图片/音视频后回车即发送 · 直接输入继续追问 · /session 切换会话 · /exit Shell',
   terminalAgentFollowUpExit: '已返回 Shell',
   terminalAgentFollowUpFailed: '追问失败，任务可能已失效',
-  terminalAgentFollowUpHelp: '直接输入继续追问 · 拖入或粘贴媒体后回车即发送 · /attachments 查看 · /detach 清空 · /compact 压缩上下文 · /session 切换会话 · /fusion 混合调度 · /models 切换模型 · /docs 命令参考 · /exit Shell',
+  terminalAgentFollowUpHelp:
+    '直接输入继续追问 · 拖入或粘贴媒体后回车即发送 · /attachments 查看 · /detach 清空 · /compact 压缩上下文 · /session 切换会话 · /fusion 混合调度 · /models 切换模型 · /docs 命令参考 · /exit Shell',
   terminalAgentFollowUpUnknownCommand: '未知命令：{command}（可用 /think 或 /exit）',
   terminalAgentAttachAdded: '已添加附件（{count}）：{files}',
   terminalAgentAttachNone: '未选择附件',
   terminalAgentAttachEmpty: '待发送附件为空',
   terminalAgentAttachCleared: '已清空待发送附件',
   terminalAgentAttachList: '待发送附件（{count}）：{files}',
-  terminalAgentCompactAuto: '上下文自动压缩：折叠 {folded} 轮（累计 {total} 轮），摘要约 {tokens} tokens',
-  terminalAgentCompactManual: '上下文已压缩：折叠 {folded} 轮（累计 {total} 轮），摘要约 {tokens} tokens',
+  terminalAgentCompactAuto:
+    '上下文自动压缩：折叠 {folded} 轮（累计 {total} 轮），摘要约 {tokens} tokens',
+  terminalAgentCompactManual:
+    '上下文已压缩：折叠 {folded} 轮（累计 {total} 轮），摘要约 {tokens} tokens',
   terminalAgentCompactNothing: '最近轮次已保留，暂无可折叠的更早对话',
   terminalAgentCompactEmpty: '当前会话还没有可压缩的对话内容',
   terminalAgentCompactCleared: '已清除当前会话的压缩摘要，下次追问将使用最近轮次',
   terminalAgentCompactNoSession: '当前没有活动会话，先用 @别名 启动任务或 /session 选择会话',
   terminalAgentSessionTitle: '最近会话',
-  terminalAgentSessionHint: '/session <序号> 切换 · /session <序号> @别名 换 ACP · /session new 新建 · /session clear 清空',
+  terminalAgentSessionHint:
+    '/session <序号> 切换 · /session <序号> @别名 换 ACP · /session new 新建 · /session clear 清空',
   terminalAgentSessionCleared: '已清除 {count} 条历史会话（运行中的任务保留）',
   terminalAgentSessionHandoff: '会话 @{from} → @{to} · 将共享 {chars} 字上下文',
   terminalAgentSessionHandoffHint: '下一条指令会携带该会话上下文交给 @{alias}',
@@ -1162,11 +1188,13 @@ export const zhCN = {
   terminalFusionCompleted: 'Fusion 完成',
   terminalFusionFailed: 'Fusion 失败',
   terminalFusionCancelled: 'Fusion 已取消',
-  terminalFusionPromptHint: '直接输入下一个目标 · 拖入或粘贴媒体后回车即发送 · /fusion 切换档位 · /exit 返回 Shell',
+  terminalFusionPromptHint:
+    '直接输入下一个目标 · 拖入或粘贴媒体后回车即发送 · /fusion 切换档位 · /exit 返回 Shell',
   terminalFusionUsage: '用法：/fusion [lite|standard|heavy] <目标>',
   terminalFusionPreparing: 'Fusion 准备中：读取模型配置…',
   terminalFusionNeedsTwo: 'Fusion 需要至少两个已启用 ACP（一个 brain + 至少一个 worker）',
-  terminalFusionCannotHandoff: 'Fusion 会话不能直接交给单个 ACP；请直接输入目标，或 /session new @别名 新建普通会话',
+  terminalFusionCannotHandoff:
+    'Fusion 会话不能直接交给单个 ACP；请直接输入目标，或 /session new @别名 新建普通会话',
   terminalConfigModelUsage: '/models [@别名] [序号|名称] · 查看或切换模型',
   terminalConfigEffortUsage: '/effort [@别名] [序号|档位] · 查看或切换思考强度',
   terminalConfigKindModel: '模型',

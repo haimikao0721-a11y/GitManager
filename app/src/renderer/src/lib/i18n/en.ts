@@ -7,9 +7,16 @@ export const en: Messages = {
   welcomeDesc: 'Terminal, Git workspace and multiple ACP agents share one window.',
   welcomeDataDirTitle: 'Data folder',
   welcomeTerminalTitle: 'Terminal',
-  welcomeTerminalDesc: 'Tabs and splits are restored automatically; search, links, WSL/Git Bash and agent dispatch are built in.',
+  welcomeTerminalDesc:
+    'Tabs and splits are restored automatically; search, links, WSL/Git Bash and agent dispatch are built in.',
   welcomeAgentTitle: 'Agent execution',
-  welcomeAgentDesc: 'Choose Collaborate/Auto/Unattended under the composer. Auto takes over safe permissions but still asks for destructive actions.',
+  welcomeAgentDesc:
+    'Choose Collaborate/Auto/Unattended under the composer. Auto takes over safe permissions but still asks for destructive actions.',
+  welcomeAutonomyTitle: 'Execution style',
+  welcomeAutonomyDesc:
+    'Auto is the default: safe permissions are taken over automatically, while destructive actions still ask. Confirm the default for this installation.',
+  welcomeUseCollaborate: 'Use Collaborate',
+  welcomeKeepAuto: 'Keep Auto',
   welcomeStart: 'Get started',
   booting: 'Starting up',
   bootErrorTitle: 'Failed to start core',
@@ -182,7 +189,8 @@ export const en: Messages = {
   inspectorTabChanges: 'Changes',
   inspectorTabTree: 'Files',
   noCommitSelected: 'No commit selected',
-  noCommitSelectedDesc: 'Click a commit on the left to inspect its metadata, file changes, and tree.',
+  noCommitSelectedDesc:
+    'Click a commit on the left to inspect its metadata, file changes, and tree.',
   workingOverview: 'Working Tree Overview',
   filesPending: '{count} pending',
   clean: 'Clean',
@@ -226,7 +234,8 @@ export const en: Messages = {
   noRepoSelectedDesc: 'Scan or select a repository on the Repositories page first.',
   viewScanProgress: 'View scan progress',
   selectRepoBtn: 'Select Repository',
-  localIdentityTitle: 'Local Git identity: {name} <{email}>\nOnly updates this repository without changing your global default account',
+  localIdentityTitle:
+    'Local Git identity: {name} <{email}>\nOnly updates this repository without changing your global default account',
   localIdentityDefaultTitle: 'Switch local Git identity and remote protocol for this repository',
   localIdentityAria: 'Switch repository Git identity',
   noAccountConfigured: 'No accounts configured',
@@ -290,10 +299,14 @@ export const en: Messages = {
   secondsUnit: '{count}s',
   activeGitLabel: 'Active git processes',
   procsCountUnit: '{count}',
-  lockDirNotWritable: 'Lock file does not exist, yet Git could not create it. Check read-only attributes, permissions, or security software.',
-  lockHeldMsg: 'Another Git process still holds the lock. Wait for tools like Cursor or PyCharm to finish before retrying.',
-  lockSafeClearMsg: 'No active Git process holds this lock. You can safely move it to `.git/index.lock.stale-*` and retry.',
-  lockReadonlyMsg: 'Cannot write inside .git directory. Check read-only flags, ACL permissions, or antivirus locks.',
+  lockDirNotWritable:
+    'Lock file does not exist, yet Git could not create it. Check read-only attributes, permissions, or security software.',
+  lockHeldMsg:
+    'Another Git process still holds the lock. Wait for tools like Cursor or PyCharm to finish before retrying.',
+  lockSafeClearMsg:
+    'No active Git process holds this lock. You can safely move it to `.git/index.lock.stale-*` and retry.',
+  lockReadonlyMsg:
+    'Cannot write inside .git directory. Check read-only flags, ACL permissions, or antivirus locks.',
   win32ErrorSuffix: ' (Win32 error {code})',
   stashDiffTitle: 'Stash · stash@{index}',
   stashDiffDesc: 'Inspect changes saved in this stash.',
@@ -433,16 +446,20 @@ export const en: Messages = {
   copyPublicKey: 'Copy Public Key',
   privateKeysCount: '{count} private keys',
   localResetSection: 'Local Reset',
-  localResetDesc: 'Clear global Git identity, GitHub credentials, and global Git proxy (backups are saved first).',
+  localResetDesc:
+    'Clear global Git identity, GitHub credentials, and global Git proxy (backups are saved first).',
   clearBindingTitle: 'Clear Local Git Binding',
-  clearBindingDesc: 'This will remove GitHub credentials, GitHub lines in .git-credentials, global user.name/user.email, and Git proxy.',
+  clearBindingDesc:
+    'This will remove GitHub credentials, GitHub lines in .git-credentials, global user.name/user.email, and Git proxy.',
   clearAllConfirm: 'Clear All',
   clearBindingBtn: 'Clear Local Binding',
   envInfoSection: 'Environment',
   envWizardBtn: 'Env & Quick Setup',
   envRecheckBtn: 'Recheck',
-  envBannerMissingGit: 'Git is not detected on this PC. Installing Git is required for repository operations.',
-  envBannerNoAccount: 'No Git / GitHub account configured yet. Use the wizard to set up in one click.',
+  envBannerMissingGit:
+    'Git is not detected on this PC. Installing Git is required for repository operations.',
+  envBannerNoAccount:
+    'No Git / GitHub account configured yet. Use the wizard to set up in one click.',
   envQuickInstallGitBtn: 'Install Git in Terminal',
   envOpenWizardBtn: 'Quick Setup Wizard',
   envWizardTitle: 'Environment & One-Click Setup',
@@ -475,7 +492,8 @@ export const en: Messages = {
   envItemDefaultBranch: 'Default Branch (init.defaultBranch)',
   envItemFonts: 'Recommended Terminal Fonts',
   envQuickLoginPatLabel: 'GitHub Personal Access Token (PAT)',
-  envQuickLoginPatHint: 'Leave blank to save profile only; with a PAT it verifies login, saves Windows credential, and sets manager.',
+  envQuickLoginPatHint:
+    'Leave blank to save profile only; with a PAT it verifies login, saves Windows credential, and sets manager.',
   envCreatePatLink: 'Create Token on GitHub',
   envApplyGlobalSwitch: 'Also apply global user.name / user.email and set as default account',
   envQuickSetupSubmitHttps: 'Verify & Complete Setup',
@@ -526,7 +544,8 @@ export const en: Messages = {
   terminalStartFailed: 'Failed to create terminal',
   terminalLimitReached: 'Terminal limit reached for this repository ({count})',
   terminalPageTitle: 'Terminal',
-  terminalPageDesc: 'Embedded terminals for this repo — run git, or type @opencode / @devin at line start to dispatch enabled Agents',
+  terminalPageDesc:
+    'Embedded terminals for this repo — run git, or type @opencode / @devin at line start to dispatch enabled Agents',
   terminalBackToWorkspace: 'Back to workspace',
   terminalEnterFullscreen: 'Fullscreen terminal (Ctrl+Shift+F)',
   terminalExitFullscreen: 'Exit fullscreen (Ctrl+Shift+F)',
@@ -542,9 +561,11 @@ export const en: Messages = {
   terminalResetDoneDesc: 'Display state cleared and repainted cleanly.',
   terminalDragHint: 'Drag onto another pane edge or center to rearrange',
   terminalEmptyTitle: 'No terminal for this repository yet',
-  terminalEmptyDesc: 'Create a terminal for git, or type @opencode fix something at line start to dispatch a logged-in Agent.',
+  terminalEmptyDesc:
+    'Create a terminal for git, or type @opencode fix something at line start to dispatch a logged-in Agent.',
   terminalNoRepoTitle: 'Select a repository first',
-  terminalNoRepoDesc: 'The terminal is created with the current repository as its working directory.',
+  terminalNoRepoDesc:
+    'The terminal is created with the current repository as its working directory.',
   terminalShell: 'Shell',
   terminalAutoShell: 'Auto',
   terminalExited: 'Exited',
@@ -681,7 +702,8 @@ export const en: Messages = {
   schemeSepiaName: 'Warm Paper',
   schemeSepiaDesc: 'Soft warm beige for eye comfort',
 
-  themePageDesc: 'Manage base themes, visual presets, dynamic backgrounds, glass translucency, and terminal styling with live preview.',
+  themePageDesc:
+    'Manage base themes, visual presets, dynamic backgrounds, glass translucency, and terminal styling with live preview.',
   systemSettingsBtn: 'System Settings',
   resetDefaultThemeBtn: 'Reset Theme',
   bgNoImage: 'No background',
@@ -694,7 +716,8 @@ export const en: Messages = {
   modeSummaryStandard: '{theme} · Standard',
   bgThemeComboTitle: 'Background × Theme Mix',
   currentComboPrefix: 'Current: ',
-  customPaletteBanner: 'Custom palette is overriding base colors. Clicking Dark / Light / Sepia below reverts to the standard theme while keeping your current background.',
+  customPaletteBanner:
+    'Custom palette is overriding base colors. Clicking Dark / Light / Sepia below reverts to the standard theme while keeping your current background.',
   disableCustomPalette: 'Disable Custom Palette',
   baseThemeFieldLabel: 'Base Theme (keeps current background)',
   themeSchemesHeading: 'Theme & Surface Presets',
@@ -711,21 +734,27 @@ export const en: Messages = {
   uploadMedia: 'Upload Media',
   clearBgBtn: 'Clear Background',
   bgDropzoneActive: 'Using custom background: {source} (drop an image or video to replace)',
-  bgDropzoneIdle: 'Drop an image, GIF, or MP4 / WebM video here, or paste a dynamic wallpaper URL below',
+  bgDropzoneIdle:
+    'Drop an image, GIF, or MP4 / WebM video here, or paste a dynamic wallpaper URL below',
   bgUrlFieldLabel: 'Dynamic Wallpaper URL',
   bgUrlApplyParse: 'Resolve & Apply',
   bgUrlNeedPost: 'Post URL required',
-  bgUrlHintDefault: 'Supports image/GIF, direct video URLs, X/Twitter posts, Instagram/TikTok/YouTube/Vimeo/Bilibili links, and embeddable pages',
-  bgUrlHintTwitterPost: 'X/Twitter post: automatically resolves GIF/video inside the post via a third-party resolver',
-  bgUrlHintTwitterNeedPost: 'This is an X/Twitter page; please use a specific post URL containing /status/...',
+  bgUrlHintDefault:
+    'Supports image/GIF, direct video URLs, X/Twitter posts, Instagram/TikTok/YouTube/Vimeo/Bilibili links, and embeddable pages',
+  bgUrlHintTwitterPost:
+    'X/Twitter post: automatically resolves GIF/video inside the post via a third-party resolver',
+  bgUrlHintTwitterNeedPost:
+    'This is an X/Twitter page; please use a specific post URL containing /status/...',
   bgUrlHintVideo: 'Detected direct video URL; will loop muted',
   bgUrlHintImage: 'Detected direct image/GIF URL',
-  bgUrlHintEmbed: 'Detected {provider} link; will use embedded player (some content may require sign-in)',
+  bgUrlHintEmbed:
+    'Detected {provider} link; will use embedded player (some content may require sign-in)',
   bgUrlHintIframe: 'Detected web wallpaper; the target site must allow iframe embedding to render',
   builtinBgPresets: 'Built-in Backgrounds',
   bgFitModeLabel: 'Background Fit',
   bgSizePosLabel: 'Size & Position',
-  bgSizePosHint: 'In Cover / Stretch mode, shifting position auto-scales slightly to prevent edge gaps.',
+  bgSizePosHint:
+    'In Cover / Stretch mode, shifting position auto-scales slightly to prevent edge gaps.',
   bgScaleLabel: 'Scale',
   bgPosXLabel: 'Horizontal Position',
   bgPosYLabel: 'Vertical Position',
@@ -736,7 +765,8 @@ export const en: Messages = {
   panelBlurLabel: 'Glass Blur',
   needBgHint: 'Requires background',
   bgAudioTitle: 'Background Audio',
-  bgAudioDesc: 'Applies only to local/remote video backgrounds; embedded web players manage their own audio.',
+  bgAudioDesc:
+    'Applies only to local/remote video backgrounds; embedded web players manage their own audio.',
   bgVolumeLabel: 'Volume',
   panelOpacityQuickLabel: 'Quick panel opacity:',
   opacityPresetUltra: 'Ultra 20%',
@@ -754,7 +784,8 @@ export const en: Messages = {
   resetToDefault: 'Reset to default',
   resetShort: 'Reset',
   customFullPaletteTitle: 'Custom Full Surface Palette',
-  customFullPaletteDesc: 'Override window background, panel surface, text, and border colors with derived hover and muted shades.',
+  customFullPaletteDesc:
+    'Override window background, panel surface, text, and border colors with derived hover and muted shades.',
   windowBgColorLabel: 'Window Background',
   panelBgColorLabel: 'Card / Panel Surface',
   mainTextColorLabel: 'Primary Text',
@@ -767,7 +798,8 @@ export const en: Messages = {
   previewIdentityMatch: 'Matched',
   previewJustNow: 'Just now',
   previewDialogTitle: 'Confirm Account Switch',
-  previewDialogDesc: 'Verify solid modal backdrop, input contrast, and status badges under the current theme.',
+  previewDialogDesc:
+    'Verify solid modal backdrop, input contrast, and status badges under the current theme.',
   previewDangerBadge: 'Warning',
   previewDetailsTitle: 'Details',
   previewCommitItem: 'Commit 3abd',
@@ -798,7 +830,8 @@ export const en: Messages = {
   terminalAppearanceTitle: 'Terminal Appearance',
   terminalAppearanceResetTitle: 'Terminal appearance reset',
   terminalAppearanceResetDesc: 'Colors follow the current theme again.',
-  terminalAppearanceNote: 'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.',
+  terminalAppearanceNote:
+    'Global for every terminal session. Terminal background opacity is independent from global panel opacity and glass blur; the header and tab bar stay opaque.',
   terminalFontFamily: 'Font family',
   terminalFontSize: 'Global size',
   terminalLineHeight: 'Line height',
@@ -832,7 +865,8 @@ export const en: Messages = {
   terminalBgUploadFailed: 'Failed to upload terminal background',
   terminalBgSectionTitle: 'Terminal background image',
   terminalBgNone: 'No custom image',
-  terminalBgHint: 'The image sits under the terminal surface. Lower Terminal opacity to reveal it; 0% is fully transparent.',
+  terminalBgHint:
+    'The image sits under the terminal surface. Lower Terminal opacity to reveal it; 0% is fully transparent.',
   terminalBgUploadBtn: 'Upload image',
   terminalBgFormatsHint: 'PNG, JPG, WebP, GIF, BMP, AVIF or SVG · up to 25 MB',
 
@@ -861,7 +895,8 @@ export const en: Messages = {
   openConflictCompareTooltip: 'Open side-by-side conflict resolver',
   sideBySideShort: 'Compare',
   inspectorConflictTitle: 'Use Side-by-Side Resolver for Conflicts',
-  inspectorConflictDesc: 'Click a conflicted file to open the side-by-side conflict resolver, then save and stage the result.',
+  inspectorConflictDesc:
+    'Click a conflicted file to open the side-by-side conflict resolver, then save and stage the result.',
   openSideBySideBtn: 'Open Side-by-Side',
 
   conflictOursFallback: 'Current Branch (Ours)',
@@ -879,7 +914,8 @@ export const en: Messages = {
   conflictDialogTitle: 'Side-by-Side Conflict Resolver',
   conflictPendingFilesCount: '{count} files remaining',
   conflictAllFilesResolved: 'All conflicts resolved',
-  conflictDialogDefaultDesc: 'Left is current branch (Ours), right is incoming branch (Theirs). Pick a resolution, save, and stage to continue.',
+  conflictDialogDefaultDesc:
+    'Left is current branch (Ours), right is incoming branch (Theirs). Pick a resolution, save, and stage to continue.',
   abortCherryPickBtn: 'Abort Cherry-pick',
   abortMergeBtn: 'Abort Merge',
   conflictFilesSidebarHeader: 'Conflicted Files ({count} left)',
@@ -896,11 +932,13 @@ export const en: Messages = {
   saveConflictReadyTooltip: 'Ctrl+S to save and stage',
   saveAndMarkResolvedBtn: 'Save & Mark Resolved',
   binaryConflictTitle: 'Binary file conflict cannot be compared line by line',
-  binaryConflictDesc: 'Choose whether to keep the current branch version or use the incoming version:',
+  binaryConflictDesc:
+    'Choose whether to keep the current branch version or use the incoming version:',
   keepOursBtn: 'Keep Current (Ours)',
   takeTheirsBtn: 'Accept Incoming (Theirs)',
   fileMarkedResolvedTitle: 'This file is marked resolved and staged',
-  fileMarkedResolvedDesc: 'To pick a different version, click "Undo and choose again" above to restore conflict state.',
+  fileMarkedResolvedDesc:
+    'To pick a different version, click "Undo and choose again" above to restore conflict state.',
   currentColumnWithBranch: 'Current (Ours · {branch})',
   currentColumnDefault: 'Current (Ours)',
   acceptOursBtn: 'Accept Ours',
@@ -915,7 +953,8 @@ export const en: Messages = {
   theirsFirstShort: 'Theirs First',
   mergedResultEditorHeader: 'Merged output (click to expand and edit manually)',
   manuallyEditedBadge: 'Manually edited',
-  remainingMarkersWarning: 'Unresolved conflict markers remain; select a choice or remove <<<<<<< / ======= / >>>>>>> manually',
+  remainingMarkersWarning:
+    'Unresolved conflict markers remain; select a choice or remove <<<<<<< / ======= / >>>>>>> manually',
   noMarkersReady: 'No conflict markers, ready to save',
 
   conflictCompareOpenedDesc: 'Side-by-side conflict resolver opened',
@@ -960,7 +999,8 @@ export const en: Messages = {
   quickModeSafeDesc: 'Highlights Worktree + safe local staging before push',
   quickModeFast: 'Fast Mode',
   quickModeFastDesc: 'Highlights Worktree + one-click Commit & Push',
-  workflowPresetHint: 'Tailors new branch prefixes, worktree folder, and top bar actions per identity',
+  workflowPresetHint:
+    'Tailors new branch prefixes, worktree folder, and top bar actions per identity',
 
   // Worktrees & Quick Actions
   tabWorktrees: 'Worktrees',
@@ -981,7 +1021,8 @@ export const en: Messages = {
   worktreePruned: 'Pruned stale worktree records',
   worktreeEmpty: 'Only main working tree active. Create an isolated worktree by identity above.',
   worktreeDialogTitle: 'New Identity Worktree',
-  worktreeDialogDesc: 'Create an isolated directory without disturbing your current working tree or index lock.',
+  worktreeDialogDesc:
+    'Create an isolated directory without disturbing your current working tree or index lock.',
   worktreeAccountLabel: 'Bind identity (applies email & folder preset)',
   worktreeBranchLabel: 'Branch name',
   worktreeBaseLabel: 'Base branch / ref (optional, defaults to HEAD)',
@@ -992,7 +1033,8 @@ export const en: Messages = {
   worktreeCreatedSuccess: 'Worktree created: {branch}',
   worktreeRemovedSuccess: 'Worktree removed',
   worktreeRemoveConfirmTitle: 'Remove Worktree?',
-  worktreeRemoveConfirmDesc: 'Remove linked worktree {path} from disk (repository history stays intact).',
+  worktreeRemoveConfirmDesc:
+    'Remove linked worktree {path} from disk (repository history stays intact).',
   worktreeDeleteBranchAfter: 'Also delete local branch {branch}',
   worktreeForceRemove: 'Force remove (discard uncommitted changes)',
   worktreeCannotRemoveMain: 'Main repository root cannot be removed as a linked worktree',
@@ -1021,10 +1063,13 @@ export const en: Messages = {
   navAdvanced: 'Advanced',
   navUsage: 'Usage & Quota',
   agentHubTitle: 'Agent Workbench',
-  agentHubDesc: 'Pick an agent, send a task, watch results. Setup and multi-step plans stay on the side',
+  agentHubDesc:
+    'Pick an agent, send a task, watch results. Setup and multi-step plans stay on the side',
   extensionsTitle: 'Agent Extensions & ACP',
-  extensionsSubtitle: 'Detect tools on demand, install cleanly via terminal, log in independently, and run background ACP tasks with completion notifications.',
-  extComplianceBanner: 'Anti-ban & Safety: All extensions are disabled by default with zero credential scraping. Installs and logins run transparently in your terminal under your explicit control.',
+  extensionsSubtitle:
+    'Detect tools on demand, install cleanly via terminal, log in independently, and run background ACP tasks with completion notifications.',
+  extComplianceBanner:
+    'Anti-ban & Safety: All extensions are disabled by default with zero credential scraping. Installs and logins run transparently in your terminal under your explicit control.',
   extDetectAllBtn: 'Detect All',
   extDetectingBtn: 'Detecting…',
   extAddCustomBtn: 'Add Custom ACP',
@@ -1080,14 +1125,18 @@ export const en: Messages = {
   extDescLabel: 'Description (optional)',
   agentDispatchBtn: '@Agent',
   agentDispatchTitle: 'Background @Agent Dispatcher',
-  agentDispatchDesc: 'Type @alias and an instruction. Runs in the background over standard ACP stdio and pops a notification when done.',
+  agentDispatchDesc:
+    'Type @alias and an instruction. Runs in the background over standard ACP stdio and pops a notification when done.',
   agentDispatchPlaceholder: 'e.g. @opencode summarize this repository structure',
   agentDispatchSendBtn: 'Run in Background',
-  agentNoEnabledExt: 'No extensions enabled yet. Open Extensions to install, log in, and enable one first.',
+  agentNoEnabledExt:
+    'No extensions enabled yet. Open Extensions to install, log in, and enable one first.',
   agentGoExtensionsBtn: 'Open Extensions',
   agentTasksDrawerTitle: 'Background Agent Tasks',
-  agentTasksEmpty: 'No background tasks yet. Press Ctrl+J in Workspace for in-place chat, or open the workbench.',
-  agentTaskInterruptedNotice: 'The app closed before the task finished, so it was marked as interrupted.',
+  agentTasksEmpty:
+    'No background tasks yet. Press Ctrl+J in Workspace for in-place chat, or open the workbench.',
+  agentTaskInterruptedNotice:
+    'The app closed before the task finished, so it was marked as interrupted.',
   agentTaskStartedToast: 'Background task started: @{alias}',
   agentTaskNotFound: 'Task not found',
   agentTaskBusy: 'The task is still running; wait for it to finish before following up',
@@ -1105,7 +1154,8 @@ export const en: Messages = {
   agentAutonomyUnattended: 'Unattended',
   agentAutonomyCollaborateHint: 'Ask when needed, no auto-continue',
   agentAutonomyAutoHint: 'Auto-approve (destructive actions still ask), up to 2 auto-continues',
-  agentAutonomyUnattendedHint: 'Auto-approve (destructive actions still ask), up to 4 auto-continues',
+  agentAutonomyUnattendedHint:
+    'Auto-approve (destructive actions still ask), up to 4 auto-continues',
   agentAutoContinueBadge: 'Auto-continued ×{count}',
   agentOpenDiffBtn: 'Open Workspace',
   agentAttachFileLabel: 'Include selected file context',
@@ -1133,24 +1183,30 @@ export const en: Messages = {
   terminalAgentThoughtStream: 'Reasoning',
   terminalAgentThoughtCollapsed: 'Reasoning collapsed · {chars} chars · type /think to expand',
   terminalAgentThoughtEmpty: '(no reasoning available)',
-  terminalAgentFollowUpHint: 'Drop or paste images/media, then Enter to send · type to continue · /session switch · /exit shell',
+  terminalAgentFollowUpHint:
+    'Drop or paste images/media, then Enter to send · type to continue · /session switch · /exit shell',
   terminalAgentFollowUpExit: 'Back to shell',
   terminalAgentFollowUpFailed: 'Follow-up failed; the task may no longer exist',
-  terminalAgentFollowUpHelp: 'Type to continue · drop or paste media, Enter sends it · /attachments list · /detach clear · /compact compress · /session switch · /fusion mix ACPs · /models switch model · /docs command reference · /exit shell',
+  terminalAgentFollowUpHelp:
+    'Type to continue · drop or paste media, Enter sends it · /attachments list · /detach clear · /compact compress · /session switch · /fusion mix ACPs · /models switch model · /docs command reference · /exit shell',
   terminalAgentFollowUpUnknownCommand: 'Unknown command: {command} (use /think or /exit)',
   terminalAgentAttachAdded: 'Added {count} attachment(s): {files}',
   terminalAgentAttachNone: 'No attachments selected',
   terminalAgentAttachEmpty: 'No pending attachments',
   terminalAgentAttachCleared: 'Pending attachments cleared',
   terminalAgentAttachList: 'Pending attachments ({count}): {files}',
-  terminalAgentCompactAuto: 'Context auto-compacted: folded {folded} turns ({total} total), summary ~{tokens} tokens',
-  terminalAgentCompactManual: 'Context compacted: folded {folded} turns ({total} total), summary ~{tokens} tokens',
+  terminalAgentCompactAuto:
+    'Context auto-compacted: folded {folded} turns ({total} total), summary ~{tokens} tokens',
+  terminalAgentCompactManual:
+    'Context compacted: folded {folded} turns ({total} total), summary ~{tokens} tokens',
   terminalAgentCompactNothing: 'Recent turns are kept; nothing older to fold',
   terminalAgentCompactEmpty: 'This session has no conversation to compact yet',
-  terminalAgentCompactCleared: 'Cleared this session compaction summary; the next follow-up uses the recent turns',
+  terminalAgentCompactCleared:
+    'Cleared this session compaction summary; the next follow-up uses the recent turns',
   terminalAgentCompactNoSession: 'No active session; start with @alias or pick one with /session',
   terminalAgentSessionTitle: 'Recent sessions',
-  terminalAgentSessionHint: '/session <number> switch · /session <number> @alias move to ACP · /session new · /session clear',
+  terminalAgentSessionHint:
+    '/session <number> switch · /session <number> @alias move to ACP · /session new · /session clear',
   terminalAgentSessionCleared: 'Cleared {count} historical sessions (running tasks kept)',
   terminalAgentSessionHandoff: 'Session @{from} → @{to} · sharing {chars} chars of context',
   terminalAgentSessionHandoffHint: 'The next instruction carries this context into @{alias}',
@@ -1164,11 +1220,13 @@ export const en: Messages = {
   terminalFusionCompleted: 'Fusion completed',
   terminalFusionFailed: 'Fusion failed',
   terminalFusionCancelled: 'Fusion cancelled',
-  terminalFusionPromptHint: 'Type the next goal · drop or paste media, Enter sends it · /fusion change level · /exit shell',
+  terminalFusionPromptHint:
+    'Type the next goal · drop or paste media, Enter sends it · /fusion change level · /exit shell',
   terminalFusionUsage: 'Usage: /fusion [lite|standard|heavy] <goal>',
   terminalFusionPreparing: 'Fusion preparing: loading model configs…',
   terminalFusionNeedsTwo: 'Fusion needs at least two enabled ACPs (one brain + one worker)',
-  terminalFusionCannotHandoff: 'A Fusion session cannot be handed to a single ACP; type the next goal, or /session new @alias for a normal session',
+  terminalFusionCannotHandoff:
+    'A Fusion session cannot be handed to a single ACP; type the next goal, or /session new @alias for a normal session',
   terminalConfigModelUsage: '/models [@alias] [index|name] · view or switch model',
   terminalConfigEffortUsage: '/effort [@alias] [index|level] · view or switch thinking effort',
   terminalConfigKindModel: 'model',
@@ -1193,18 +1251,23 @@ export const en: Messages = {
   terminalAgentStatusCancelled: 'Cancelled',
   terminalAgentNoOutput: '(no text output)',
   terminalAgentPermissionOptions: 'Options: {options}',
-  terminalAgentPermissionHint: 'Reply /approve [number] to allow · /auto auto-takeover · /deny cancel',
+  terminalAgentPermissionHint:
+    'Reply /approve [number] to allow · /auto auto-takeover · /deny cancel',
   terminalAgentPermissionApproved: 'Permission approved: {option}',
-  terminalAgentPermissionAuto: 'Auto-takeover enabled; future permission requests will be approved automatically',
+  terminalAgentPermissionAuto:
+    'Auto-takeover enabled; future permission requests will be approved automatically',
   terminalAgentPermissionDenied: 'Permission request cancelled',
   terminalAgentPermissionNotFound: 'No pending permission request',
   terminalAgentPermissionBadOption: 'Permission option not found: {index}',
   terminalAgentStreamEnded: 'Task finished',
   terminalAgentNeedPrompt: 'Write @{alias} plus an instruction, e.g. @{alias} update the README',
   terminalAgentNeedPromptShort: 'Enter an instruction for @{alias} (/exit to cancel)',
-  terminalAgentDisabled: '@{alias} is not enabled — turn it on (and log in) under Setup, then retry',
-  terminalAgentUnknown: 'Lines starting with @ are handled by Agent dispatch, not PowerShell (avoids splat errors)',
-  terminalAgentHint: 'At line start, @alias + instruction dispatches an enabled Agent without launching its CLI first',
+  terminalAgentDisabled:
+    '@{alias} is not enabled — turn it on (and log in) under Setup, then retry',
+  terminalAgentUnknown:
+    'Lines starting with @ are handled by Agent dispatch, not PowerShell (avoids splat errors)',
+  terminalAgentHint:
+    'At line start, @alias + instruction dispatches an enabled Agent without launching its CLI first',
   terminalCopyFailed: 'Terminal copy failed: clipboard unavailable',
   terminalSearchPlaceholder: 'Search terminal output…',
   terminalSearchPrev: 'Previous match',

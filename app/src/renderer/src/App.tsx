@@ -1,5 +1,21 @@
-import { Component, Suspense, lazy, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
-import { AlertTriangle, Loader2, RefreshCw, Terminal as TerminalIcon, Wrench, X } from 'lucide-react'
+import {
+  Component,
+  Suspense,
+  lazy,
+  useEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode
+} from 'react'
+import {
+  AlertTriangle,
+  Loader2,
+  RefreshCw,
+  Terminal as TerminalIcon,
+  Wrench,
+  X
+} from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { applyLanguage, getStoredLanguage, tStatic, useI18n } from '@/lib/i18n'
 import { TitleBar } from '@/components/TitleBar'
@@ -134,6 +150,7 @@ export default function App() {
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
   const bootstrap = useAppStore((state) => state.bootstrap)
   const scanRepos = useAppStore((state) => state.scanRepos)
+  const setAgentAutonomy = useAppStore((state) => state.setAgentAutonomy)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const terminalTabsCount = useAppStore((state) => state.terminalTabs.length)
   const refreshRepo = useAppStore((state) => state.refreshRepo)
@@ -203,9 +220,12 @@ export default function App() {
     }
     const timer = window.setTimeout(() => {
       if (typeof win.requestIdleCallback === 'function') {
-        win.requestIdleCallback(() => {
-          void scanRepos(undefined, { silent: true })
-        }, { timeout: 1500 })
+        win.requestIdleCallback(
+          () => {
+            void scanRepos(undefined, { silent: true })
+          },
+          { timeout: 1500 }
+        )
       } else {
         void scanRepos(undefined, { silent: true })
       }
@@ -301,8 +321,7 @@ export default function App() {
       selectedRepoPath,
       (event) => {
         if (disposed || event.path !== selectedRepoPath) return
-        const isGitOrHead =
-          event.kind === 'git' || event.kind === 'head' || event.headChanged
+        const isGitOrHead = event.kind === 'git' || event.kind === 'head' || event.headChanged
         scheduleRefresh(isGitOrHead ? 'bundle' : 'status')
       },
       () => {
@@ -451,8 +470,12 @@ export default function App() {
           <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--danger-soft)] text-[var(--danger)]">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <h1 className="text-base font-semibold text-[var(--text-strong)]">{t('bootErrorTitle')}</h1>
-          <p className="mt-1.5 whitespace-pre-wrap text-xs leading-5 text-[var(--muted)]">{bootError}</p>
+          <h1 className="text-base font-semibold text-[var(--text-strong)]">
+            {t('bootErrorTitle')}
+          </h1>
+          <p className="mt-1.5 whitespace-pre-wrap text-xs leading-5 text-[var(--muted)]">
+            {bootError}
+          </p>
           <Button variant="primary" className="mt-4" onClick={() => bootstrap()}>
             <RefreshCw className="h-3.5 w-3.5" /> {t('retry')}
           </Button>
@@ -461,7 +484,7 @@ export default function App() {
     )
   }
 
-  const Page = activePage === 'terminal' ? null : pages[activePage] ?? AccountsPage
+  const Page = activePage === 'terminal' ? null : (pages[activePage] ?? AccountsPage)
   const immersiveTerminal =
     activePage === 'terminal' && terminalFullscreen && Boolean(selectedRepoPath)
   const selfScroll =
@@ -470,24 +493,22 @@ export default function App() {
     activePage === 'theme' ||
     activePage === 'agent'
   const hasBackground = Boolean(
-    config &&
-      resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
+    config && resolveBackgroundStyles(config.settings.theme, config.settings.appearance).active
   )
   const gitMissing = Boolean(envStatus && !envStatus.git.installed)
-  const configuredAccounts = (config?.accounts ?? []).filter(
-    (item) =>
-      Boolean(
-        item.githubUser.trim() ||
-          item.gitName.trim() ||
-          item.email.trim() ||
-          item.httpsUser.trim() ||
-          item.sshKey.trim()
-      )
+  const configuredAccounts = (config?.accounts ?? []).filter((item) =>
+    Boolean(
+      item.githubUser.trim() ||
+      item.gitName.trim() ||
+      item.email.trim() ||
+      item.httpsUser.trim() ||
+      item.sshKey.trim()
+    )
   )
   const needsAccountOnboarding = Boolean(
     envStatus &&
-      envStatus.git.installed &&
-      (configuredAccounts.length === 0 || !envStatus.summary.authReady)
+    envStatus.git.installed &&
+    (configuredAccounts.length === 0 || !envStatus.summary.authReady)
   )
   const showEnvBanner =
     !immersiveTerminal &&
@@ -619,17 +640,26 @@ export default function App() {
         title={t('welcomeTitle')}
         description={t('welcomeDesc')}
         footer={
-          <Button variant="primary" onClick={closeWelcome}>
-            {t('welcomeStart')}
-          </Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAgentAutonomy('collaborate')
+                closeWelcome()
+              }}
+            >
+              {t('welcomeUseCollaborate')}
+            </Button>
+            <Button variant="primary" onClick={closeWelcome}>
+              {t('welcomeKeepAuto')}
+            </Button>
+          </div>
         }
       >
         <div className="space-y-3 text-xs leading-5 text-[var(--muted)]">
           <div>
             <div className="font-medium text-[var(--text)]">{t('welcomeDataDirTitle')}</div>
-            <div className="code-font mt-0.5 break-all text-[11px]">
-              {system?.dataDir || '-'}
-            </div>
+            <div className="code-font mt-0.5 break-all text-[11px]">{system?.dataDir || '-'}</div>
           </div>
           <div>
             <div className="font-medium text-[var(--text)]">{t('welcomeTerminalTitle')}</div>
@@ -638,6 +668,10 @@ export default function App() {
           <div>
             <div className="font-medium text-[var(--text)]">{t('welcomeAgentTitle')}</div>
             <div className="mt-0.5">{t('welcomeAgentDesc')}</div>
+          </div>
+          <div>
+            <div className="font-medium text-[var(--text)]">{t('welcomeAutonomyTitle')}</div>
+            <div className="mt-0.5">{t('welcomeAutonomyDesc')}</div>
           </div>
         </div>
       </Dialog>
@@ -658,10 +692,7 @@ export default function App() {
 function BackgroundLayer() {
   const config = useAppStore((state) => state.config)
   if (!config) return null
-  const { active } = resolveBackgroundStyles(
-    config.settings.theme,
-    config.settings.appearance
-  )
+  const { active } = resolveBackgroundStyles(config.settings.theme, config.settings.appearance)
   if (!active) return null
   return (
     <div
@@ -681,7 +712,13 @@ function BootScreen() {
     <div className="flex h-full items-center justify-center bg-[var(--bg)]">
       <div className="flex flex-col items-center">
         <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-fg)]">
-          <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="1.9">
+          <svg
+            viewBox="0 0 24 24"
+            className="h-6 w-6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+          >
             <circle cx="7" cy="6" r="2.2" fill="currentColor" stroke="none" />
             <circle cx="17" cy="12" r="2.2" fill="currentColor" stroke="none" />
             <circle cx="7" cy="18" r="2.2" fill="currentColor" stroke="none" />
