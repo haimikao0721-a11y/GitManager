@@ -141,6 +141,9 @@ export function TerminalPage({ active }: { active: boolean }) {
   const cleanupDone = useRef(false)
   const layoutRef = useRef<HTMLDivElement | null>(null)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
+  const [chromeRevealed, setChromeRevealed] = useState(false)
+  const chromeHoverRef = useRef(false)
+  const chromeFocusRef = useRef(false)
 
   const terminalChrome = useMemo(
     () =>
@@ -275,6 +278,26 @@ export function TerminalPage({ active }: { active: boolean }) {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [active, terminalFullscreen, toggleTerminalFullscreen])
 
+  useEffect(() => {
+    if (!terminalFullscreen) {
+      setChromeRevealed(false)
+      chromeHoverRef.current = false
+      chromeFocusRef.current = false
+      return
+    }
+    setChromeRevealed(true)
+    const timer = window.setTimeout(() => {
+      if (!chromeHoverRef.current && !chromeFocusRef.current) setChromeRevealed(false)
+    }, 1600)
+    return () => window.clearTimeout(timer)
+  }, [terminalFullscreen])
+
+  const scheduleChromeHide = () => {
+    window.setTimeout(() => {
+      if (!chromeHoverRef.current && !chromeFocusRef.current) setChromeRevealed(false)
+    }, 160)
+  }
+
   const newTerminal = async () => {
     if (!workspacePath) return
     if (!activeTab) {
@@ -378,6 +401,7 @@ export function TerminalPage({ active }: { active: boolean }) {
       setDragSourceId(null)
       setDragHover(null)
       dragHoverRef.current = null
+      scheduleChromeHide()
     }
 
     const updateHover = (moveEvent: PointerEvent) => {
@@ -522,6 +546,8 @@ export function TerminalPage({ active }: { active: boolean }) {
     splitTerminal,
     workspacePath
   ])
+  const chromeVisible = !terminalFullscreen || chromeRevealed || Boolean(dragSourceId)
+
   if (!repo && repoTabs.length === 0) {
     return (
       <div
@@ -554,9 +580,36 @@ export function TerminalPage({ active }: { active: boolean }) {
     <div
       data-terminal-repo={workspacePath}
       data-terminal-fullscreen={terminalFullscreen ? 'true' : undefined}
-      className="flex h-full min-w-0 flex-col overflow-hidden"
+      className="relative flex h-full min-w-0 flex-col overflow-hidden"
       style={terminalChrome}
     >
+      <div
+        onMouseEnter={() => {
+          chromeHoverRef.current = true
+        }}
+        onMouseLeave={() => {
+          chromeHoverRef.current = false
+          scheduleChromeHide()
+        }}
+        onFocusCapture={() => {
+          chromeFocusRef.current = true
+          setChromeRevealed(true)
+        }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+            chromeFocusRef.current = false
+            scheduleChromeHide()
+          }
+        }}
+        aria-hidden={terminalFullscreen && !chromeVisible ? true : undefined}
+        style={terminalFullscreen ? { boxShadow: 'var(--shadow-lg)' } : undefined}
+        className={cn(
+          'flex shrink-0 flex-col',
+          terminalFullscreen &&
+            'absolute inset-x-0 top-0 z-40 transition-[transform,opacity,visibility] duration-200 ease-out',
+          terminalFullscreen && !chromeVisible && 'invisible -translate-y-2 opacity-0'
+        )}
+      >
       <RepoBar />
       <header className="flex h-14 shrink-0 flex-nowrap items-center justify-between gap-3 overflow-hidden border-b border-[var(--border)] bg-[var(--bg-elevated)] px-4">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -754,6 +807,27 @@ export function TerminalPage({ active }: { active: boolean }) {
         onClose={(id) => void closeTerminalTab(id)}
         onNew={() => void newTerminal()}
       />
+      </div>
+
+      {terminalFullscreen && !chromeVisible ? (
+        <>
+          <div
+            className="absolute inset-x-0 top-0 z-30 h-2"
+            onMouseEnter={() => setChromeRevealed(true)}
+          />
+          <Tooltip content={t('terminalExitFullscreen')} side="bottom">
+            <Button
+              size="icon"
+              variant="secondary"
+              aria-label={t('terminalExitFullscreen')}
+              onClick={toggleTerminalFullscreen}
+              className="absolute right-3 top-3 z-30 h-7 w-7 opacity-40 shadow-[var(--shadow)] transition-opacity hover:opacity-100"
+            >
+              <Minimize2 className="h-3.5 w-3.5" />
+            </Button>
+          </Tooltip>
+        </>
+      ) : null}
 
       <div
         ref={layoutRef}
