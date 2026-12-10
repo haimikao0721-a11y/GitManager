@@ -183,12 +183,18 @@ export function TerminalPane({
         void window.api.openExternal(uri).catch(() => undefined)
       })
     )
-    try {
-      const webgl = new WebglAddon()
-      webgl.onContextLoss(() => webgl.dispose())
-      term.loadAddon(webgl)
-    } catch {
-      // Software rendering / restricted WebGL: xterm's canvas renderer remains.
+    // xterm's WebGL renderer can leave stale glyphs when the terminal is
+    // transparent over a background image (notably on WebView2/ConPTY).
+    // Keep the canvas renderer for translucent/background-image terminals.
+    const useWebgl = !appearance.backgroundImage && appearance.opacity >= 100
+    if (useWebgl) {
+      try {
+        const webgl = new WebglAddon()
+        webgl.onContextLoss(() => webgl.dispose())
+        term.loadAddon(webgl)
+      } catch {
+        // Software rendering / restricted WebGL: xterm's canvas renderer remains.
+      }
     }
     terminalRef.current = term
     fitRef.current = fit
