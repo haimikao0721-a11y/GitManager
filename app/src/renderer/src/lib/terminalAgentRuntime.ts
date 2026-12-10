@@ -1151,6 +1151,10 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
         .map((ext) => ext.alias),
     writePty,
     echoLocal: writeLocal,
+    getCursorPosition: () => ({
+      x: term.buffer.active.cursorX,
+      y: term.buffer.active.cursorY
+    }),
     isFollowUpReady: () => followUpReady,
     onFollowUp: agentCommands.handleFollowUpLine,
     onFollowUpCancel: () => {

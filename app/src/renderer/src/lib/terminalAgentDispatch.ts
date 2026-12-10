@@ -90,21 +90,38 @@ export function createTerminalAtRouter(options: {
   /** Shell-level slash commands such as /fusion or /session. */
   isSlashCommand?: (line: string) => boolean
   onSlashCommand?: (line: string) => void
+  /** Current terminal cursor cell, used to preserve the shell prompt. */
+  getCursorPosition?: () => { x: number; y: number }
 }) {
   let capturing = false
   let captureKind: 'at' | 'followup' | 'slash' = 'at'
   let buffer = ''
   let typedLine = ''
+  let captureStart: { x: number; y: number } | null = null
+
+  const beginCapture = (kind: 'at' | 'followup' | 'slash', initial: string) => {
+    capturing = true
+    captureKind = kind
+    buffer = initial
+    captureStart = options.getCursorPosition?.() ?? null
+  }
 
   const resetLine = () => {
     capturing = false
     captureKind = 'at'
     buffer = ''
     typedLine = ''
+    captureStart = null
   }
 
   const eraseCaptureVisual = () => {
     if (!capturing || buffer.length === 0) return
+    const cursor = options.getCursorPosition?.()
+    if (captureStart && cursor && cursor.y === captureStart.y) {
+      // Clear only the locally echoed text, keeping the shell prompt intact.
+      options.echoLocal(`\x1b[${captureStart.x + 1}G\x1b[K`)
+      return
+    }
     options.echoLocal(`\r\x1b[2K`)
   }
 
@@ -247,19 +264,16 @@ export function createTerminalAtRouter(options: {
 
       if (typedLine.length === 0 && !capturing) {
         if (options.isFollowUpReady?.()) {
-          capturing = true
-          captureKind = 'followup'
-          buffer = ''
+          beginCapture('followup', '')
+          options.echoLocal(ch)
+          buffer = ch
+          continue
         } else if (ch === '@') {
-          capturing = true
-          captureKind = 'at'
-          buffer = '@'
+          beginCapture('at', '@')
           options.echoLocal(ch)
           continue
         } else if (ch === '/' && options.isSlashCommand?.('/')) {
-          capturing = true
-          captureKind = 'slash'
-          buffer = '/'
+          beginCapture('slash', '/')
           options.echoLocal(ch)
           continue
         } else {
