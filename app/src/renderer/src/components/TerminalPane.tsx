@@ -154,6 +154,7 @@ export function TerminalPane({
     if (!container) return
 
     const initial = desiredOptionsRef.current
+    const osBuild = useAppStore.getState().system?.osBuild ?? 0
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
@@ -170,7 +171,10 @@ export function TerminalPane({
       allowTransparency: true,
       // ConPTY needs xterm's Windows PTY workarounds; without these, resizing
       // and redraws can leave stale rows or lose scrollback data.
-      windowsPty: { backend: 'conpty' },
+      windowsPty:
+        osBuild >= 21376
+          ? { backend: 'conpty', buildNumber: osBuild }
+          : { backend: 'conpty' },
       theme: initial.theme
     })
     const fit = new FitAddon()
@@ -404,8 +408,12 @@ export function TerminalPane({
     }
 
     const writeLocal = (data: string) => {
-      if (openedRef.current) term.write(data)
-      else pendingOutputRef.current.push(data)
+      if (openedRef.current) {
+        term.write(data)
+        term.scrollToBottom()
+      } else {
+        pendingOutputRef.current.push(data)
+      }
     }
 
     const rendererCleanups: Array<() => void> = []
@@ -432,7 +440,10 @@ export function TerminalPane({
       // leaves a literal "[I" at the PowerShell prompt on every focus.
       // eslint-disable-next-line no-control-regex -- ESC[I/ESC[O are focus reports
       const input = data.replace(/\x1b\[[IO]/g, '')
-      if (input) agentRuntime.router.handleChunk(input)
+      if (input) {
+        term.scrollToBottom()
+        agentRuntime.router.handleChunk(input)
+      }
     })
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {

@@ -358,6 +358,7 @@ export interface SystemInfo {
   dataDir: string
   platform: string
   arch: string
+  osBuild: number
   cwd: string
   home: string
   git: GitInfo
