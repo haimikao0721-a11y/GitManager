@@ -328,8 +328,16 @@ export function normalizeAppearance(raw?: Partial<AppearanceSettings> | null): A
     fit === 'contain' || fit === 'fill' || fit === 'tile' ? fit : 'cover'
   return {
     backgroundImage: (raw?.backgroundImage ?? '').trim(),
-    backgroundOpacity: clamp(Math.round(raw?.backgroundOpacity ?? DEFAULT_APPEARANCE.backgroundOpacity), 0, 100),
-    backgroundBlur: clamp(Math.round(raw?.backgroundBlur ?? DEFAULT_APPEARANCE.backgroundBlur), 0, 32),
+    backgroundOpacity: clamp(
+      Math.round(raw?.backgroundOpacity ?? DEFAULT_APPEARANCE.backgroundOpacity),
+      0,
+      100
+    ),
+    backgroundBlur: clamp(
+      Math.round(raw?.backgroundBlur ?? DEFAULT_APPEARANCE.backgroundBlur),
+      0,
+      32
+    ),
     backgroundFit: normalizedFit,
     backgroundScale: clamp(
       Math.round(raw?.backgroundScale ?? DEFAULT_APPEARANCE.backgroundScale),
@@ -465,7 +473,8 @@ export function applyThemeAndAppearance(
   const effectiveBg = paletteActive && appearance.bgColor ? appearance.bgColor : base.bg
   const effectivePanel = paletteActive && appearance.panelColor ? appearance.panelColor : base.panel
   const effectiveText = paletteActive && appearance.textColor ? appearance.textColor : base.text
-  const effectiveBorder = paletteActive && appearance.borderColor ? appearance.borderColor : base.border
+  const effectiveBorder =
+    paletteActive && appearance.borderColor ? appearance.borderColor : base.border
   const isLightEffective = relativeLuminance(effectivePanel) > 0.45
 
   // Keep semantic tokens (--success/--danger/--diff/--shadow) synced with effective surface brightness
@@ -513,11 +522,19 @@ export function applyThemeAndAppearance(
         : base.bgElevated
     const softHex =
       paletteActive && appearance.panelColor
-        ? mixHex(effectivePanel, isLightEffective ? '#000000' : '#ffffff', isLightEffective ? 0.045 : 0.055)
+        ? mixHex(
+            effectivePanel,
+            isLightEffective ? '#000000' : '#ffffff',
+            isLightEffective ? 0.045 : 0.055
+          )
         : base.panelSoft
     const hoverHex =
       paletteActive && appearance.panelColor
-        ? mixHex(effectivePanel, isLightEffective ? '#000000' : '#ffffff', isLightEffective ? 0.085 : 0.1)
+        ? mixHex(
+            effectivePanel,
+            isLightEffective ? '#000000' : '#ffffff',
+            isLightEffective ? 0.085 : 0.1
+          )
         : base.panelHover
     const inputHex =
       paletteActive && appearance.panelColor
@@ -653,12 +670,7 @@ export function resolveOpaqueTerminalChrome(
 }
 
 export type BackgroundKind = 'image' | 'video' | 'web'
-export type BackgroundEmbedProvider =
-  | 'instagram'
-  | 'tiktok'
-  | 'youtube'
-  | 'vimeo'
-  | 'bilibili'
+export type BackgroundEmbedProvider = 'instagram' | 'tiktok' | 'youtube' | 'vimeo' | 'bilibili'
 
 export interface BackgroundEmbedInfo {
   url: string
@@ -693,11 +705,7 @@ export function resolveBackgroundEmbed(source: string): BackgroundEmbedInfo {
   const host = url.hostname.toLowerCase()
   const path = url.pathname
 
-  if (
-    host === 'instagram.com' ||
-    host.endsWith('.instagram.com') ||
-    host === 'instagr.am'
-  ) {
+  if (host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'instagr.am') {
     const match = path.match(/^\/(p|reel|tv)\/([A-Za-z0-9_-]+)/)
     if (match) {
       return {
@@ -721,12 +729,8 @@ export function resolveBackgroundEmbed(source: string): BackgroundEmbedInfo {
     }
   }
 
-  if (
-    host === 'youtube.com' ||
-    host.endsWith('.youtube.com') ||
-    host === 'youtu.be'
-  ) {
-    let id = ''
+  if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    let id: string
     if (host === 'youtu.be') {
       id = path.split('/').filter(Boolean)[0] ?? ''
     } else if (path === '/watch') {
@@ -761,9 +765,7 @@ export function resolveBackgroundEmbed(source: string): BackgroundEmbedInfo {
     const match = path.match(/\/video\/((?:BV[A-Za-z0-9]+)|(?:av\d+))/i)
     const videoId = match?.[1] ?? url.searchParams.get('bvid') ?? ''
     if (videoId) {
-      const param = /^av/i.test(videoId)
-        ? `aid=${videoId.slice(2)}`
-        : `bvid=${videoId}`
+      const param = /^av/i.test(videoId) ? `aid=${videoId.slice(2)}` : `bvid=${videoId}`
       return {
         url: `https://player.bilibili.com/player.html?${param}&autoplay=1&danmaku=0&high_quality=1`,
         provider: 'bilibili',
@@ -922,7 +924,8 @@ export function resolveBackgroundStyles(
   }
 
   const base = BASE_THEME_TOKENS[theme] ?? BASE_THEME_TOKENS.dark
-  const bgBase = appearance.customPaletteEnabled && appearance.bgColor ? appearance.bgColor : base.bg
+  const bgBase =
+    appearance.customPaletteEnabled && appearance.bgColor ? appearance.bgColor : base.bg
   const blur = appearance.backgroundBlur
   const opacity = appearance.backgroundOpacity / 100
   const filter = blur > 0 ? `blur(${blur}px)` : undefined

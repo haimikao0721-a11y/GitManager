@@ -7,10 +7,15 @@ const STRIKE = '\x1b[9m'
 const CYAN = '\x1b[36m'
 const NL = '\r\n'
 
+// eslint-disable-next-line no-control-regex -- ANSI escapes are control characters by design
+const ANSI_ESCAPE = /\x1b\[[0-?]*[ -/]*[@-~]/g
+// eslint-disable-next-line no-control-regex -- control bytes must be stripped from agent output
+const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
+
 export function sanitizeTerminalText(input: string): string {
   return String(input ?? '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(ANSI_ESCAPE, '')
+    .replace(CONTROL_CHARS, '')
 }
 
 function inlineMarkdown(text: string): string {
@@ -22,25 +27,17 @@ function inlineMarkdown(text: string): string {
 
   value = value.replace(
     /!\[([^\]]*)\]\(([^)]+)\)/g,
-    (_match, alt: string, url: string) =>
-      `${DIM}[image${alt ? `: ${alt}` : ''}] ${url}${RESET}`
+    (_match, alt: string, url: string) => `${DIM}[image${alt ? `: ${alt}` : ''}] ${url}${RESET}`
   )
   value = value.replace(
     /\[([^\]]+)\]\(([^)]+)\)/g,
-    (_match, label: string, url: string) =>
-      `${UNDERLINE}${label}${RESET} ${DIM}(${url})${RESET}`
+    (_match, label: string, url: string) => `${UNDERLINE}${label}${RESET} ${DIM}(${url})${RESET}`
   )
   value = value.replace(/\*\*([^*\n]+)\*\*/g, `${BOLD}$1${RESET}`)
   value = value.replace(/__([^_\n]+)__/g, `${BOLD}$1${RESET}`)
   value = value.replace(/~~([^~\n]+)~~/g, `${STRIKE}$1${RESET}`)
-  value = value.replace(
-    /(^|[\s(])\*([^*\n]+)\*/g,
-    `$1${ITALIC}$2${RESET}`
-  )
-  value = value.replace(
-    /(^|[\s(])_([^_\n]+)_/g,
-    `$1${ITALIC}$2${RESET}`
-  )
+  value = value.replace(/(^|[\s(])\*([^*\n]+)\*/g, `$1${ITALIC}$2${RESET}`)
+  value = value.replace(/(^|[\s(])_([^_\n]+)_/g, `$1${ITALIC}$2${RESET}`)
   value = value.replace(
     /\uE000(\d+)\uE000/g,
     (_match, index: string) => `${CYAN}${codes[Number(index)] ?? ''}${RESET}`
@@ -150,9 +147,7 @@ export function createTerminalMarkdownStream(
   }
 
   const push = (chunk: string, final = false) => {
-    pending += sanitizeTerminalText(chunk)
-      .replace(/\r\n/g, '\n')
-      .replace(/\r/g, '\n')
+    pending += sanitizeTerminalText(chunk).replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 
     let out = ''
     let newline = pending.indexOf('\n')

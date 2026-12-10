@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { TerminalSearchBar } from '@/components/TerminalSearchBar'
 import { TerminalMediaBar } from '@/components/TerminalMediaBar'
+import { attachTerminalClipboard, attachTerminalFileDrop } from '@/lib/terminalInput'
 import type { AgentAttachment, AgentCoordinatorRun, AgentTask, TerminalTab } from '@/types/api'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
@@ -39,11 +40,7 @@ import {
   threadIdOf
 } from '@/lib/agentContext'
 import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
-import {
-  findConfigOption,
-  flattenOptionValues,
-  formatModelLabel
-} from '@/lib/agentConfig'
+import { findConfigOption, flattenOptionValues, formatModelLabel } from '@/lib/agentConfig'
 import type { AgentConfigOption } from '@/types/api'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
 import {
@@ -110,17 +107,12 @@ export function TerminalPane({
   onActivate?: () => void
 }) {
   const theme = useAppStore((state) => state.config?.settings.theme ?? 'dark')
-  const rawTerminalAppearance = useAppStore(
-    (state) => state.config?.settings.terminalAppearance
-  )
+  const rawTerminalAppearance = useAppStore((state) => state.config?.settings.terminalAppearance)
   const appearance = useMemo(
     () => normalizeTerminalAppearance(rawTerminalAppearance),
     [rawTerminalAppearance]
   )
-  const resolvedTheme = useMemo(
-    () => resolveTerminalTheme(appearance, theme),
-    [appearance, theme]
-  )
+  const resolvedTheme = useMemo(() => resolveTerminalTheme(appearance, theme), [appearance, theme])
   const xtermTheme = useMemo(
     () => ({
       ...resolvedTheme,
@@ -470,9 +462,7 @@ export function TerminalPane({
       followUpReady = true
       atRouter?.reset()
       if (withHint) {
-        writeLocal(
-          `\r\n\x1b[2m${t('terminalAgentNeedPromptShort', { alias })}\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[2m${t('terminalAgentNeedPromptShort', { alias })}\x1b[0m\r\n`)
       }
       writeLocal(`\x1b[36m@${alias} ›\x1b[0m ${pendingPromptMark()}`)
       publishMedia()
@@ -567,9 +557,7 @@ export function TerminalPane({
         })
         .filter((session) => Boolean(session.latest))
         .sort(
-          (a, b) =>
-            (Date.parse(b.latest.updatedAt) || 0) -
-            (Date.parse(a.latest.updatedAt) || 0)
+          (a, b) => (Date.parse(b.latest.updatedAt) || 0) - (Date.parse(a.latest.updatedAt) || 0)
         )
     }
 
@@ -590,15 +578,12 @@ export function TerminalPane({
           timestamp: run.createdAt || 0,
           run
         }))
-      const threads = collectSessions(aliasFilter).map<TerminalSessionItem>(
-        (session) => ({
-          kind: 'thread',
-          timestamp: Date.parse(session.latest.updatedAt) || 0,
-          session
-        })
-      )
-      return [...fusionRuns, ...threads]
-        .sort((a, b) => b.timestamp - a.timestamp)
+      const threads = collectSessions(aliasFilter).map<TerminalSessionItem>((session) => ({
+        kind: 'thread',
+        timestamp: Date.parse(session.latest.updatedAt) || 0,
+        session
+      }))
+      return [...fusionRuns, ...threads].sort((a, b) => b.timestamp - a.timestamp)
     }
 
     const reprintAgentPrompt = () => {
@@ -614,9 +599,7 @@ export function TerminalPane({
       if (items.length === 0) {
         writeLocal(`\x1b[2m${t('terminalAgentSessionEmpty')}\x1b[0m\r\n`)
       } else {
-        const currentKey = followUpTask
-          ? followUpTask.threadId || followUpTask.id
-          : ''
+        const currentKey = followUpTask ? followUpTask.threadId || followUpTask.id : ''
         items.forEach((item, index) => {
           if (item.kind === 'fusion') {
             const run = item.run
@@ -630,13 +613,8 @@ export function TerminalPane({
                   hour: '2-digit',
                   minute: '2-digit'
                 })
-            const goal = sanitizeTerminalText(run.goal)
-              .replace(/\s+/g, ' ')
-              .trim()
-              .slice(0, 80)
-            const brainModel = run.fusion?.brainModel
-              ? formatModelLabel(run.fusion.brainModel)
-              : ''
+            const goal = sanitizeTerminalText(run.goal).replace(/\s+/g, ' ').trim().slice(0, 80)
+            const brainModel = run.fusion?.brainModel ? formatModelLabel(run.fusion.brainModel) : ''
             const workers = run.workerAliases
               .map((alias) => {
                 const model = run.fusion?.workerModels?.[alias]
@@ -674,11 +652,12 @@ export function TerminalPane({
           writeLocal(
             `${current ? '\x1b[32m' : '\x1b[2m'}${index + 1}. ${
               current ? '●' : '○'
-            } @${session.alias} #${session.threadId
-              .replace(/^task_/i, '')
-              .slice(-6)} · ${t('terminalAgentSessionTurns', {
-              turns: String(session.tasks.length)
-            })} · ${sessionStatusLabel(session.latest.status)}${
+            } @${session.alias} #${session.threadId.replace(/^task_/i, '').slice(-6)} · ${t(
+              'terminalAgentSessionTurns',
+              {
+                turns: String(session.tasks.length)
+              }
+            )} · ${sessionStatusLabel(session.latest.status)}${
               model ? ` · ${model}` : ''
             } · ${timeLabel}\x1b[0m\r\n`
           )
@@ -733,7 +712,12 @@ export function TerminalPane({
       assignPending([])
       const restoreStaged = () => {
         if (staged.length === 0) return
-        assignPending(mergeAttachments(pendingAttachments, staged.map((item) => item.path)))
+        assignPending(
+          mergeAttachments(
+            pendingAttachments,
+            staged.map((item) => item.path)
+          )
+        )
       }
       const goalText =
         staged.length === 0
@@ -764,9 +748,7 @@ export function TerminalPane({
       const missing = enabled.filter((ext) => !state.extensionModels[ext.id])
       if (missing.length > 0) {
         writeLocal(`\r\n\x1b[2m[${t('terminalFusionPreparing')}]\x1b[0m\r\n`)
-        await Promise.allSettled(
-          missing.map((ext) => state.loadExtensionModels(ext.id, true))
-        )
+        await Promise.allSettled(missing.map((ext) => state.loadExtensionModels(ext.id, true)))
         if (disposed) return
         state = useAppStore.getState()
       }
@@ -787,18 +769,13 @@ export function TerminalPane({
       for (const worker of plan.workers) {
         workerConfigValues[worker.alias.toLowerCase()] = worker.configValues
       }
-      const goalPreview = sanitizeTerminalText(goalText)
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 220)
+      const goalPreview = sanitizeTerminalText(goalText).replace(/\s+/g, ' ').trim().slice(0, 220)
       writeLocal(
         `\r\n\x1b[35m⚡ FUSION ${level.toUpperCase()} · ${plan.maxRounds} ${
           level === 'light' ? 'round' : 'rounds'
         }\x1b[0m\r\n`
       )
-      writeLocal(
-        `\x1b[2m  brain: ${fusionAssignmentLabel(plan.brain)}\x1b[0m\r\n`
-      )
+      writeLocal(`\x1b[2m  brain: ${fusionAssignmentLabel(plan.brain)}\x1b[0m\r\n`)
       writeLocal(
         `\x1b[2m  workers: ${plan.workers
           .map((worker) => fusionAssignmentLabel(worker))
@@ -886,24 +863,18 @@ export function TerminalPane({
         return (
           findConfigOption(options, 'model') ??
           options.find((option) =>
-            /model/.test(
-              `${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase()
-            )
+            /model/.test(`${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase())
           )
         )
       }
       return options.find((option) =>
-        /think|reason/.test(
-          `${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase()
-        )
+        /think|reason/.test(`${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase())
       )
     }
 
     const configValueLabel = (value: { value: string; name: string }): string => {
       const formatted = formatModelLabel(value.value) || value.value
-      return value.name && value.name !== value.value
-        ? `${value.name} (${formatted})`
-        : formatted
+      return value.name && value.name !== value.value ? `${value.name} (${formatted})` : formatted
     }
 
     const displayCurrentConfig = (
@@ -926,9 +897,7 @@ export function TerminalPane({
     }): Promise<AgentConfigOption[] | undefined> => {
       let state = useAppStore.getState()
       if (state.extensionModels[ext.id]) return state.extensionModels[ext.id]
-      writeLocal(
-        `\r\n\x1b[2m[${t('terminalConfigLoading', { alias: ext.alias })}]\x1b[0m\r\n`
-      )
+      writeLocal(`\r\n\x1b[2m[${t('terminalConfigLoading', { alias: ext.alias })}]\x1b[0m\r\n`)
       await state.loadExtensionModels(ext.id, true)
       if (disposed) return undefined
       state = useAppStore.getState()
@@ -936,26 +905,17 @@ export function TerminalPane({
     }
 
     const printTerminalDocs = () => {
-      writeLocal(
-        `\r\n\x1b[36m── ${t('terminalAgentHelpTitle')} ──\x1b[0m\r\n`
-      )
+      writeLocal(`\r\n\x1b[36m── ${t('terminalAgentHelpTitle')} ──\x1b[0m\r\n`)
       for (const line of t('terminalAgentHelpBody').split('\n')) {
         writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
       }
     }
 
-    const handleConfigCommand = async (
-      kind: 'model' | 'effort',
-      argText: string
-    ) => {
+    const handleConfigCommand = async (kind: 'model' | 'effort', argText: string) => {
       const kindLabel =
-        kind === 'model'
-          ? t('terminalConfigKindModel')
-          : t('terminalConfigKindEffort')
+        kind === 'model' ? t('terminalConfigKindModel') : t('terminalConfigKindEffort')
       const usage =
-        kind === 'model'
-          ? t('terminalConfigModelUsage')
-          : t('terminalConfigEffortUsage')
+        kind === 'model' ? t('terminalConfigModelUsage') : t('terminalConfigEffortUsage')
       let text = argText.trim()
       let alias = currentSessionAlias()
       if (text.startsWith('@')) {
@@ -969,9 +929,7 @@ export function TerminalPane({
         (ext) => ext.enabled
       )
       if (!alias) {
-        writeLocal(
-          `\r\n\x1b[36m── ${t('terminalConfigAllTitle')} ──\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[36m── ${t('terminalConfigAllTitle')} ──\x1b[0m\r\n`)
         if (enabled.length === 0) {
           writeLocal(`\x1b[2m${t('terminalConfigNoAgent')}\x1b[0m\r\n`)
         } else {
@@ -980,9 +938,7 @@ export function TerminalPane({
             writeLocal(`\x1b[2m  @${ext.alias} · ${current}\x1b[0m\r\n`)
           }
         }
-        writeLocal(
-          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
-        )
+        writeLocal(`\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`)
         restoreTerminalPrompt()
         return
       }
@@ -1020,13 +976,9 @@ export function TerminalPane({
         )
         values.forEach((value, index) => {
           const marker = value.value === current ? '\x1b[32m●\x1b[0m' : ' '
-          writeLocal(
-            `\x1b[2m  ${index + 1}. ${marker} ${configValueLabel(value)}\x1b[0m\r\n`
-          )
+          writeLocal(`\x1b[2m  ${index + 1}. ${marker} ${configValueLabel(value)}\x1b[0m\r\n`)
         })
-        writeLocal(
-          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
-        )
+        writeLocal(`\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`)
         restoreTerminalPrompt()
         return
       }
@@ -1038,13 +990,8 @@ export function TerminalPane({
         const needle = text.toLowerCase()
         chosen =
           values.find(
-            (value) =>
-              value.value.toLowerCase() === needle ||
-              value.name.toLowerCase() === needle
-          ) ??
-          values.find((value) =>
-            `${value.value} ${value.name}`.toLowerCase().includes(needle)
-          )
+            (value) => value.value.toLowerCase() === needle || value.name.toLowerCase() === needle
+          ) ?? values.find((value) => `${value.value} ${value.name}`.toLowerCase().includes(needle))
       }
       if (!chosen) {
         writeLocal(
@@ -1053,9 +1000,7 @@ export function TerminalPane({
             value: text
           })}]\x1b[0m\r\n`
         )
-        writeLocal(
-          `\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`
-        )
+        writeLocal(`\x1b[2m${t('terminalConfigUsage', { usage })}\x1b[0m\r\n`)
         restoreTerminalPrompt()
         return
       }
@@ -1078,9 +1023,7 @@ export function TerminalPane({
     }
 
     const selectSession = (target: string, handoffAlias?: string) => {
-      const items = cachedSessionItems.length
-        ? cachedSessionItems
-        : collectSessionItems()
+      const items = cachedSessionItems.length ? cachedSessionItems : collectSessionItems()
       const numeric = /^\d+$/.test(target) ? Number(target) : 0
       const clean = target.replace(/^task_/i, '')
       const item =
@@ -1090,9 +1033,7 @@ export function TerminalPane({
               if (entry.kind === 'fusion') {
                 return entry.run.id.replace(/^coord_/i, '').startsWith(clean)
               }
-              return entry.session.threadId
-                .replace(/^task_/i, '')
-                .startsWith(clean)
+              return entry.session.threadId.replace(/^task_/i, '').startsWith(clean)
             })
       if (!item) {
         writeLocal(
@@ -1106,9 +1047,7 @@ export function TerminalPane({
 
       if (item.kind === 'fusion') {
         if (handoffAlias) {
-          writeLocal(
-            `\r\n\x1b[33m[${t('terminalFusionCannotHandoff')}]\x1b[0m\r\n`
-          )
+          writeLocal(`\r\n\x1b[33m[${t('terminalFusionCannotHandoff')}]\x1b[0m\r\n`)
           reprintAgentPrompt()
           return
         }
@@ -1137,9 +1076,7 @@ export function TerminalPane({
         )
         if (run.summary) {
           const summary = sanitizeTerminalText(run.summary).trim().slice(-600)
-          writeLocal(
-            `\x1b[2m${summary.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`
-          )
+          writeLocal(`\x1b[2m${summary.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`)
         }
         printFusionPrompt(level, run.id)
         return
@@ -1201,9 +1138,7 @@ export function TerminalPane({
         .trim()
         .slice(-360)
       if (tail) {
-        writeLocal(
-          `\x1b[2m${tail.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`
-        )
+        writeLocal(`\x1b[2m${tail.replace(/\r?\n/g, '\r\n  ')}\x1b[0m\r\n`)
       }
       printFollowUpPrompt(session.latest, false)
     }
@@ -1217,9 +1152,7 @@ export function TerminalPane({
       const alias = requested || enabled[0]?.alias || ''
       if (!alias || !enabled.some((ext) => ext.alias.toLowerCase() === alias)) {
         if (!alias) {
-          writeLocal(
-            `\r\n\x1b[33m[${t('agentNoEnabledExt')}]\x1b[0m\r\n`
-          )
+          writeLocal(`\r\n\x1b[33m[${t('agentNoEnabledExt')}]\x1b[0m\r\n`)
         } else {
           writeLocal(
             `\r\n\x1b[33m[${t('terminalAgentSessionInvalidAlias', {
@@ -1300,9 +1233,7 @@ export function TerminalPane({
 
     const printPendingAttachments = () => {
       if (pendingAttachments.length === 0) {
-        writeLocal(
-          `\r\n\x1b[2m[${t('terminalAgentAttachEmpty')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[2m[${t('terminalAgentAttachEmpty')}]\x1b[0m\r\n`)
         return
       }
       writeLocal(
@@ -1327,13 +1258,11 @@ export function TerminalPane({
       const text = argText.trim()
       if (/^(clear|reset|detach)$/i.test(text)) {
         assignPending([])
-        writeLocal(
-          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
-      let paths: string[] = []
+      let paths: string[]
       if (!text) {
         try {
           paths = await window.api.pickFiles()
@@ -1352,9 +1281,7 @@ export function TerminalPane({
         })
       }
       if (paths.length === 0) {
-        writeLocal(
-          `\r\n\x1b[2m[${t('terminalAgentAttachNone')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[2m[${t('terminalAgentAttachNone')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1373,17 +1300,13 @@ export function TerminalPane({
       const target = followUpTask
       const threadId = threadIdOf(target)
       if (!threadId) {
-        writeLocal(
-          `\r\n\x1b[33m[${t('terminalAgentCompactNoSession')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[33m[${t('terminalAgentCompactNoSession')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
       if (text === 'clear' || text === 'reset') {
         clearThreadSnapshot(threadId)
-        writeLocal(
-          `\r\n\x1b[32m[${t('terminalAgentCompactCleared')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[32m[${t('terminalAgentCompactCleared')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1410,9 +1333,7 @@ export function TerminalPane({
       const foldedNow = snapshot.turns - (before?.turns ?? 0)
       const event = consumeCompactionEvent(threadId)
       if (foldedNow <= 0) {
-        writeLocal(
-          `\r\n\x1b[2m[${t('terminalAgentCompactNothing')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[2m[${t('terminalAgentCompactNothing')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1475,12 +1396,15 @@ export function TerminalPane({
       )
       void request.then((task) => {
         if (!task) {
-          assignPending(mergeAttachments(pendingAttachments, extraAttachments.map((item) => item.path)))
+          assignPending(
+            mergeAttachments(
+              pendingAttachments,
+              extraAttachments.map((item) => item.path)
+            )
+          )
           writeLocal(
             `\r\n\x1b[31m[${t(
-              fromFollowUp
-                ? 'terminalAgentFollowUpFailed'
-                : 'terminalAgentDispatchFailed'
+              fromFollowUp ? 'terminalAgentFollowUpFailed' : 'terminalAgentDispatchFailed'
             )}]\x1b[0m\r\n`
           )
           if (parent) printFollowUpPrompt(parent)
@@ -1491,9 +1415,7 @@ export function TerminalPane({
         if (fromFollowUp && parent) {
           const event = consumeCompactionEvent(threadIdOf(parent))
           if (event) {
-            writeLocal(
-              `\r\n\x1b[2m[${formatCompactionNotice(event)}]\x1b[0m\r\n`
-            )
+            writeLocal(`\r\n\x1b[2m[${formatCompactionNotice(event)}]\x1b[0m\r\n`)
           }
         }
       })
@@ -1513,9 +1435,7 @@ export function TerminalPane({
       atRouter?.reset()
       flushPendingPtyResize()
       publishMedia()
-      writeLocal(
-        `\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`
-      )
+      writeLocal(`\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`)
       // Ask the shell for a fresh prompt after the agent's screen output.
       writePty('\r')
     }
@@ -1524,8 +1444,7 @@ export function TerminalPane({
       const state = useAppStore.getState()
       for (const candidate of [activeTask, followUpTask]) {
         if (!candidate) continue
-        const latest =
-          state.agentTasks.find((task) => task.id === candidate.id) ?? candidate
+        const latest = state.agentTasks.find((task) => task.id === candidate.id) ?? candidate
         if (latest.status === 'waiting_permission' && latest.pendingPermission) {
           return latest
         }
@@ -1562,9 +1481,7 @@ export function TerminalPane({
           }
           if (followUpTask) {
             const parent = followUpTask
-            writeLocal(
-              `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${prompt}\r\n`
-            )
+            writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${prompt}\r\n`)
             startTask(parent.alias, prompt, true)
             return
           }
@@ -1588,7 +1505,7 @@ export function TerminalPane({
           const chosen =
             index >= 0
               ? options[index]
-              : options.find((opt) => opt.kind.startsWith('allow')) ?? options[0]
+              : (options.find((opt) => opt.kind.startsWith('allow')) ?? options[0])
           if (!chosen) {
             writeLocal(
               `\r\n\x1b[33m[${t('terminalAgentPermissionBadOption', {
@@ -1611,26 +1528,18 @@ export function TerminalPane({
         }
         if (/^\/(?:auto|takeover)$/i.test(text)) {
           void useAppStore.getState().respondAgentPermission(pendingTask.id, 'auto')
-          writeLocal(
-            `\r\n\x1b[32m[${t('terminalAgentPermissionAuto')}]\x1b[0m\r\n`
-          )
+          writeLocal(`\r\n\x1b[32m[${t('terminalAgentPermissionAuto')}]\x1b[0m\r\n`)
           reprintAgentPrompt()
           return
         }
         if (/^\/(?:deny|reject|no)$/i.test(text)) {
           void useAppStore.getState().respondAgentPermission(pendingTask.id, 'cancelled')
-          writeLocal(
-            `\r\n\x1b[33m[${t('terminalAgentPermissionDenied')}]\x1b[0m\r\n`
-          )
+          writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionDenied')}]\x1b[0m\r\n`)
           reprintAgentPrompt()
           return
         }
-      } else if (
-        /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(text)
-      ) {
-        writeLocal(
-          `\r\n\x1b[33m[${t('terminalAgentPermissionNotFound')}]\x1b[0m\r\n`
-        )
+      } else if (/^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i.test(text)) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalAgentPermissionNotFound')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1676,9 +1585,7 @@ export function TerminalPane({
       }
       if (/^\/detach(?:\s|$)/i.test(text)) {
         assignPending([])
-        writeLocal(
-          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
         reprintAgentPrompt()
         return
       }
@@ -1702,9 +1609,7 @@ export function TerminalPane({
         pendingAlias = null
         handoffContext = ''
         followUpReady = false
-        const prompt = context
-          ? `${context}\n\nNew user request:\n${text}`
-          : text
+        const prompt = context ? `${context}\n\nNew user request:\n${text}` : text
         startTask(alias, prompt, false, text)
         return
       }
@@ -1721,15 +1626,11 @@ export function TerminalPane({
         // Pass unknown slash commands through to the agent; this preserves
         // agent-native commands such as /compact or /model.
         if (!followUpTask) {
-          writeLocal(
-            `\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`
-          )
+          writeLocal(`\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`)
           return
         }
         const parent = followUpTask
-        writeLocal(
-          `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`
-        )
+        writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`)
         startTask(parent.alias, text, true)
         return
       }
@@ -1741,15 +1642,11 @@ export function TerminalPane({
       }
 
       if (!followUpTask) {
-        writeLocal(
-          `\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[31m[${t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`)
         return
       }
       const parent = followUpTask
-      writeLocal(
-        `\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`
-      )
+      writeLocal(`\r\n\x1b[38;2;120;180;120m→ @${parent.alias}\x1b[0m ${text}\r\n`)
       startTask(parent.alias, text, true)
     }
 
@@ -1801,9 +1698,7 @@ export function TerminalPane({
         printPendingAttachments()
       } else if (/^\/detach(?:\s|$)/i.test(line)) {
         assignPending([])
-        writeLocal(
-          `\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`
-        )
+        writeLocal(`\r\n\x1b[32m[${t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
       } else if (/^\/(?:docs|help)(?:\s|$)/i.test(line)) {
         printTerminalDocs()
       } else {
@@ -1832,9 +1727,19 @@ export function TerminalPane({
         /^\/attachments?(?:\s|$)/i.test(line) ||
         /^\/detach(?:\s|$)/i.test(line) ||
         /^\/(?:docs|help)(?:\s|$)/i.test(line) ||
-        ['/fusion', '/session', '/sessions', '/compact', '/models', '/effort', '/attach', '/attachments', '/detach', '/docs', '/help'].some(
-          (command) => command.startsWith(lower)
-        )
+        [
+          '/fusion',
+          '/session',
+          '/sessions',
+          '/compact',
+          '/models',
+          '/effort',
+          '/attach',
+          '/attachments',
+          '/detach',
+          '/docs',
+          '/help'
+        ].some((command) => command.startsWith(lower))
       )
     }
 
@@ -1890,6 +1795,7 @@ export function TerminalPane({
       // Focus reporting (DECSET 1004) makes xterm emit ESC[I / ESC[O.
       // Those are terminal control events, not user input; forwarding them
       // leaves a literal "[I" at the PowerShell prompt on every focus.
+      // eslint-disable-next-line no-control-regex -- ESC[I/ESC[O are focus reports
       const input = data.replace(/\x1b\[[IO]/g, '')
       if (input) atRouter?.handleChunk(input)
     })
@@ -2038,153 +1944,28 @@ export function TerminalPane({
       }
     }
 
-    term.attachCustomKeyEventHandler((event) => {
-      if (event.type !== 'keydown') return true
-      if (event.altKey) return true
-
-      // Shift+Insert / Ctrl+Insert are classic terminal paste/copy shortcuts.
-      if (event.shiftKey && event.code === 'Insert') {
-        event.preventDefault()
-        void pasteFromClipboard()
-        return false
-      }
-      if (event.ctrlKey && event.code === 'Insert') {
-        event.preventDefault()
-        void copySelection()
-        return false
-      }
-
-      const modifier = event.ctrlKey || event.metaKey
-      if (!modifier) return true
-
-      if (event.code === 'KeyF' && !event.shiftKey) {
-        event.preventDefault()
-        setSearchOpen(true)
-        return false
-      }
-
-      if (event.code === 'KeyC') {
-        // Ctrl+C with a selection copies; without a selection it stays SIGINT.
-        if (term.hasSelection()) {
-          event.preventDefault()
-          void copySelection()
-          return false
-        }
-        return true
-      }
-
-      if (event.code === 'KeyV') {
-        event.preventDefault()
-        void pasteFromClipboard()
-        return false
-      }
-
-      return true
+    const detachClipboard = attachTerminalClipboard({
+      term,
+      container,
+      isPasteBusy: () => pasteBusy,
+      atRouter,
+      addAttachmentPaths,
+      copySelection,
+      pasteFromClipboard,
+      setSearchOpen,
+      toast,
+      t
     })
 
-    // DOM fallbacks also cover context-menu paste / browser-driven copy, where
-    // navigator.clipboard may be blocked inside WebView2.
-    const handleCopyEvent = (event: ClipboardEvent) => {
-      const selection = term.getSelection()
-      if (!selection) return
-      event.clipboardData?.setData('text/plain', selection)
-      event.preventDefault()
-      event.stopPropagation()
-    }
-    const handlePasteEvent = (event: ClipboardEvent) => {
-      if (pasteBusy) {
-        event.preventDefault()
-        event.stopPropagation()
-        return
-      }
-      const files = clipboardEventFiles(event.clipboardData)
-      if (files.length > 0) {
-        event.preventDefault()
-        event.stopPropagation()
-        void (async () => {
-          const saved: string[] = []
-          let failed = ''
-          for (const file of files) {
-            try {
-              saved.push(nativeFilePath(file) || (await saveAttachmentFile(file)))
-            } catch (error) {
-              failed = error instanceof Error ? error.message : 'save-failed'
-            }
-          }
-          if (saved.length > 0) addAttachmentPaths(saved)
-          if (failed) {
-            toast(
-              'error',
-              failed === 'too-large' ? t('terminalMediaTooLarge') : t('terminalMediaSaveFailed'),
-              failed === 'too-large' || failed === 'save-failed' ? undefined : failed
-            )
-          }
-          term.focus()
-        })()
-        return
-      }
-      const text = event.clipboardData?.getData('text/plain')
-      if (!text) return
-      event.preventDefault()
-      event.stopPropagation()
-      atRouter.handlePaste(text)
-      term.focus()
-    }
-    container.addEventListener('copy', handleCopyEvent, true)
-    container.addEventListener('paste', handlePasteEvent, true)
-
     const dropTarget = container.parentElement ?? container
-    const dragHasFiles = (event: DragEvent) =>
-      Array.from(event.dataTransfer?.types ?? []).includes('Files')
-    let mediaDragDepth = 0
-    const handleMediaDragEnter = (event: DragEvent) => {
-      if (!dragHasFiles(event)) return
-      event.preventDefault()
-      mediaDragDepth += 1
-      setMediaDragOver(true)
-    }
-    const handleMediaDragOver = (event: DragEvent) => {
-      if (!dragHasFiles(event)) return
-      event.preventDefault()
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
-    }
-    const handleMediaDragLeave = (event: DragEvent) => {
-      if (!dragHasFiles(event)) return
-      mediaDragDepth = Math.max(0, mediaDragDepth - 1)
-      if (mediaDragDepth === 0) setMediaDragOver(false)
-    }
-    const handleMediaDrop = (event: DragEvent) => {
-      if (!dragHasFiles(event)) return
-      event.preventDefault()
-      event.stopPropagation()
-      mediaDragDepth = 0
-      setMediaDragOver(false)
-      const files = Array.from(event.dataTransfer?.files ?? []).slice(0, 32)
-      void (async () => {
-        const saved: string[] = []
-        let failed = ''
-        for (const file of files) {
-          try {
-            saved.push(nativeFilePath(file) || (await saveAttachmentFile(file)))
-          } catch (error) {
-            failed = error instanceof Error ? error.message : 'save-failed'
-          }
-        }
-        if (saved.length > 0) addAttachmentPaths(saved)
-        if (failed) {
-          toast(
-            'error',
-            failed === 'too-large' ? t('terminalMediaTooLarge') : t('terminalMediaSaveFailed'),
-            failed === 'too-large' || failed === 'save-failed' ? undefined : failed
-          )
-        }
-        term.focus()
-      })()
-    }
-    dropTarget.addEventListener('dragenter', handleMediaDragEnter, true)
-    dropTarget.addEventListener('dragover', handleMediaDragOver, true)
-    dropTarget.addEventListener('dragleave', handleMediaDragLeave, true)
-    dropTarget.addEventListener('drop', handleMediaDrop, true)
+    const detachFileDrop = attachTerminalFileDrop({
+      term,
+      dropTarget,
+      addAttachmentPaths,
+      setMediaDragOver,
+      toast,
+      t
+    })
 
     const observer = new ResizeObserver(() => {
       ensureOpened()
@@ -2237,13 +2018,8 @@ export function TerminalPane({
       window.removeEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
       window.removeEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
-      container.removeEventListener('copy', handleCopyEvent, true)
-      container.removeEventListener('paste', handlePasteEvent, true)
-      dropTarget.removeEventListener('dragenter', handleMediaDragEnter, true)
-      dropTarget.removeEventListener('dragover', handleMediaDragOver, true)
-      dropTarget.removeEventListener('dragleave', handleMediaDragLeave, true)
-      dropTarget.removeEventListener('drop', handleMediaDrop, true)
-      setMediaDragOver(false)
+      detachClipboard()
+      detachFileDrop()
       mediaActionsRef.current = null
       setStagedMedia([])
       setMediaTarget('shell')

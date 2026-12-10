@@ -86,6 +86,7 @@ def build_ui(skip_install: bool) -> None:
     if not skip_install:
         pnpm("install")
     pnpm("typecheck")
+    pnpm("lint", "--quiet")
     pnpm("build")
     if not (APP / "out" / "renderer" / "index.html").exists():
         raise SystemExit("UI build did not produce app/out/renderer/index.html")

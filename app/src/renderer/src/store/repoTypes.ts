@@ -18,13 +18,19 @@ export interface RepoRefreshOptions {
   scope?: RepoRefreshScope
 }
 
-export function mergeRefreshHistory(current: RepoRefreshHistory, next: RepoRefreshHistory): RepoRefreshHistory {
+export function mergeRefreshHistory(
+  current: RepoRefreshHistory,
+  next: RepoRefreshHistory
+): RepoRefreshHistory {
   if (current === true || next === true) return true
   if (current === 'ifHeadChanged' || next === 'ifHeadChanged') return 'ifHeadChanged'
   return false
 }
 
-export function mergeRefreshScope(current: RepoRefreshScope, next: RepoRefreshScope): RepoRefreshScope {
+export function mergeRefreshScope(
+  current: RepoRefreshScope,
+  next: RepoRefreshScope
+): RepoRefreshScope {
   return current === 'bundle' || next === 'bundle' ? 'bundle' : 'status'
 }
 

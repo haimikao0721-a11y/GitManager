@@ -39,7 +39,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function createRepoSlice(deps: RepoSliceDeps) {
-  const { set, get, setLoading, fail, persistOpenRepos, isTabsClosedPreference, persistRepos } = deps
+  const { set, get, setLoading, fail, persistOpenRepos, isTabsClosedPreference, persistRepos } =
+    deps
   const call = <T = any>(method: RpcMethod, params: Record<string, unknown> = {}): Promise<T> =>
     window.api.invoke<T>(method, params)
 
@@ -164,7 +165,6 @@ export function createRepoSlice(deps: RepoSliceDeps) {
     }
   }
 
-
   return {
     scanRepos: async (roots, options) => {
       const silent = Boolean(options?.silent)
@@ -183,7 +183,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
             ? ''
             : validPaths.has(current)
               ? current
-              : result.repos[0]?.path ?? ''
+              : (result.repos[0]?.path ?? '')
           let nextTabs = state.openRepoPaths.filter((item) => validPaths.has(item))
           if (nextSelected && !nextTabs.includes(nextSelected)) {
             nextTabs = [...nextTabs, nextSelected]
@@ -313,7 +313,8 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       if (state.openRepoPaths.length <= 1) return
       const currentIndex = state.openRepoPaths.indexOf(state.selectedRepoPath)
       const baseIndex = currentIndex === -1 ? 0 : currentIndex
-      const nextIndex = (baseIndex + delta + state.openRepoPaths.length) % state.openRepoPaths.length
+      const nextIndex =
+        (baseIndex + delta + state.openRepoPaths.length) % state.openRepoPaths.length
       const target = state.openRepoPaths[nextIndex]
       if (target) {
         if (state.activePage !== 'workspace') set({ activePage: 'workspace' })
@@ -368,8 +369,8 @@ export function createRepoSlice(deps: RepoSliceDeps) {
           try {
             const prevState = get()
             const sameRepo = prevState.selectedRepoPath === path
-            const prevHeadOid = sameRepo ? prevState.status?.headOid ?? '' : ''
-            const prevBranch = sameRepo ? prevState.status?.branch ?? '' : ''
+            const prevHeadOid = sameRepo ? (prevState.status?.headOid ?? '') : ''
+            const prevBranch = sameRepo ? (prevState.status?.branch ?? '') : ''
             const hasHistory = sameRepo && prevState.history !== null
 
             let status: RepoStatus
@@ -458,7 +459,8 @@ export function createRepoSlice(deps: RepoSliceDeps) {
         set({ historyFilter: nextFilter })
         inFlightKey = key
         const run = (async () => {
-          const backgroundUpgrade = full && prevState.history !== null && prevState.historyFilter === nextFilter
+          const backgroundUpgrade =
+            full && prevState.history !== null && prevState.historyFilter === nextFilter
           if (!backgroundUpgrade) setLoading('history', true)
           try {
             const history = await call<HistoryResult>('repo.history', {
@@ -467,8 +469,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
               limit
             })
             if (get().selectedRepoPath !== path) return
-            const resolvedFilter =
-              nextFilter === 'current' && !history.current ? 'all' : nextFilter
+            const resolvedFilter = nextFilter === 'current' && !history.current ? 'all' : nextFilter
             set({
               history,
               historyFilter: resolvedFilter
@@ -552,7 +553,11 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       if (!path) return false
       setLoading('mutation', true)
       try {
-        const res = await call<{ config?: AppConfig }>('repo.switchAccount', { path, accountId, protocol })
+        const res = await call<{ config?: AppConfig }>('repo.switchAccount', {
+          path,
+          accountId,
+          protocol
+        })
         if (res?.config) {
           set({ config: res.config })
         }
@@ -589,7 +594,11 @@ export function createRepoSlice(deps: RepoSliceDeps) {
         get().toast('success', tStatic('batchSwitchSuccess', { count: success }))
       }
       if (failures.length > 0) {
-        get().toast('error', tStatic('batchSwitchFailed', { count: failures.length }), failures.join('\n'))
+        get().toast(
+          'error',
+          tStatic('batchSwitchFailed', { count: failures.length }),
+          failures.join('\n')
+        )
       }
       if (paths.includes(get().selectedRepoPath)) {
         await refreshSelectedInfo()
@@ -646,7 +655,11 @@ export function createRepoSlice(deps: RepoSliceDeps) {
     },
 
     stashPush: async (message, includeUntracked) => {
-      await runRepoMutation('repo.stash.push', { message, includeUntracked }, tStatic('stashPushDone'))
+      await runRepoMutation(
+        'repo.stash.push',
+        { message, includeUntracked },
+        tStatic('stashPushDone')
+      )
     },
 
     stashAction: async (action, index) => {
@@ -677,12 +690,9 @@ export function createRepoSlice(deps: RepoSliceDeps) {
     },
 
     checkoutTarget: async (target) => {
-      return runRepoMutation(
-        'repo.checkout',
-        { target },
-        tStatic('checkedOutTarget', { target }),
-        { history: get().activePage === 'workspace' }
-      )
+      return runRepoMutation('repo.checkout', { target }, tStatic('checkedOutTarget', { target }), {
+        history: get().activePage === 'workspace'
+      })
     },
 
     setSplitChunkDraft: (draft) => set({ splitChunkDraft: draft }),
@@ -697,7 +707,10 @@ export function createRepoSlice(deps: RepoSliceDeps) {
         try {
           const info = await call<RepoInfo>('repo.info', { path: targetPath, includeStatus: false })
           set((state) => ({
-            repos: [...state.repos.filter((r) => r.path.toLowerCase() !== info.path.toLowerCase()), info]
+            repos: [
+              ...state.repos.filter((r) => r.path.toLowerCase() !== info.path.toLowerCase()),
+              info
+            ]
           }))
         } catch {
           await get().refreshReposLight()
@@ -726,7 +739,10 @@ export function createRepoSlice(deps: RepoSliceDeps) {
         }>('repo.worktreeAdd', { path, ...params })
         if (res.config) set({ config: res.config })
         if (res.worktrees) set({ worktrees: res.worktrees })
-        get().toast('success', tStatic('worktreeCreatedSuccess', { branch: res.branch || params.branch }))
+        get().toast(
+          'success',
+          tStatic('worktreeCreatedSuccess', { branch: res.branch || params.branch })
+        )
         await get().refreshRepo({ history: false })
         if (params.openAfter && res.path) {
           await get().openWorktreeWorkspace(res.path)
@@ -810,7 +826,10 @@ export function createRepoSlice(deps: RepoSliceDeps) {
         if (res.sourceWarning) {
           get().toast('info', tStatic('splitHunkSourceWarn', { msg: res.sourceWarning }))
         } else {
-          get().toast('success', tStatic('splitHunkSuccess', { branch: res.branch || params.branch }))
+          get().toast(
+            'success',
+            tStatic('splitHunkSuccess', { branch: res.branch || params.branch })
+          )
         }
         await get().refreshRepo({ history: false })
         if (params.openAfter && res.path) {
@@ -939,7 +958,6 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       } finally {
         setLoading('mutation', false)
       }
-    },
-
+    }
   }
 }

@@ -1,0 +1,4 @@
+dist
+out
+node_modules
+src/renderer/src/types/rpc-methods.generated.ts

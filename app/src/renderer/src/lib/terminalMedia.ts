@@ -12,19 +12,32 @@ function extensionOf(name: string, mime: string): string {
   if (mime === 'image/svg+xml') return '.svg'
   const slash = mime.indexOf('/')
   if (slash < 0) return ''
-  const subtype = mime.slice(slash + 1).split('+')[0].split(';')[0].trim()
+  const subtype = mime
+    .slice(slash + 1)
+    .split('+')[0]
+    .split(';')[0]
+    .trim()
   if (!subtype || subtype === 'octet-stream') return ''
   return `.${subtype.toLowerCase()}`
 }
 
 function byteLimit(ext: string, mime: string): number {
-  if (mime.startsWith('video/') || ['.mp4', '.webm', '.mov', '.m4v', '.ogv', '.avi', '.mkv'].includes(ext)) {
+  if (
+    mime.startsWith('video/') ||
+    ['.mp4', '.webm', '.mov', '.m4v', '.ogv', '.avi', '.mkv'].includes(ext)
+  ) {
     return VIDEO_LIMIT
   }
-  if (mime.startsWith('audio/') || ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus'].includes(ext)) {
+  if (
+    mime.startsWith('audio/') ||
+    ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.flac', '.opus'].includes(ext)
+  ) {
     return AUDIO_LIMIT
   }
-  if (mime.startsWith('image/') || ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'].includes(ext)) {
+  if (
+    mime.startsWith('image/') ||
+    ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'].includes(ext)
+  ) {
     return IMAGE_LIMIT
   }
   return OTHER_LIMIT
@@ -95,7 +108,7 @@ export async function saveAttachmentFile(file: File): Promise<string> {
     headers,
     body: await file.arrayBuffer()
   })
-  let payload: { ok?: boolean; path?: string; error?: string } = {}
+  let payload: { ok?: boolean; path?: string; error?: string }
   try {
     payload = await response.json()
   } catch {

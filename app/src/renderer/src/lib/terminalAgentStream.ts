@@ -1,10 +1,7 @@
 import type { AgentTask, AgentTaskStatus } from '@/types/api'
 import { tStatic } from '@/lib/i18n'
 import { useAppStore } from '@/store/app'
-import {
-  createTerminalMarkdownStream,
-  sanitizeTerminalText
-} from '@/lib/terminalMarkdown'
+import { createTerminalMarkdownStream, sanitizeTerminalText } from '@/lib/terminalMarkdown'
 
 const RESET = '\x1b[0m'
 const DIM = '\x1b[2m'
@@ -107,7 +104,7 @@ export function attachTerminalAgentStream(
       if (full.length < lastOutput.length && lastOutput.startsWith(full)) {
         // Ignore stale snapshot.
       } else {
-        let delta = ''
+        let delta: string
         if (full.startsWith(lastOutput)) delta = full.slice(lastOutput.length)
         else {
           outputStream.reset()
@@ -212,13 +209,9 @@ export function attachTerminalAgentStream(
     const duration = formatDuration(task.durationMs)
     const usage = usageText(task)
     if (task.status === 'completed') {
-      write(
-        `${GREEN}✓ ${tStatic('terminalAgentStatusCompleted')} · ${duration}${RESET}\r\n`
-      )
+      write(`${GREEN}✓ ${tStatic('terminalAgentStatusCompleted')} · ${duration}${RESET}\r\n`)
     } else if (task.status === 'cancelled') {
-      write(
-        `${YELLOW}■ ${tStatic('terminalAgentStatusCancelled')} · ${duration}${RESET}\r\n`
-      )
+      write(`${YELLOW}■ ${tStatic('terminalAgentStatusCancelled')} · ${duration}${RESET}\r\n`)
     } else {
       write(`${RED}✗ ${tStatic('terminalAgentStatusFailed')} · ${duration}${RESET}\r\n`)
     }
@@ -261,10 +254,7 @@ export function attachTerminalAgentStream(
 }
 
 /** Expand the collapsed reasoning chain for `/think`. */
-export function writeTerminalThought(
-  task: AgentTask | null,
-  write: (data: string) => void
-): void {
+export function writeTerminalThought(task: AgentTask | null, write: (data: string) => void): void {
   const thought = task?.thoughtText ?? ''
   if (!hasVisibleText(thought)) {
     write(`${DIM}${tStatic('terminalAgentThoughtEmpty')}${RESET}\r\n`)

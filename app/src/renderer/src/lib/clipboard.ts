@@ -27,7 +27,7 @@ function execCommandCopy(text: string): boolean {
   textarea.style.opacity = '0'
   document.body.appendChild(textarea)
   textarea.select()
-  let ok = false
+  let ok: boolean
   try {
     ok = document.execCommand('copy')
   } catch {

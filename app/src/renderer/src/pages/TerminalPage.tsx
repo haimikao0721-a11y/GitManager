@@ -129,9 +129,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const loading = useAppStore((state) => state.loading)
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const workspacePath = repo?.path || system?.home || system?.cwd || ''
-  const layout = useAppStore(
-    (state) => state.terminalLayoutByRepo[workspacePath] ?? null
-  )
+  const layout = useAppStore((state) => state.terminalLayoutByRepo[workspacePath] ?? null)
 
   const [shell, setShell] = useState('auto')
   const [dragging, setDragging] = useState(false)
@@ -146,10 +144,7 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   const terminalChrome = useMemo(
     () =>
-      resolveOpaqueTerminalChrome(
-        config?.settings.theme ?? 'dark',
-        config?.settings.appearance
-      ),
+      resolveOpaqueTerminalChrome(config?.settings.theme ?? 'dark', config?.settings.appearance),
     [config?.settings.appearance, config?.settings.theme]
   )
   const terminalAppearance = useMemo(
@@ -157,19 +152,11 @@ export function TerminalPage({ active }: { active: boolean }) {
     [config?.settings.terminalAppearance]
   )
   const terminalTheme = useMemo(
-    () =>
-      resolveTerminalTheme(
-        terminalAppearance,
-        config?.settings.theme ?? 'dark'
-      ),
+    () => resolveTerminalTheme(terminalAppearance, config?.settings.theme ?? 'dark'),
     [config?.settings.theme, terminalAppearance]
   )
   const terminalSurface = useMemo(
-    () =>
-      colorWithAlpha(
-        terminalTheme.background || '#0f1013',
-        terminalAppearance.opacity / 100
-      ),
+    () => colorWithAlpha(terminalTheme.background || '#0f1013', terminalAppearance.opacity / 100),
     [terminalAppearance.opacity, terminalTheme.background]
   )
   const terminalBackgroundUrl = useMemo(
@@ -216,7 +203,9 @@ export function TerminalPage({ active }: { active: boolean }) {
       .then((terminals) => {
         const activeIds = new Set(useAppStore.getState().terminalTabs.map((item) => item.id))
         const orphaned = terminals.filter((terminal) => !activeIds.has(terminal.id))
-        return Promise.allSettled(orphaned.map((terminal) => window.api.terminal.close(terminal.id)))
+        return Promise.allSettled(
+          orphaned.map((terminal) => window.api.terminal.close(terminal.id))
+        )
       })
       .catch(() => {})
   }, [terminalRestorePending])
@@ -248,10 +237,7 @@ export function TerminalPage({ active }: { active: boolean }) {
 
   useEffect(() => {
     if (!workspacePath || !activeTab) return
-    updateTerminalLayout(
-      workspacePath,
-      (current) => current ?? terminalLeaf(activeTab.id)
-    )
+    updateTerminalLayout(workspacePath, (current) => current ?? terminalLeaf(activeTab.id))
   }, [activeTab?.id, layout, updateTerminalLayout, workspacePath])
 
   useEffect(() => {
@@ -323,9 +309,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     if (!workspacePath || !activeTab) return
     if (currentLeafCount + 1 > limit) return
     const targetId = activeTab.id
-    const available = repoTabs.find(
-      (tab) => !leafIds.includes(tab.id) && tab.id !== targetId
-    )
+    const available = repoTabs.find((tab) => !leafIds.includes(tab.id) && tab.id !== targetId)
     let newTabId = available?.id
     if (!newTabId) {
       if (repoTabs.length >= limit || loading.terminal) return
@@ -335,9 +319,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     const splitId = nextTerminalSplitId()
     setLayout((current) => {
       const base =
-        current && terminalLayoutContains(current, targetId)
-          ? current
-          : terminalLeaf(targetId)
+        current && terminalLayoutContains(current, targetId) ? current : terminalLeaf(targetId)
       return splitTerminalLeaf(base, targetId, newTabId!, direction, splitId)
     })
     if (available) setActiveTerminal(workspacePath, newTabId)
@@ -369,24 +351,15 @@ export function TerminalPage({ active }: { active: boolean }) {
     )
   }
 
-  const moveTerminalPane = (
-    sourceId: string,
-    targetId: string,
-    zone: TerminalDropZone
-  ) => {
+  const moveTerminalPane = (sourceId: string, targetId: string, zone: TerminalDropZone) => {
     if (!workspacePath || sourceId === targetId) return
     setLayout((current) =>
-      current
-        ? moveTerminalLeaf(current, sourceId, targetId, zone, nextTerminalSplitId())
-        : current
+      current ? moveTerminalLeaf(current, sourceId, targetId, zone, nextTerminalSplitId()) : current
     )
     setActiveTerminal(workspacePath, sourceId)
   }
 
-  const startTabDrag = (
-    event: React.PointerEvent<HTMLButtonElement>,
-    tabId: string
-  ) => {
+  const startTabDrag = (event: React.PointerEvent<HTMLButtonElement>, tabId: string) => {
     if (event.button !== 0) return
     const startX = event.clientX
     const startY = event.clientY
@@ -410,9 +383,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     const updateHover = (moveEvent: PointerEvent) => {
       const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY)
       const pane =
-        target instanceof Element
-          ? target.closest<HTMLElement>('[data-terminal-pane-id]')
-          : null
+        target instanceof Element ? target.closest<HTMLElement>('[data-terminal-pane-id]') : null
       const targetId = pane?.dataset.terminalPaneId
       if (!targetId || targetId === tabId) {
         if (dragHoverRef.current) {
@@ -425,15 +396,7 @@ export function TerminalPage({ active }: { active: boolean }) {
       const x = (moveEvent.clientX - rect.left) / Math.max(1, rect.width)
       const y = (moveEvent.clientY - rect.top) / Math.max(1, rect.height)
       const zone: TerminalDropZone =
-        x < 0.25
-          ? 'left'
-          : x > 0.75
-            ? 'right'
-            : y < 0.25
-              ? 'top'
-              : y > 0.75
-                ? 'bottom'
-                : 'center'
+        x < 0.25 ? 'left' : x > 0.75 ? 'right' : y < 0.25 ? 'top' : y > 0.75 ? 'bottom' : 'center'
       const next = { tabId: targetId, zone }
       dragHoverRef.current = next
       setDragHover(next)
@@ -493,13 +456,9 @@ export function TerminalPage({ active }: { active: boolean }) {
         frame = 0
         const ratio =
           divider.direction === 'row'
-            ? (moveEvent.clientX -
-                rect.left -
-                (divider.area.left / 100) * rect.width) /
+            ? (moveEvent.clientX - rect.left - (divider.area.left / 100) * rect.width) /
               ((divider.area.width / 100) * rect.width)
-            : (moveEvent.clientY -
-                rect.top -
-                (divider.area.top / 100) * rect.height) /
+            : (moveEvent.clientY - rect.top - (divider.area.top / 100) * rect.height) /
               ((divider.area.height / 100) * rect.height)
         setLayout((current) =>
           current ? updateTerminalSplitRatio(current, divider.id, ratio) : current
@@ -519,36 +478,7 @@ export function TerminalPage({ active }: { active: boolean }) {
     resizeCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', cleanup)
-    document.body.style.cursor =
-      divider.direction === 'row' ? 'col-resize' : 'row-resize'
-  }
-
-  if (!repo && repoTabs.length === 0) {
-    return (
-      <div
-        className="flex h-full items-center justify-center"
-        style={{ ...terminalChrome, backgroundColor: terminalSurface }}
-      >
-        <EmptyState
-          icon={<TerminalIcon className="h-5 w-5" />}
-          title={t('terminalNoRepoTitle')}
-          description={t('terminalNoRepoDesc')}
-          action={
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {workspacePath ? (
-                <Button variant="secondary" onClick={() => void newTerminal()}>
-                  <Plus className="h-3.5 w-3.5" />
-                  {t('terminalNewGlobal')}
-                </Button>
-              ) : null}
-              <Button variant="primary" onClick={() => setActivePage('repos')}>
-                {t('navRepos')}
-              </Button>
-            </div>
-          }
-        />
-      </div>
-    )
+    document.body.style.cursor = divider.direction === 'row' ? 'col-resize' : 'row-resize'
   }
 
   useEffect(() => {
@@ -582,7 +512,43 @@ export function TerminalPage({ active }: { active: boolean }) {
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [active, activeTab, closeTerminalTab, newTerminal, repoTabs, setActiveTerminal, splitTerminal, workspacePath])
+  }, [
+    active,
+    activeTab,
+    closeTerminalTab,
+    newTerminal,
+    repoTabs,
+    setActiveTerminal,
+    splitTerminal,
+    workspacePath
+  ])
+  if (!repo && repoTabs.length === 0) {
+    return (
+      <div
+        className="flex h-full items-center justify-center"
+        style={{ ...terminalChrome, backgroundColor: terminalSurface }}
+      >
+        <EmptyState
+          icon={<TerminalIcon className="h-5 w-5" />}
+          title={t('terminalNoRepoTitle')}
+          description={t('terminalNoRepoDesc')}
+          action={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {workspacePath ? (
+                <Button variant="secondary" onClick={() => void newTerminal()}>
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('terminalNewGlobal')}
+                </Button>
+              ) : null}
+              <Button variant="primary" onClick={() => setActivePage('repos')}>
+                {t('navRepos')}
+              </Button>
+            </div>
+          }
+        />
+      </div>
+    )
+  }
 
   return (
     <div
@@ -612,7 +578,10 @@ export function TerminalPage({ active }: { active: boolean }) {
                 {t('terminalPageTitle')}
               </h1>
               <Badge variant="outline">{repo?.name ?? t('terminalSystemEnv')}</Badge>
-              <span className="code-font truncate text-[10px] text-[var(--faint)]" title={workspacePath}>
+              <span
+                className="code-font truncate text-[10px] text-[var(--faint)]"
+                title={workspacePath}
+              >
                 {shortPath(workspacePath)}
               </span>
             </div>
@@ -730,18 +699,14 @@ export function TerminalPage({ active }: { active: boolean }) {
           </Tooltip>
           <Tooltip
             content={
-              terminalFullscreen
-                ? t('terminalExitFullscreen')
-                : t('terminalEnterFullscreen')
+              terminalFullscreen ? t('terminalExitFullscreen') : t('terminalEnterFullscreen')
             }
           >
             <Button
               size="icon"
               variant="ghost"
               aria-label={
-                terminalFullscreen
-                  ? t('terminalExitFullscreen')
-                  : t('terminalEnterFullscreen')
+                terminalFullscreen ? t('terminalExitFullscreen') : t('terminalEnterFullscreen')
               }
               onClick={toggleTerminalFullscreen}
             >
@@ -792,10 +757,7 @@ export function TerminalPage({ active }: { active: boolean }) {
 
       <div
         ref={layoutRef}
-        className={cn(
-          'relative min-h-0 flex-1 overflow-hidden',
-          dragging && 'select-none'
-        )}
+        className={cn('relative min-h-0 flex-1 overflow-hidden', dragging && 'select-none')}
         style={terminalBackgroundUrl ? undefined : { backgroundColor: terminalSurface }}
       >
         {terminalBackgroundUrl ? (
@@ -858,9 +820,7 @@ export function TerminalPage({ active }: { active: boolean }) {
             <div
               className={cn(
                 'bg-[var(--border)] transition-colors group-hover:bg-[var(--accent)]',
-                divider.direction === 'row'
-                  ? 'mx-auto h-full w-px'
-                  : 'my-auto h-px w-full'
+                divider.direction === 'row' ? 'mx-auto h-full w-px' : 'my-auto h-px w-full'
               )}
             />
           </div>

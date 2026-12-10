@@ -13,9 +13,12 @@ export function loadPersistedOpenRepos(): { openRepoPaths: string[]; selectedRep
       tabsClosed?: unknown
     }
     const openRepoPaths = Array.isArray(parsed.openRepoPaths)
-      ? parsed.openRepoPaths.filter((item): item is string => typeof item === 'string' && item.length > 0)
+      ? parsed.openRepoPaths.filter(
+          (item): item is string => typeof item === 'string' && item.length > 0
+        )
       : []
-    const selectedRepoPath = typeof parsed.selectedRepoPath === 'string' ? parsed.selectedRepoPath : ''
+    const selectedRepoPath =
+      typeof parsed.selectedRepoPath === 'string' ? parsed.selectedRepoPath : ''
     tabsClosedPreference = parsed.tabsClosed === true
     const uniqueOpen = [...new Set(openRepoPaths)]
     if (selectedRepoPath && !uniqueOpen.includes(selectedRepoPath)) {
@@ -45,8 +48,6 @@ export function persistOpenRepos(
 }
 
 const REPOS_CACHE_KEY = 'gitmanager.repos.v1'
-const cancelledAgentPlans = new Set<string>()
-const cancelledCoordinators = new Set<string>()
 
 export function isCachedRepo(value: unknown): value is RepoInfo {
   if (!value || typeof value !== 'object') return false
