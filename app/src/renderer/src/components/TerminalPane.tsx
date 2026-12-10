@@ -17,6 +17,7 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAgentRuntime } from '@/lib/terminalAgentRuntime'
+import { readTerminalScreenReaderMode, TERMINAL_A11Y_EVENT } from '@/lib/terminalA11y'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -138,6 +139,17 @@ export function TerminalPane({
   }, [active, visible])
 
   useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ enabled?: boolean }>).detail
+      if (terminalRef.current && detail) {
+        terminalRef.current.options.screenReaderMode = detail.enabled === true
+      }
+    }
+    window.addEventListener(TERMINAL_A11Y_EVENT, handler)
+    return () => window.removeEventListener(TERMINAL_A11Y_EVENT, handler)
+  }, [])
+
+  useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
@@ -150,7 +162,10 @@ export function TerminalPane({
       lineHeight: initial.lineHeight,
       letterSpacing: initial.letterSpacing,
       scrollback: initial.scrollback,
-      screenReaderMode: true,
+      // Off by default: xterm's screen-reader mode routes input through the
+      // accessibility tree and breaks IME composition in WebView2/Chromium.
+      // Users who need it can enable it in Settings.
+      screenReaderMode: readTerminalScreenReaderMode(),
       rightClickSelectsWord: true,
       allowTransparency: true,
       // ConPTY needs xterm's Windows PTY workarounds; without these, resizing

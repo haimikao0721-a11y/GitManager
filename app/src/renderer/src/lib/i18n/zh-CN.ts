@@ -569,6 +569,8 @@ export const zhCN = {
   terminalExternal: '在外部终端打开',
   terminalLoading: '正在创建终端…',
   terminalLimitLabel: '终端数量上限',
+  terminalScreenReaderLabel: '终端屏幕阅读模式',
+  terminalScreenReaderDesc: '为读屏软件提供终端内容；开启后可能影响中文输入法，默认关闭。',
   initFailed: '初始化失败',
   readConfigFailed: '读取配置失败',
   accountUpdated: '账号已更新',

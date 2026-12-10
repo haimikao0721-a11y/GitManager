@@ -36,6 +36,7 @@ import {
   Tooltip
 } from '@/components/ui'
 import { cn, copyText, isImeComposing, shortPath } from '@/lib/utils'
+import { readTerminalScreenReaderMode, writeTerminalScreenReaderMode } from '@/lib/terminalA11y'
 
 interface ConfirmState {
   title: string
@@ -95,6 +96,7 @@ export function SettingsPage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [editorDraft, setEditorDraft] = useState('code')
   const [terminalDraft, setTerminalDraft] = useState('wt')
+  const [screenReaderMode, setScreenReaderMode] = useState(readTerminalScreenReaderMode)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
 
   useEffect(() => {
@@ -253,6 +255,24 @@ export function SettingsPage() {
                   ))}
                 </Select>
               </Field>
+
+              <div className="flex items-center justify-between gap-4 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--text)]">
+                    {t('terminalScreenReaderLabel')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-4 text-[var(--muted)]">
+                    {t('terminalScreenReaderDesc')}
+                  </div>
+                </div>
+                <Switch
+                  checked={screenReaderMode}
+                  onCheckedChange={(checked) => {
+                    setScreenReaderMode(checked)
+                    writeTerminalScreenReaderMode(checked)
+                  }}
+                />
+              </div>
 
               <Field label={t('editorCmdLabel')}>
                 <Input

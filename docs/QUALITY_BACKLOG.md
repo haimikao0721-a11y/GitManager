@@ -57,9 +57,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-17 Stop adding `D:\` to the default scan roots.
 - [x] P1-18 i18n dictionaries split into `lib/i18n/zh-CN.ts` and `lib/i18n/en.ts`.
 - [x] P1-19 Lighthouse accessibility/SEO/best-practices all 1.0 with no
-  failures; includes screen-reader terminal mode, live regions, nav state,
-  labels, contrast fixes and IME composition guards on Enter-to-submit
-  handlers (composer, palette, terminal search, commit, settings).
+  failures; includes opt-in screen-reader terminal mode (default off to keep
+  CJK IME working), live regions, nav state, labels, contrast fixes and IME
+  composition guards on Enter-to-submit handlers.
 - [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
   with automatic `session/new` fallback; completed history survives restarts.
 - [x] P1-21 Configurable scrollback, WebGL renderer and list virtualization.

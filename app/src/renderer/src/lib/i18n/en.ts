@@ -577,6 +577,9 @@ export const en: Messages = {
   terminalExternal: 'Open in external terminal',
   terminalLoading: 'Creating terminal…',
   terminalLimitLabel: 'Terminal limit',
+  terminalScreenReaderLabel: 'Terminal screen-reader mode',
+  terminalScreenReaderDesc:
+    'Exposes terminal content to screen readers; may interfere with CJK IME input. Off by default.',
   initFailed: 'Initialization failed',
   readConfigFailed: 'Failed to load configuration',
   accountUpdated: 'Account updated',
