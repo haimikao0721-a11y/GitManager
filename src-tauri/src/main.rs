@@ -14,6 +14,9 @@ use tauri::{
     tray::TrayIconBuilder,
     Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
 };
+use tauri_plugin_global_shortcut::{
+    Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
+};
 
 struct CoreState(Mutex<Option<Child>>);
 
@@ -206,8 +209,24 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
 }
 
 fn main() {
+    let hotkey = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyG);
+    let handler_hotkey = hotkey.clone();
     tauri::Builder::default()
-        .setup(|app| {
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(move |app, shortcut, event| {
+                    if shortcut == &handler_hotkey && event.state() == ShortcutState::Pressed {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                })
+                .build(),
+        )
+        .setup(move |app| {
+            let _ = app.global_shortcut().register(hotkey.clone());
             let (port, child) = start_core(app)?;
             app.manage(CoreState(Mutex::new(child)));
             let url = format!("http://127.0.0.1:{}/", port);

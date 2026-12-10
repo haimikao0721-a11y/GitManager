@@ -28,8 +28,9 @@ larger host work. They are not code-complete blockers for the portable build.
   have a tray icon with Show/Quit; closing the portable window hides it to the
   tray.
 - The Tauri tray can open additional windows sharing the same core URL.
-- Native portable multi-window, autostart and global hotkey are not implemented
-  yet.
+- Both desktop hosts register the global hotkey Ctrl+Alt+G to show/focus the
+  main window.
+- Native portable multi-window and autostart are not implemented yet.
 
 ## Platform scope (P2-08)
 

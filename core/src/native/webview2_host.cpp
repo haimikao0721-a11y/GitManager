@@ -448,6 +448,7 @@ bool WebView2Host::InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::str
                             nullptr, nullptr, hInstance, this);
     if (!hwnd_) return false;
     AddTrayIcon();
+    RegisterHotKey(hwnd_, 1, MOD_CONTROL | MOD_ALT, 'G');
 
     UpdateDpi(GetDpiForWindow(hwnd_));
     RECT rc{};
@@ -1088,6 +1089,12 @@ LRESULT WebView2Host::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_APP_WV_POST_JSON:
             FlushOutboundJson();
             return 0;
+        case WM_HOTKEY:
+            if (wParam == 1) {
+                ShowWindow(hwnd_, SW_RESTORE);
+                SetForegroundWindow(hwnd_);
+            }
+            return 0;
         case WM_APP_TRAY:
             if (lParam == WM_LBUTTONDBLCLK) {
                 ShowWindow(hwnd_, SW_RESTORE);
@@ -1105,6 +1112,7 @@ LRESULT WebView2Host::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_DESTROY:
+            UnregisterHotKey(hwnd_, 1);
             RemoveTrayIcon();
             g_shuttingDown.store(true);
             KillTimer(hwnd_, splashTimerId_);

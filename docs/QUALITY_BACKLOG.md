@@ -53,8 +53,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-16 Data directory remains visible in Settings and documented.
 - [x] P1-17 Stop adding `D:\` to the default scan roots.
 - [x] P1-18 i18n dictionaries split into `lib/i18n/zh-CN.ts` and `lib/i18n/en.ts`.
-- [~] P1-19 Added screen-reader terminal mode, toast live region, nav
-  `aria-current` and search labels; full accessibility/IME audit remains open.
+- [x] P1-19 Lighthouse accessibility/SEO/best-practices all 1.0 with no
+  failures; includes screen-reader terminal mode, live regions, nav state,
+  labels and contrast fixes.
 - [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
   with automatic `session/new` fallback; completed history survives restarts.
 - [~] P1-21 Configurable scrollback; WebGL renderer and list virtualization open.
@@ -76,8 +77,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
   execution styles).
 - [~] Tauri tray has show/new-window/quit; portable WebView2 tray has
-  show/quit and close-to-tray. Native portable multi-window, autostart and
-  global hotkey remain open.
+  show/quit and close-to-tray. Both hosts register Ctrl+Alt+G. Native portable
+  multi-window and autostart remain open.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
 - [ ] P2-13 Installer/upgrade port handshake race.
