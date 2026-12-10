@@ -8,7 +8,6 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
-#include <winternl.h>
 
 #include <algorithm>
 #include <chrono>
@@ -697,21 +696,12 @@ json Dispatch(const std::string& method, const json& params) {
 
     // system / config -------------------------------------------------
     if (method == "system.info") {
-        using RtlGetVersionFn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
-        auto rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(
-            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion"));
-        RTL_OSVERSIONINFOW versionInfo{};
-        versionInfo.dwOSVersionInfoSize = sizeof(versionInfo);
-        const int osBuild = rtlGetVersion && rtlGetVersion(&versionInfo) == 0
-                                ? static_cast<int>(versionInfo.dwBuildNumber)
-                                : 0;
         return json{
             {"version", GITMANAGER_VERSION},
             {"configPath", g_configPath},
             {"dataDir", g_dataDir},
             {"platform", "windows"},
             {"arch", "x64"},
-            {"osBuild", osBuild},
             {"cwd", PathToUtf8(fs::current_path())},
             {"home", HomeDir()},
             {"git", CheckGitVersion(false)},

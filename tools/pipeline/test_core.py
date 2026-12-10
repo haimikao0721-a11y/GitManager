@@ -226,7 +226,6 @@ def main() -> int:
         info = core.rpc("system.info")
         check(info["version"] == "0.1.5", "system.version")
         check(info["git"]["installed"] is True, "git installed")
-        check(info.get("osBuild", 0) > 0, "system.info exposes the Windows build")
         version_info = core.get_json("/api/version")
         check(
             bool(version_info.get("launchToken"))

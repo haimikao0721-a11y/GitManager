@@ -154,7 +154,6 @@ export function TerminalPane({
     if (!container) return
 
     const initial = desiredOptionsRef.current
-    const osBuild = useAppStore.getState().system?.osBuild ?? 0
     const term = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
@@ -171,10 +170,7 @@ export function TerminalPane({
       allowTransparency: true,
       // ConPTY needs xterm's Windows PTY workarounds; without these, resizing
       // and redraws can leave stale rows or lose scrollback data.
-      windowsPty:
-        osBuild >= 21376
-          ? { backend: 'conpty', buildNumber: osBuild }
-          : { backend: 'conpty' },
+      windowsPty: { backend: 'conpty' },
       theme: initial.theme
     })
     const fit = new FitAddon()
