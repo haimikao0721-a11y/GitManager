@@ -146,6 +146,7 @@ const THEME_CHROME_COLORS: Record<Theme, { color: string; scheme: 'dark' | 'ligh
 let configSaveTimer: number | null = null
 let configRevision = 0
 let configSaveChain: Promise<void> = Promise.resolve()
+let lastNativeTheme: Theme | null = null
 
 function cancelPendingConfigSave(): void {
   if (configSaveTimer !== null) {
@@ -185,7 +186,10 @@ function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | nul
       : color
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', effectiveChrome)
-  window.api.setTheme(theme)
+  if (lastNativeTheme !== theme) {
+    lastNativeTheme = theme
+    window.api.setTheme(theme)
+  }
 }
 
 

@@ -92,6 +92,37 @@ interface SliderRowProps {
 }
 
 function SliderRow({ label, value, min, max, unit, disabled, hint, onChange }: SliderRowProps) {
+  const [local, setLocal] = useState(value)
+  const timer = useRef<number | null>(null)
+  const lastSent = useRef(0)
+  const dragging = useRef(false)
+
+  useEffect(() => {
+    if (!dragging.current) setLocal(value)
+  }, [value])
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current)
+    },
+    []
+  )
+
+  const commit = (next: number) => {
+    const now = Date.now()
+    const elapsed = now - lastSent.current
+    if (elapsed >= 90) {
+      lastSent.current = now
+      onChange(next)
+      return
+    }
+    if (timer.current !== null) window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      lastSent.current = Date.now()
+      onChange(next)
+    }, 90 - elapsed)
+  }
+
   return (
     <div className={cn('space-y-1.5', disabled && 'pointer-events-none opacity-50')}>
       <div className="flex items-center justify-between gap-2 text-xs">
@@ -102,7 +133,7 @@ function SliderRow({ label, value, min, max, unit, disabled, hint, onChange }: S
           ) : null}
         </span>
         <span className="code-font tabular-nums text-[var(--muted)]">
-          {value}
+          {local}
           {unit}
         </span>
       </div>
@@ -110,9 +141,27 @@ function SliderRow({ label, value, min, max, unit, disabled, hint, onChange }: S
         type="range"
         min={min}
         max={max}
-        value={value}
+        value={local}
         disabled={disabled}
-        onChange={(event) => onChange(Number(event.target.value))}
+        onPointerDown={() => {
+          dragging.current = true
+        }}
+        onChange={(event) => {
+          const next = Number(event.target.value)
+          setLocal(next)
+          commit(next)
+        }}
+        onPointerUp={() => {
+          dragging.current = false
+          if (local !== value) onChange(local)
+        }}
+        onPointerCancel={() => {
+          dragging.current = false
+        }}
+        onBlur={() => {
+          dragging.current = false
+          if (local !== value) onChange(local)
+        }}
         className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--panel-hover)] accent-[var(--accent)]"
       />
     </div>

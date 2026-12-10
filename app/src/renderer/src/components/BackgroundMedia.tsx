@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import type { AppearanceSettings, Theme } from '@/types/api'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 
-export function BackgroundMedia({
+function BackgroundMediaImpl({
   theme,
   appearance,
   className,
@@ -90,3 +90,27 @@ export function BackgroundMedia({
     </div>
   )
 }
+
+export const BackgroundMedia = memo(BackgroundMediaImpl, (prev, next) => {
+  if (
+    prev.theme !== next.theme ||
+    prev.className !== next.className ||
+    prev.silent !== next.silent
+  ) {
+    return false
+  }
+  const a = prev.appearance
+  const b = next.appearance
+  return (
+    a?.backgroundImage === b?.backgroundImage &&
+    a?.backgroundFit === b?.backgroundFit &&
+    a?.backgroundScale === b?.backgroundScale &&
+    a?.backgroundPositionX === b?.backgroundPositionX &&
+    a?.backgroundPositionY === b?.backgroundPositionY &&
+    a?.backgroundOpacity === b?.backgroundOpacity &&
+    a?.backgroundBlur === b?.backgroundBlur &&
+    a?.backgroundOverlayOpacity === b?.backgroundOverlayOpacity &&
+    a?.backgroundVolume === b?.backgroundVolume &&
+    a?.backgroundMuted === b?.backgroundMuted
+  )
+})
