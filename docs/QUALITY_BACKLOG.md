@@ -79,9 +79,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [ ] P2-08 Cross-platform plan.
 - [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
   execution styles).
-- [~] Tauri tray has show/new-window/autostart/quit; portable WebView2 tray has
-  show/autostart/quit and close-to-tray. Both hosts register Ctrl+Alt+G. Native
-  portable multi-window remains open.
+- [x] Tauri and portable WebView2 trays expose show/new-window/autostart/quit;
+  portable windows share the in-process core, broadcast agent events to every
+  window and keep per-window close-to-tray state. Both register Ctrl+Alt+G.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
 - [ ] P2-13 Installer/upgrade port handshake race.

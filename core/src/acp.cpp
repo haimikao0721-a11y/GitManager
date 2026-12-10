@@ -1406,18 +1406,38 @@ void AgentTaskManager::SetEventSink(EventSink sink) {
     sink_ = std::move(sink);
 }
 
+AgentTaskManager::EventSinkId AgentTaskManager::AddEventSink(EventSink sink) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const EventSinkId id = nextSinkId_++;
+    sinks_[id] = std::move(sink);
+    return id;
+}
+
+void AgentTaskManager::RemoveEventSink(EventSinkId id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    sinks_.erase(id);
+}
+
 void AgentTaskManager::EmitEvent(const std::string& eventName, const json& taskJson) {
     EventSink sinkCopy;
+    std::vector<EventSink> sinkCopies;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         sinkCopy = sink_;
+        sinkCopies.reserve(sinks_.size());
+        for (const auto& [id, sink] : sinks_) {
+            (void)id;
+            sinkCopies.push_back(sink);
+        }
     }
-    if (sinkCopy) {
-        sinkCopy(json{
-            {"type", "agent-task-event"},
-            {"event", eventName},
-            {"task", taskJson},
-        });
+    const json payload{
+        {"type", "agent-task-event"},
+        {"event", eventName},
+        {"task", taskJson},
+    };
+    if (sinkCopy) sinkCopy(payload);
+    for (const auto& sink : sinkCopies) {
+        if (sink) sink(payload);
     }
 }
 

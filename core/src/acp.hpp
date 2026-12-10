@@ -4,8 +4,11 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
+#include <unordered_map>
+#include <vector>
 
 namespace gs {
 
@@ -17,6 +20,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd = {},
 class AgentTaskManager {
 public:
     using EventSink = std::function<void(const json&)>;
+    using EventSinkId = std::uint64_t;
 
     static AgentTaskManager& Instance();
 
@@ -24,6 +28,8 @@ public:
     AgentTaskManager& operator=(const AgentTaskManager&) = delete;
 
     void SetEventSink(EventSink sink);
+    EventSinkId AddEventSink(EventSink sink);
+    void RemoveEventSink(EventSinkId id);
     json StartTask(const AgentExtension& ext, const std::string& repoPath,
                    const std::string& prompt, const std::string& filePath = {},
                    const std::string& selectedText = {},
@@ -63,6 +69,8 @@ private:
     std::unordered_map<std::string, std::shared_ptr<TaskState>> tasks_;
     std::vector<std::string> order_;
     EventSink sink_;
+    std::unordered_map<EventSinkId, EventSink> sinks_;
+    EventSinkId nextSinkId_ = 1;
     std::atomic<int> activeWorkers_{0};
     std::mutex workerMutex_;
     std::condition_variable workerCv_;

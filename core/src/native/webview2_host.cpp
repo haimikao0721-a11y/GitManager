@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 namespace gs::native {
 
@@ -123,21 +124,52 @@ struct ComCallback {
     }
 };
 
+std::mutex g_windowsMutex;
+std::vector<HWND> g_windows;
+std::atomic<int> g_windowCount{0};
+
+void RegisterWindow(HWND hwnd) {
+    std::lock_guard<std::mutex> lock(g_windowsMutex);
+    g_windows.push_back(hwnd);
+}
+
+void UnregisterWindow(HWND hwnd) {
+    std::lock_guard<std::mutex> lock(g_windowsMutex);
+    g_windows.erase(std::remove(g_windows.begin(), g_windows.end(), hwnd), g_windows.end());
+}
+
+void RequestAppQuit() {
+    g_shuttingDown.store(true);
+    std::lock_guard<std::mutex> lock(g_windowsMutex);
+    for (HWND hwnd : g_windows) {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+}
+
+void PostJsonToWindow(HWND hwnd, const json& payload) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+    auto* text = new std::string(JsonDump(payload));
+    if (!PostMessageW(hwnd, WM_APP_WV_POST_JSON_DIRECT, 0, reinterpret_cast<LPARAM>(text))) {
+        delete text;
+    }
+}
+
 }  // namespace
 
-WebView2Host::WebView2Host() {
-    InitBackendState();
+WebView2Host::WebView2Host(bool secondary, std::string profileSuffix)
+    : secondary_(secondary), profileSuffix_(std::move(profileSuffix)) {
+    g_windowCount.fetch_add(1);
+    if (!secondary_) InitBackendState();
     theme_ = g_config.settings.theme;
     accentHex_ = g_config.settings.appearance.accentColor;
-    AgentTaskManager::Instance().SetEventSink([this](const json& ev) {
-        PostJsonToJs(ev);
-    });
 }
 
 WebView2Host::~WebView2Host() {
     RemoveTrayIcon();
-    AgentTaskManager::Instance().SetEventSink(nullptr);
-    AgentTaskManager::Instance().CancelAll();
+    AgentTaskManager::Instance().RemoveEventSink(eventSinkId_);
+    if (g_windowCount.fetch_sub(1) == 1) {
+        AgentTaskManager::Instance().CancelAll();
+    }
     UnsubscribeWatcher();
     StopAllTerminalStreams();
     if (controller_) {
@@ -163,6 +195,19 @@ WebView2Host::~WebView2Host() {
     SafeRel(fmtBadge_);
     SafeRel(dwriteFactory_);
     SafeRel(d2dFactory_);
+}
+
+void WebView2Host::OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo) {
+    static std::atomic<int> counter{1};
+    const int index = counter.fetch_add(1);
+    std::thread([hInstance, initialRepo, index]() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        WebView2Host host(true, "-window-" + std::to_string(index));
+        if (host.InitAndShow(hInstance, SW_SHOWNORMAL, initialRepo)) {
+            host.RunMessageLoop();
+        }
+        CoUninitialize();
+    }).detach();
 }
 
 fs::path WebView2Host::ResolveWebRoot() const {
@@ -447,8 +492,15 @@ bool WebView2Host::InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::str
                             CW_USEDEFAULT, CW_USEDEFAULT, 1460, 920,
                             nullptr, nullptr, hInstance, this);
     if (!hwnd_) return false;
-    AddTrayIcon();
-    RegisterHotKey(hwnd_, 1, MOD_CONTROL | MOD_ALT, 'G');
+    RegisterWindow(hwnd_);
+    eventSinkId_ =
+        AgentTaskManager::Instance().AddEventSink([hwnd = hwnd_](const json& ev) {
+            PostJsonToWindow(hwnd, ev);
+        });
+    if (!secondary_) {
+        AddTrayIcon();
+        RegisterHotKey(hwnd_, 1, MOD_CONTROL | MOD_ALT, 'G');
+    }
 
     UpdateDpi(GetDpiForWindow(hwnd_));
     RECT rc{};
@@ -485,7 +537,8 @@ void WebView2Host::StartWebView2Init() {
         return;
     }
 
-    fs::path profileDir = PathFromUtf8(g_dataDir) / L"webview2-profile";
+    fs::path profileDir =
+        PathFromUtf8(g_dataDir) / (L"webview2-profile" + Utf8ToWide(profileSuffix_));
     EnsureDirectory(profileDir);
 
     auto* handler = ComCallback<HRESULT, void*>::Create(
@@ -646,9 +699,13 @@ void WebView2Host::OnWebMessageReceived(wv2::ICoreWebView2WebMessageReceivedEven
 }
 
 void WebView2Host::PostJsonToJs(const json& payload) {
+    EnqueueOutboundJson(JsonDump(payload));
+}
+
+void WebView2Host::EnqueueOutboundJson(std::string text) {
     {
         std::lock_guard<std::mutex> lock(outMutex_);
-        outQueue_.push_back(JsonDump(payload));
+        outQueue_.push_back(std::move(text));
     }
     if (hwnd_ && IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP_WV_POST_JSON, 0, 0);
 }
@@ -786,8 +843,7 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
         return;
     }
     if (kind == "app.quit") {
-        g_shuttingDown.store(true);
-        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        RequestAppQuit();
         return;
     }
     if (kind == "repo.subscribe") {
@@ -1050,6 +1106,7 @@ void WebView2Host::ShowTrayMenu(POINT point) {
     if (!menu) return;
     const bool autostart = IsAutostartEnabled();
     AppendMenuW(menu, MF_STRING, 1, L"显示窗口 / Show");
+    AppendMenuW(menu, MF_STRING, 4, L"新窗口 / New Window");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING | (autostart ? MF_CHECKED : MF_UNCHECKED), 3,
                 L"开机自启 / Start with Windows");
@@ -1064,10 +1121,11 @@ void WebView2Host::ShowTrayMenu(POINT point) {
         ShowWindow(hwnd_, SW_RESTORE);
         SetForegroundWindow(hwnd_);
     } else if (command == 2) {
-        g_shuttingDown.store(true);
-        PostMessageW(hwnd_, WM_CLOSE, 0, 0);
+        RequestAppQuit();
     } else if (command == 3) {
         SetAutostartEnabled(!autostart);
+    } else if (command == 4) {
+        OpenNewWindow(hInstance_, {});
     }
 }
 
@@ -1135,6 +1193,14 @@ LRESULT WebView2Host::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         case WM_APP_WV_POST_JSON:
             FlushOutboundJson();
             return 0;
+        case WM_APP_WV_POST_JSON_DIRECT: {
+            std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(lParam));
+            if (text) EnqueueOutboundJson(std::move(*text));
+            return 0;
+        }
+        case WM_APP_OPEN_WINDOW:
+            OpenNewWindow(hInstance_, {});
+            return 0;
         case WM_HOTKEY:
             if (wParam == 1) {
                 ShowWindow(hwnd_, SW_RESTORE);
@@ -1158,9 +1224,9 @@ LRESULT WebView2Host::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             break;
         case WM_DESTROY:
+            UnregisterWindow(hwnd_);
             UnregisterHotKey(hwnd_, 1);
             RemoveTrayIcon();
-            g_shuttingDown.store(true);
             KillTimer(hwnd_, splashTimerId_);
             KillTimer(hwnd_, 2);
             UnsubscribeWatcher();

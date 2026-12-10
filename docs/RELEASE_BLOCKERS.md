@@ -27,13 +27,13 @@ larger host work. They are not code-complete blockers for the portable build.
 - The Tauri installed build and the portable `GitNative.exe` WebView2 host both
   have a tray icon with Show/Quit; closing the portable window hides it to the
   tray.
-- The Tauri tray can open additional windows sharing the same core URL.
+- The Tauri tray and the portable WebView2 tray can open additional windows.
+  Portable windows share the in-process core, use per-window WebView2 profiles,
+  receive broadcast agent events, and keep per-window close-to-tray state.
 - Both desktop hosts register the global hotkey Ctrl+Alt+G to show/focus the
   main window.
 - Both hosts expose a tray toggle for Windows autostart
   (`HKCU\...\Run\GitManager` for the portable host).
-- Native portable multi-window is not implemented yet: the portable host keeps a
-  single-instance mutex and one WebView2 controller.
 
 ## Platform scope (P2-08)
 

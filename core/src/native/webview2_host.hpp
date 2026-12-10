@@ -11,6 +11,7 @@
 #include <winreg.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -23,13 +24,16 @@ namespace gs::native {
 
 constexpr UINT WM_APP_WV_POST_JSON = WM_APP + 201;
 constexpr UINT WM_APP_TRAY = WM_APP + 202;
+constexpr UINT WM_APP_WV_POST_JSON_DIRECT = WM_APP + 203;
+constexpr UINT WM_APP_OPEN_WINDOW = WM_APP + 204;
 
 class WebView2Host {
 public:
-    WebView2Host();
+    explicit WebView2Host(bool secondary = false, std::string profileSuffix = {});
     ~WebView2Host();
 
     static bool IsRuntimeAvailable();
+    static void OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo = {});
     bool InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::string& initialRepo = {});
     int RunMessageLoop();
     bool RenderSplashSmoke(const std::string& outPngPath);
@@ -58,6 +62,7 @@ private:
     void StartWebView2Init();
 
     void PostJsonToJs(const json& payload);
+    void EnqueueOutboundJson(std::string text);
     void FlushOutboundJson();
     void HandleIncomingJson(const json& msg);
 
@@ -74,6 +79,9 @@ private:
 
     HINSTANCE hInstance_ = nullptr;
     HWND hwnd_ = nullptr;
+    bool secondary_ = false;
+    std::string profileSuffix_;
+    std::uint64_t eventSinkId_ = 0;
     NOTIFYICONDATAW trayData_{};
     bool trayAdded_ = false;
     float dpiScale_ = 1.0f;
