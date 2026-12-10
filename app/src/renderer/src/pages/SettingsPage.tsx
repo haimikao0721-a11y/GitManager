@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Copy,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
@@ -81,6 +82,7 @@ export function SettingsPage() {
   const generateSshKey = useAppStore((state) => state.generateSshKey)
   const saveSshConfig = useAppStore((state) => state.saveSshConfig)
   const testSsh = useAppStore((state) => state.testSsh)
+  const toast = useAppStore((state) => state.toast)
 
   const settings = config?.settings
   const accounts = config?.accounts ?? []
@@ -93,6 +95,7 @@ export function SettingsPage() {
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [editorDraft, setEditorDraft] = useState('code')
   const [terminalDraft, setTerminalDraft] = useState('wt')
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
 
   useEffect(() => {
     setEditorDraft(settings?.editor ?? 'code')
@@ -162,6 +165,19 @@ export function SettingsPage() {
   const removeRoot = async (root: string) => {
     const roots = (config?.scanRoots ?? []).filter((item) => item !== root)
     await updateScanRoots(roots)
+  }
+
+  const exportDiagnostics = async () => {
+    setDiagnosticsBusy(true)
+    try {
+      const result = await window.api.invoke<{ path: string; files: number }>('system.diagnostics')
+      toast('success', t('diagnosticsExported'), `${result.files} · ${result.path}`)
+      await window.api.openPath(result.path)
+    } catch (error) {
+      toast('error', t('diagnosticsFailed'), error instanceof Error ? error.message : String(error))
+    } finally {
+      setDiagnosticsBusy(false)
+    }
   }
 
   return (
@@ -679,6 +695,14 @@ export function SettingsPage() {
                     onClick={() => system?.dataDir && window.api.openPath(system.dataDir)}
                   >
                     <FolderOpen className="h-3.5 w-3.5" /> {t('dataDirBtn')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={diagnosticsBusy}
+                    onClick={() => void exportDiagnostics()}
+                  >
+                    <Download className="h-3.5 w-3.5" /> {t('diagnosticsBtn')}
                   </Button>
                   <Button
                     size="sm"

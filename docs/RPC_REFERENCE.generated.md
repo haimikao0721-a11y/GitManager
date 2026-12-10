@@ -507,6 +507,10 @@
 
 - `text`: `string`
 
+### `system.diagnostics`
+
+- 无显式参数
+
 ### `system.git`
 
 - 无显式参数

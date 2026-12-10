@@ -97,5 +97,6 @@ export type RpcMethod =
   | 'system.clipboard.get'
   | 'system.clipboard.media'
   | 'system.clipboard.set'
+  | 'system.diagnostics'
   | 'system.git'
   | 'system.info'

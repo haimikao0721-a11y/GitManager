@@ -63,16 +63,36 @@ fn is_port_ready(port: u16) -> bool {
     TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok()
 }
 
-fn runtime_port(path: &Path) -> Option<u16> {
+fn runtime_info(path: &Path) -> Option<(u16, String)> {
     let text = fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    value
+    let port = value
         .get("port")
         .and_then(|port| port.as_u64())
-        .and_then(|port| u16::try_from(port).ok())
+        .and_then(|port| u16::try_from(port).ok())?;
+    let token = value
+        .get("launchToken")
+        .and_then(|token| token.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Some((port, token))
 }
 
-fn core_version(port: u16) -> Option<String> {
+fn new_launch_token() -> String {
+    static COUNTER: AtomicUsize = AtomicUsize::new(1);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "{:x}-{:x}-{:x}",
+        nanos,
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+fn core_info(port: u16) -> Option<(String, String)> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
     stream
@@ -91,10 +111,16 @@ fn core_version(port: u16) -> Option<String> {
     stream.read_to_string(&mut response).ok()?;
     let body = response.split("\r\n\r\n").nth(1)?;
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    value
+    let version = value
         .get("version")
-        .and_then(|version| version.as_str())
-        .map(str::to_string)
+        .and_then(|version| version.as_str())?
+        .to_string();
+    let token = value
+        .get("launchToken")
+        .and_then(|token| token.as_str())
+        .unwrap_or_default()
+        .to_string();
+    Some((version, token))
 }
 
 fn spawn_fullscreen_sync(app: tauri::AppHandle) {
@@ -157,10 +183,18 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
     fs::create_dir_all(&data)?;
     let runtime = data.join("runtime.json");
 
-    // Reuse an already running core (for example the existing Edge launcher).
-    if let Some(port) = runtime_port(&runtime) {
-        if core_version(port).as_deref() == Some(env!("CARGO_PKG_VERSION")) {
-            return Ok((port, None));
+    let launch_token = new_launch_token();
+
+    // Reuse an already running core only when its runtime handshake token
+    // matches the token it advertises over HTTP. This prevents a stale
+    // runtime.json from an older process being reused during an upgrade.
+    if let Some((port, runtime_token)) = runtime_info(&runtime) {
+        if !runtime_token.is_empty() {
+            if let Some((version, remote_token)) = core_info(port) {
+                if version == env!("CARGO_PKG_VERSION") && remote_token == runtime_token {
+                    return Ok((port, None));
+                }
+            }
         }
     }
 
@@ -183,7 +217,8 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
         .arg("17891")
         .arg("--config")
         .arg(&config)
-        .env("GIT_SWITCHER_V2_DATA", &data);
+        .env("GIT_SWITCHER_V2_DATA", &data)
+        .env("GIT_SWITCHER_V2_LAUNCH_TOKEN", &launch_token);
 
     #[cfg(windows)]
     {
@@ -194,11 +229,13 @@ fn start_core(app: &tauri::App) -> Result<(u16, Option<Child>), Box<dyn std::err
     let mut child = command.spawn()?;
     for _ in 0..150 {
         std::thread::sleep(Duration::from_millis(100));
-        if let Some(port) = runtime_port(&runtime) {
-            if is_port_ready(port)
-                && core_version(port).as_deref() == Some(env!("CARGO_PKG_VERSION"))
-            {
-                return Ok((port, Some(child)));
+        if let Some((port, runtime_token)) = runtime_info(&runtime) {
+            if runtime_token == launch_token && is_port_ready(port) {
+                if let Some((version, remote_token)) = core_info(port) {
+                    if version == env!("CARGO_PKG_VERSION") && remote_token == launch_token {
+                        return Ok((port, Some(child)));
+                    }
+                }
             }
         }
         if child.try_wait()?.is_some() {

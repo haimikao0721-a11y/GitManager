@@ -1,6 +1,7 @@
 #include "platform.hpp"
 #include "git.hpp"
 
+#include <dbghelp.h>
 #include <shellapi.h>
 #include <wincred.h>
 #include <winhttp.h>
@@ -1536,9 +1537,34 @@ std::string SaveAttachmentFile(const std::string& dataDir, const std::string& by
 
 void InstallCrashHandler(const std::string& dataDir) {
     static std::string crashPath;
-    if (!dataDir.empty()) crashPath = dataDir + "\\logs\\crash.log";
+    static std::string dumpDir;
+    if (!dataDir.empty()) {
+        crashPath = dataDir + "\\logs\\crash.log";
+        dumpDir = dataDir + "\\logs";
+    }
     static auto filter = [](EXCEPTION_POINTERS* info) -> LONG {
         try {
+            if (!dumpDir.empty() && info) {
+                EnsureDirectory(PathFromUtf8(dumpDir));
+                SYSTEMTIME now{};
+                GetLocalTime(&now);
+                char name[160]{};
+                std::snprintf(name, sizeof(name), "crash-%04d%02d%02d-%02d%02d%02d-%lu.dmp",
+                              now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+                              now.wSecond, static_cast<unsigned long>(GetCurrentProcessId()));
+                HANDLE dump = CreateFileW((PathFromUtf8(dumpDir) / PathFromUtf8(name)).c_str(),
+                                          GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+                if (dump != INVALID_HANDLE_VALUE) {
+                    MINIDUMP_EXCEPTION_INFORMATION infoBlock{};
+                    infoBlock.ThreadId = GetCurrentThreadId();
+                    infoBlock.ExceptionPointers = info;
+                    infoBlock.ClientPointers = FALSE;
+                    MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dump,
+                                      MiniDumpNormal, &infoBlock, nullptr, nullptr);
+                    CloseHandle(dump);
+                }
+            }
             if (!crashPath.empty()) {
                 EnsureDirectory(PathFromUtf8(crashPath).parent_path());
                 std::ofstream file(PathFromUtf8(crashPath), std::ios::app);

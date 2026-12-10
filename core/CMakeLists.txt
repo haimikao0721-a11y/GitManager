@@ -22,7 +22,7 @@ target_include_directories(gitcore PRIVATE src)
 target_compile_definitions(gitcore PRIVATE UNICODE _UNICODE
     CPPHTTPLIB_THREAD_POOL_COUNT=24
 )
-target_link_libraries(gitcore PRIVATE advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32)
+target_link_libraries(gitcore PRIVATE advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp)
 
 if(MINGW)
     target_link_options(gitcore PRIVATE -static -static-libgcc -static-libstdc++)
@@ -85,7 +85,7 @@ target_include_directories(gitnative PRIVATE src)
 target_compile_definitions(gitnative PRIVATE UNICODE _UNICODE)
 target_link_libraries(gitnative PRIVATE
     d2d1 dwrite dwmapi imm32 windowscodecs
-    advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32
+    advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp
 )
 if(MINGW)
     target_link_options(gitnative PRIVATE -mwindows -static -static-libgcc -static-libstdc++)

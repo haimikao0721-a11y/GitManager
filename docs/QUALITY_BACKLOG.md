@@ -74,8 +74,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   `docs/RELEASE_BLOCKERS.md`).
 - [ ] P2-05 Auto-update (blocked on signing keypair + HTTPS endpoint; see
   `docs/RELEASE_BLOCKERS.md`).
-- [~] P2-06 Unhandled exceptions are appended to `logs/crash.log`; minidumps
-  and a diagnostics bundle remain open.
+- [x] P2-06 Unhandled exceptions write `logs/crash.log` plus a
+  `crash-*.dmp` minidump; Settings can export a redacted diagnostics bundle
+  (`summary.json`, redacted config, runtime, logs and task status counts).
 - [ ] P2-07 Commercial licensing/brand boundary (MIT code stays public).
 - [ ] P2-08 Cross-platform plan.
 - [x] P2-09 First-run onboarding dialog (data folder, terminal restore,
@@ -85,5 +86,7 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
   window and keep per-window close-to-tray state. Both register Ctrl+Alt+G.
 - [x] P2-11 Document ACP data flow to providers.
 - [x] P2-12 Document inherited API-key environment variables.
-- [ ] P2-13 Installer/upgrade port handshake race.
+- [x] P2-13 Core advertises a per-launch handshake token and pid over
+  `/api/version`; Tauri only reuses a core whose token matches runtime.json and
+  an older core no longer deletes the newer runtime.json on shutdown.
 - [ ] P2-14 Branding (deferred by the owner).

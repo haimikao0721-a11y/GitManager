@@ -474,6 +474,8 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     auto lastHeartbeat = std::make_shared<std::atomic<long long>>(0);
     auto stopRequested = std::make_shared<std::atomic<bool>>(false);
     const std::string authToken = RandomHexToken(16);
+    std::string launchToken = GetEnvUtf8("GIT_SWITCHER_V2_LAUNCH_TOKEN");
+    if (launchToken.empty()) launchToken = RandomHexToken(16);
     int port = 0;
 
     server.Post("/rpc", [&](const httplib::Request& req, httplib::Response& res) {
@@ -915,7 +917,9 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
 
     server.Get("/api/version", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
-        JsonReply(res, json{{"version", GITMANAGER_VERSION}});
+        JsonReply(res, json{{"version", GITMANAGER_VERSION},
+                            {"pid", static_cast<long long>(GetCurrentProcessId())},
+                            {"launchToken", launchToken}});
     });
     server.Get("/api/background", [&](const httplib::Request& req, httplib::Response& res) {
         if (!AuthorizeRequest(req, res, port, authToken, false, false)) return;
@@ -998,7 +1002,10 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     }
 
     try {
-        WriteFileUtf8(runtimePath, json{{"port", port}, {"pid", GetCurrentProcessId()}}.dump());
+        WriteFileUtf8(runtimePath, json{{"port", port},
+                                        {"pid", GetCurrentProcessId()},
+                                        {"launchToken", launchToken}}
+                                       .dump());
     } catch (...) {
     }
 
@@ -1040,7 +1047,17 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
     TerminalManager::Instance().CloseAll();
     CloseAppWindows();
     std::error_code ec;
-    fs::remove(runtimePath, ec);
+    try {
+        // Only remove the handshake file if it still belongs to this process.
+        // An older core shutting down during an upgrade must not delete the
+        // newer core's runtime.json.
+        json runtime = json::parse(ReadFileUtf8(runtimePath));
+        if (runtime.value("pid", 0) == static_cast<int>(GetCurrentProcessId())) {
+            fs::remove(runtimePath, ec);
+        }
+    } catch (...) {
+        fs::remove(runtimePath, ec);
+    }
     if (mutex) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);

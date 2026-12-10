@@ -226,6 +226,29 @@ def main() -> int:
         info = core.rpc("system.info")
         check(info["version"] == "0.1.5", "system.version")
         check(info["git"]["installed"] is True, "git installed")
+        version_info = core.get_json("/api/version")
+        check(
+            bool(version_info.get("launchToken"))
+            and version_info.get("pid") == core.process.pid,
+            "version endpoint exposes the launch handshake token and pid",
+        )
+
+        diagnostics = core.rpc("system.diagnostics")
+        diagnostics_path = Path(diagnostics["path"])
+        check(
+            diagnostics_path.is_dir()
+            and (diagnostics_path / "summary.json").is_file()
+            and (diagnostics_path / "config.redacted.json").is_file(),
+            "system.diagnostics creates a redacted bundle",
+        )
+        diagnostics_summary = json.loads(
+            (diagnostics_path / "summary.json").read_text(encoding="utf-8")
+        )
+        check(
+            diagnostics_summary.get("version") == "0.1.5"
+            and diagnostics_summary.get("pid", 0) > 0,
+            "diagnostics summary includes version and pid",
+        )
 
         config = core.rpc("config.get")["config"]
         check(isinstance(config["accounts"], list), "config accounts array")

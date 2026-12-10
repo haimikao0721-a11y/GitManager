@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <ctime>
 #include <cwctype>
 #include <future>
 #include <iostream>
@@ -536,6 +538,137 @@ json EnvQuickSetupAccountJson(const json& params) {
     };
 }
 
+bool IsSensitiveDiagnosticKey(const std::string& key) {
+    const std::string lower = ToLower(key);
+    return lower.find("token") != std::string::npos ||
+           lower.find("secret") != std::string::npos ||
+           lower.find("password") != std::string::npos ||
+           lower.find("credential") != std::string::npos || lower == "apikey" ||
+           lower == "privatekey";
+}
+
+json RedactDiagnostics(json value) {
+    if (value.is_object()) {
+        for (auto& [key, item] : value.items()) {
+            if (IsSensitiveDiagnosticKey(key)) {
+                item = "[redacted]";
+            } else {
+                item = RedactDiagnostics(std::move(item));
+            }
+        }
+    } else if (value.is_array()) {
+        for (auto& item : value) item = RedactDiagnostics(std::move(item));
+    }
+    return value;
+}
+
+json CreateDiagnosticsBundle() {
+    const fs::path dataDir = PathFromUtf8(g_dataDir);
+    const fs::path root = dataDir / L"diagnostics";
+    EnsureDirectory(root);
+    std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char stamp[32]{};
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
+    const fs::path dir = root / (L"diag-" + Utf8ToWide(std::string(stamp)));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+        throw std::runtime_error(
+            UiText("无法创建诊断目录。", "Failed to create the diagnostics directory."));
+    }
+
+    const json summary{
+        {"version", GITMANAGER_VERSION},
+        {"pid", static_cast<long long>(GetCurrentProcessId())},
+        {"timestamp", IsoNow()},
+        {"dataDir", g_dataDir},
+        {"configPath", g_configPath},
+        {"cwd", PathToUtf8(fs::current_path())},
+        {"git", CheckGitVersion(false)},
+    };
+    WriteFileUtf8(dir / L"summary.json", summary.dump(2));
+
+    try {
+        json config = json::parse(ReadFileUtf8(PathFromUtf8(g_configPath)));
+        WriteFileUtf8(dir / L"config.redacted.json",
+                      RedactDiagnostics(std::move(config)).dump(2));
+    } catch (...) {
+        // Config may be missing or temporarily unreadable.
+    }
+
+    const fs::path runtimePath = dataDir / L"runtime.json";
+    if (fs::exists(runtimePath)) {
+        std::error_code copyEc;
+        fs::copy_file(runtimePath, dir / L"runtime.json",
+                      fs::copy_options::overwrite_existing, copyEc);
+    }
+
+    const fs::path logDir = dataDir / L"logs";
+    if (fs::exists(logDir)) {
+        const fs::path outLogs = dir / L"logs";
+        EnsureDirectory(outLogs);
+        std::vector<fs::path> logs;
+        for (const auto& entry : fs::directory_iterator(logDir)) {
+            if (entry.is_regular_file()) logs.push_back(entry.path());
+        }
+        std::sort(logs.begin(), logs.end(), [](const fs::path& a, const fs::path& b) {
+            std::error_code ea;
+            std::error_code eb;
+            return fs::last_write_time(a, ea) > fs::last_write_time(b, eb);
+        });
+        constexpr std::uintmax_t kMaxLogBytes = 20ull * 1024 * 1024;
+        std::uintmax_t total = 0;
+        size_t copied = 0;
+        for (const auto& log : logs) {
+            if (copied >= 20) break;
+            std::error_code sizeEc;
+            const auto size = fs::file_size(log, sizeEc);
+            if (sizeEc || total + size > kMaxLogBytes) continue;
+            std::error_code copyEc;
+            fs::copy_file(log, outLogs / log.filename(),
+                          fs::copy_options::overwrite_existing, copyEc);
+            if (!copyEc) {
+                total += size;
+                copied += 1;
+            }
+        }
+    }
+
+    try {
+        const json tasks = json::parse(ReadFileUtf8(PathToUtf8(dataDir / L"agent-tasks.json")));
+        json counts = json::object();
+        if (tasks.is_array()) {
+            for (const auto& task : tasks) {
+                const std::string status = task.value("status", "unknown");
+                counts[status] = counts.value(status, 0) + 1;
+            }
+        }
+        WriteFileUtf8(dir / L"agent-tasks-summary.json", counts.dump(2));
+    } catch (...) {
+        // Task history is optional.
+    }
+
+    std::vector<fs::path> bundles;
+    for (const auto& entry : fs::directory_iterator(root)) {
+        if (entry.is_directory()) bundles.push_back(entry.path());
+    }
+    std::sort(bundles.begin(), bundles.end(), [](const fs::path& a, const fs::path& b) {
+        return a.filename().wstring() > b.filename().wstring();
+    });
+    for (size_t index = 5; index < bundles.size(); ++index) {
+        std::error_code removeEc;
+        fs::remove_all(bundles[index], removeEc);
+    }
+
+    size_t files = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(dir)) {
+        if (entry.is_regular_file()) files += 1;
+    }
+    return json{{"path", PathToUtf8(dir)}, {"files", files}};
+}
+
 }  // namespace
 
 json Dispatch(const std::string& method, const json& params) {
@@ -573,6 +706,9 @@ json Dispatch(const std::string& method, const json& params) {
             {"home", HomeDir()},
             {"git", CheckGitVersion(false)},
         };
+    }
+    if (method == "system.diagnostics") {
+        return CreateDiagnosticsBundle();
     }
     if (method == "system.clipboard.get") {
         return json{{"text", ClipboardReadText()}};
