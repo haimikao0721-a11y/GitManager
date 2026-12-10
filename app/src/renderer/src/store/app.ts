@@ -191,7 +191,7 @@ function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | nul
 
 
 
-interface AppState extends TerminalSlice, AgentTaskSlice {
+export interface AppState extends TerminalSlice, AgentTaskSlice {
   config: AppConfig | null
   system: SystemInfo | null
   version: string

@@ -1,32 +1,33 @@
-// @ts-nocheck -- mechanically extracted from the main store; typing pass follows.
 import type {
+  AppConfig,
   Branch,
   HistoryResult,
   RepoInfo,
   RepoLockStatus,
   RepoStatus,
-  Stash,
+  StashesResult,
   WorktreeInfo
 } from '@/types/api'
+import type { AppState } from '@/store/app'
 import type { RpcMethod } from '@/types/rpc-methods.generated'
 import { tStatic } from '@/lib/i18n'
 import { isTabsClosedPreference, persistOpenRepos, persistRepos } from '@/store/repoStorage'
 import { mergeRefreshHistory, mergeRefreshScope } from '@/store/repoTypes'
 import type {
-  PendingMutation,
   RepoRefreshHistory,
   RepoRefreshOptions,
   RepoRefreshScope,
-  RepoWorkspaceSnapshot
+  RepoWorkspaceSnapshot,
+  SplitChunkDraft
 } from '@/store/repoTypes'
 
-type SetFn = (partial: any) => void
-type GetFn = () => any
+type SetFn = (partial: Partial<AppState> | ((state: AppState) => Partial<AppState>)) => void
+type GetFn = () => AppState
 
 export interface RepoSliceDeps {
   set: SetFn
   get: GetFn
-  setLoading: (key: 'mutation' | 'repo' | 'history', value: boolean) => void
+  setLoading: (key: 'mutation' | 'repo' | 'history' | 'scan', value: boolean) => void
   fail: (error: unknown, title?: string) => void
   persistOpenRepos: typeof persistOpenRepos
   isTabsClosedPreference: typeof isTabsClosedPreference
@@ -166,7 +167,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
   }
 
   return {
-    scanRepos: async (roots, options) => {
+    scanRepos: async (roots?: string[], options?: { silent?: boolean }) => {
       const silent = Boolean(options?.silent)
       if (!silent) setLoading('scan', true)
       try {
@@ -206,7 +207,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    selectRepo: async (path) => {
+    selectRepo: async (path: string) => {
       const state = get()
       const nextTabs = state.openRepoPaths.includes(path)
         ? state.openRepoPaths
@@ -270,7 +271,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       })
     },
 
-    closeRepoTab: async (path) => {
+    closeRepoTab: async (path: string) => {
       const state = get()
       const index = state.openRepoPaths.indexOf(path)
       if (index === -1) return
@@ -308,7 +309,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    switchRepoTabByOffset: async (delta) => {
+    switchRepoTabByOffset: async (delta: -1 | 1) => {
       const state = get()
       if (state.openRepoPaths.length <= 1) return
       const currentIndex = state.openRepoPaths.indexOf(state.selectedRepoPath)
@@ -436,7 +437,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       let inFlightPromise: Promise<void> | null = null
       let backfillTimer: number | null = null
 
-      return async (filter, options) => {
+      return async (filter?: string, options?: { full?: boolean }) => {
         const path = get().selectedRepoPath
         if (!path) return
         const nextFilter = filter ?? get().historyFilter
@@ -548,7 +549,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
 
     dismissLock: () => set({ lockIssue: null, pendingMutation: null }),
 
-    switchAccount: async (accountId, protocol) => {
+    switchAccount: async (accountId: string, protocol: 'https' | 'ssh') => {
       const path = requireRepo()
       if (!path) return false
       setLoading('mutation', true)
@@ -573,7 +574,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    switchAccounts: async (paths, accountId, protocol) => {
+    switchAccounts: async (paths: string[], accountId: string, protocol: 'https' | 'ssh') => {
       if (paths.length === 0) {
         get().toast('info', tStatic('selectReposToSwitch'))
         return { success: 0, failed: 0 }
@@ -636,25 +637,25 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       })
     },
 
-    stageFiles: async (paths) => {
+    stageFiles: async (paths?: string[]) => {
       await runRepoMutation('repo.stage', { paths: paths ?? [] }, tStatic('stageDone'))
     },
 
-    unstageFiles: async (paths) => {
+    unstageFiles: async (paths?: string[]) => {
       await runRepoMutation('repo.unstage', { paths: paths ?? [] }, tStatic('unstageDone'))
     },
 
-    discardFiles: async (files) => {
+    discardFiles: async (files: Array<{ path: string; untracked: boolean }>) => {
       await runRepoMutation('repo.discard', { files }, tStatic('discardDone'))
     },
 
-    commit: async (message, amend = false) => {
+    commit: async (message: string, amend = false) => {
       return runRepoMutation('repo.commit', { message, amend }, tStatic('commitDone'), {
         history: get().activePage === 'workspace'
       })
     },
 
-    stashPush: async (message, includeUntracked) => {
+    stashPush: async (message: string, includeUntracked: boolean) => {
       await runRepoMutation(
         'repo.stash.push',
         { message, includeUntracked },
@@ -662,13 +663,13 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       )
     },
 
-    stashAction: async (action, index) => {
+    stashAction: async (action: 'apply' | 'pop' | 'drop', index: number) => {
       const actionKey =
         action === 'apply' ? 'stashApplyDone' : action === 'pop' ? 'stashPopDone' : 'stashDropDone'
       await runRepoMutation(`repo.stash.${action}`, { index }, tStatic(actionKey))
     },
 
-    createBranch: async (name, base, switchTo) => {
+    createBranch: async (name: string, base: string, switchTo: boolean) => {
       return runRepoMutation(
         'repo.branch.create',
         { name, base, switch: switchTo },
@@ -677,28 +678,28 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       )
     },
 
-    switchBranch: async (name) => {
+    switchBranch: async (name: string) => {
       return runRepoMutation('repo.branch.switch', { name }, tStatic('branchSwitched'), {
         history: get().activePage === 'workspace'
       })
     },
 
-    deleteBranch: async (name, force) => {
+    deleteBranch: async (name: string, force: boolean) => {
       return runRepoMutation('repo.branch.delete', { name, force }, tStatic('branchDeleted'), {
         history: get().activePage === 'workspace'
       })
     },
 
-    checkoutTarget: async (target) => {
+    checkoutTarget: async (target: string) => {
       return runRepoMutation('repo.checkout', { target }, tStatic('checkedOutTarget', { target }), {
         history: get().activePage === 'workspace'
       })
     },
 
-    setSplitChunkDraft: (draft) => set({ splitChunkDraft: draft }),
-    setWorktreeDialogOpen: (open) => set({ worktreeDialogOpen: open }),
+    setSplitChunkDraft: (draft: SplitChunkDraft | null) => set({ splitChunkDraft: draft }),
+    setWorktreeDialogOpen: (open: boolean) => set({ worktreeDialogOpen: open }),
 
-    openWorktreeWorkspace: async (targetPath) => {
+    openWorktreeWorkspace: async (targetPath: string) => {
       if (!targetPath) return
       const exists = get().repos.some(
         (item) => item.path.toLowerCase() === targetPath.toLowerCase()
@@ -720,13 +721,20 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       set({ activePage: 'workspace' })
     },
 
-    openWorktreeTerminal: async (targetPath) => {
+    openWorktreeTerminal: async (targetPath: string) => {
       if (!targetPath) return
       await get().openWorktreeWorkspace(targetPath)
       set({ activePage: 'terminal' })
     },
 
-    addWorktree: async (params) => {
+    addWorktree: async (params: {
+      branch: string
+      baseRef?: string
+      targetPath?: string
+      createBranch?: boolean
+      accountId?: string
+      openAfter?: boolean
+    }) => {
       const path = requireRepo()
       if (!path) return null
       setLoading('mutation', true)
@@ -756,7 +764,10 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    removeWorktree: async (targetPath, opts) => {
+    removeWorktree: async (
+      targetPath: string,
+      opts?: { force?: boolean; deleteBranch?: boolean; branchName?: string }
+    ) => {
       const path = requireRepo()
       if (!path) return false
       setLoading('mutation', true)
@@ -808,7 +819,17 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    splitPatchToWorktree: async (params) => {
+    splitPatchToWorktree: async (params: {
+      patch: string
+      sourceStaged?: boolean
+      removeFromSource?: boolean
+      branch: string
+      baseRef?: string
+      targetPath?: string
+      createBranch?: boolean
+      accountId?: string
+      openAfter?: boolean
+    }) => {
       const path = requireRepo()
       if (!path) return null
       setLoading('mutation', true)
@@ -844,7 +865,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    mergeBranch: async (target, noFf = false) => {
+    mergeBranch: async (target: string, noFf = false) => {
       return runConflictAwareOp(
         'repo.merge',
         { target, noFf },
@@ -853,7 +874,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       )
     },
 
-    abortOperation: async (op) => {
+    abortOperation: async (op: 'merge' | 'cherry-pick') => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.abort' : 'repo.merge.abort'
       const label = tStatic(op === 'cherry-pick' ? 'cherryPickAborted' : 'mergeAborted')
       const ok = await runRepoMutation(method, {}, label, { history: true })
@@ -861,7 +882,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       return ok
     },
 
-    continueOperation: async (op) => {
+    continueOperation: async (op: 'merge' | 'cherry-pick') => {
       const method = op === 'cherry-pick' ? 'repo.cherryPick.continue' : 'repo.merge.continue'
       const label = tStatic(op === 'cherry-pick' ? 'cherryPickCommitted' : 'mergeCommitted')
       const ok = await runRepoMutation(method, {}, label, { history: true })
@@ -869,7 +890,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       return ok
     },
 
-    cherryPick: async (hash) => {
+    cherryPick: async (hash: string) => {
       return runConflictAwareOp(
         'repo.cherryPick',
         { hash },
@@ -878,7 +899,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       )
     },
 
-    resolveConflict: async (file, side) => {
+    resolveConflict: async (file: string, side: 'ours' | 'theirs') => {
       const path = get().selectedRepoPath
       const ok = await runRepoMutation(
         'repo.conflict.resolve',
@@ -893,7 +914,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       return ok
     },
 
-    saveConflictResolution: async (file, content) => {
+    saveConflictResolution: async (file: string, content: string) => {
       const path = get().selectedRepoPath
       const ok = await runRepoMutation(
         'repo.conflict.save',
@@ -908,7 +929,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       return ok
     },
 
-    undoConflictResolution: async (file) => {
+    undoConflictResolution: async (file?: string) => {
       const stack = get().conflictUndoStack
       const repoPath = get().selectedRepoPath
       let index = -1
@@ -944,7 +965,7 @@ export function createRepoSlice(deps: RepoSliceDeps) {
       }
     },
 
-    initRepo: async (path, remoteUrl) => {
+    initRepo: async (path: string, remoteUrl: string) => {
       setLoading('mutation', true)
       try {
         const repo = await call<RepoInfo>('repo.init', { path, remoteUrl })

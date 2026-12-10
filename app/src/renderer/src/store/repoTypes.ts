@@ -38,7 +38,7 @@ export interface PendingMutation {
   method: RpcMethod
   params: Record<string, unknown>
   successTitle: string
-  options: { history?: boolean; refreshInfo?: boolean; scope?: RepoRefreshScope }
+  options: RepoRefreshOptions & { refreshInfo?: boolean }
   path: string
 }
 
