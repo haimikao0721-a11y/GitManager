@@ -40,10 +40,6 @@ public:
                    bool autoApprove = false,
                    const json& attachments = json::array(),
                    const std::string& autonomy = "collaborate");
-    // Legacy direct-RPC follow-up. The desktop UI builds a bounded thread
-    // context and calls StartTask; keep this path for external API callers.
-    json FollowUpTask(const std::string& parentId, const std::string& prompt,
-                      const json& attachments = json::array());
     json ListTasks() const;
     json GetTask(const std::string& id) const;
     bool RespondPermission(const std::string& taskId, const std::string& outcome,

@@ -184,14 +184,13 @@ Content-Type: application/json
 | `extensions.delete` | `{id}` | 删除自定义扩展 |
 | `extensions.probeAcp` | `{id\|alias, cwd?}` | ACP `initialize`/`authenticate` 探测 |
 | `extensions.models` | `{id\|alias, cwd?}` | 拉取 `session/new` 的 `configOptions`（模型等） |
-| `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, attachments?, configValues?, autoApprove?, autonomy?}` | 新建后台 ACP 任务 |
-| `agent.task.followUp` | `{parentId, prompt, attachments?}` | 在同线程追问（未传附件时继承上一轮） |
+| `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, attachments?, configValues?, autoApprove?, autonomy?, parentId?, threadId?, displayPrompt?}` | 新建后台 ACP 任务；追问也走这里 |
 | `agent.task.list` | – | `{tasks}` |
 | `agent.task.get` | `{id}` | 单个任务快照 |
 | `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission` |
 | `agent.task.cancel` | `{id}` | 取消任务 |
 
-追问若命中 `agentCapabilities.loadSession`，会先尝试 `session/load` 复用父任务会话，失败再回退 `session/new`。`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
+追问统一走 `agent.task.start`：调用方把有界上文放进 `prompt`，并传 `parentId`/`threadId`；旧的 `agent.task.followUp` 已移除。追问若命中 `agentCapabilities.loadSession`，会先尝试 `session/load` 复用父任务会话，失败再回退 `session/new`。`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
 
 `autonomy` 为 `collaborate`（默认）/ `auto` / `unattended`。`auto` 会在首条指令前注入执行契约，并允许最多 2 次“确认式收尾”后的自动续跑；`unattended` 使用更强的自主契约，最多 4 次。自动续跑复用同一 ACP 会话继续 `session/prompt`，不会新建进程。`autoApprove=true` 时权限请求优先选择 `allow_always`（其次 `allow_once`），并对该任务后续请求持续生效；包含删除、强推、`git reset --hard` 等破坏性模式的请求仍会等待人工确认。若 ACP 在 `session/new` 返回 `modes`，客户端会自动避开 `ask`/`plan`，优先 `build`/`code`/`agent`。
 

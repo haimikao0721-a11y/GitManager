@@ -1473,6 +1473,19 @@ def main() -> int:
                 and (invalid.get("error") or {}).get("code") == "invalid_params",
                 "RPC required-parameter validation rejects missing prompt",
             )
+            legacy_follow_up = core.post_json(
+                "/rpc",
+                {
+                    "id": 1,
+                    "method": "agent.task.followUp",
+                    "params": {"parentId": "missing", "prompt": "legacy"},
+                },
+            )
+            check(
+                legacy_follow_up.get("ok") is False
+                and (legacy_follow_up.get("error") or {}).get("code") == "method_not_found",
+                "legacy agent.task.followUp RPC is removed",
+            )
             started = core.rpc(
                 "agent.task.start",
                 {

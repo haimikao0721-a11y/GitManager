@@ -5,7 +5,6 @@ export type RpcMethod =
   | 'accounts.setDefault'
   | 'agent.task.cancel'
   | 'agent.task.clear'
-  | 'agent.task.followUp'
   | 'agent.task.get'
   | 'agent.task.list'
   | 'agent.task.permission'

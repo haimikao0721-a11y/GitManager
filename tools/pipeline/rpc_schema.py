@@ -104,7 +104,6 @@ def collect_params() -> dict[str, dict[str, str]]:
 MANUAL_REQUIRED = {
     "accounts.save": ["account"],
     "agent.task.start": ["alias", "prompt"],
-    "agent.task.followUp": ["prompt"],
     "agent.task.get": ["id"],
     "agent.task.cancel": ["id"],
     "agent.task.permission": ["taskId", "outcome"],

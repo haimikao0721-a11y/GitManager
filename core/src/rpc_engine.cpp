@@ -1478,14 +1478,6 @@ json Dispatch(const std::string& method, const json& params) {
         size_t removed = AgentTaskManager::Instance().ClearFinishedTasks(repoPath);
         return json{{"ok", true}, {"removed", removed}};
     }
-    if (method == "agent.task.followUp") {
-        std::string parentId = S(params, "id", S(params, "parentId"));
-        std::string prompt = S(params, "prompt");
-        json attachments = params.contains("attachments") && params["attachments"].is_array()
-                               ? params["attachments"]
-                               : json::array();
-        return json{{"task", AgentTaskManager::Instance().FollowUpTask(parentId, prompt, attachments)}};
-    }
     if (method == "agent.task.get") {
         std::string id = S(params, "id");
         json task = AgentTaskManager::Instance().GetTask(id);

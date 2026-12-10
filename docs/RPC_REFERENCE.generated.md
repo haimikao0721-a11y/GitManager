@@ -29,13 +29,6 @@
 
 - `repoPath`: `string`
 
-### `agent.task.followUp`
-
-- `attachments`: `unknown`
-- `id`: `string`
-- `parentId`: `string`
-- `prompt`: `string`
-
 ### `agent.task.get`
 
 - `id`: `string`

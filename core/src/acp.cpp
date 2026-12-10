@@ -1582,66 +1582,6 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     return snapshot;
 }
 
-json AgentTaskManager::FollowUpTask(const std::string& parentId, const std::string& prompt,
-                                   const json& attachments) {
-    const std::string trimmedPrompt = Trim(prompt);
-    if (trimmedPrompt.empty()) {
-        throw std::runtime_error(UiText("请输入追问内容。", "Please enter a follow-up prompt."));
-    }
-
-    AgentExtension extension;
-    std::string lastRequest;
-    std::string previousOutput;
-    std::string repoPath;
-    std::string filePath;
-    std::string selectedText;
-    std::string threadId;
-    json parentAttachments = json::array();
-    bool autoApprove = false;
-    std::string autonomy = "collaborate";
-
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto parent = FindTaskLocked(parentId);
-        if (!parent) {
-            throw std::runtime_error(UiText("找不到要追问的任务。", "Follow-up task not found."));
-        }
-        if (parent->status == "starting" || parent->status == "running" ||
-            parent->status == "waiting_permission") {
-            throw std::runtime_error(UiText("当前任务仍在执行，请等待完成后再追问。",
-                                            "The task is still running; wait for it to finish."));
-        }
-        extension = parent->extension;
-        lastRequest = parent->displayPrompt.empty() ? parent->prompt : parent->displayPrompt;
-        previousOutput = parent->outputText;
-        repoPath = parent->repoPath;
-        filePath = parent->filePath;
-        selectedText = parent->selectedText;
-        threadId = parent->threadId.empty() ? parent->id : parent->threadId;
-        parentAttachments = parent->attachments;
-        autoApprove = parent->autoApprove.load();
-        autonomy = parent->autonomy;
-    }
-
-    constexpr size_t kMaxContext = 12000;
-    if (previousOutput.size() > kMaxContext) {
-        previousOutput = previousOutput.substr(previousOutput.size() - kMaxContext);
-    }
-    if (previousOutput.empty()) previousOutput = "(no textual output)";
-
-    std::string context =
-        "This is a follow-up to a previous task in the same workspace.\n\n"
-        "Previous user request:\n" + lastRequest + "\n\n"
-        "Previous assistant result:\n" + previousOutput + "\n\n"
-        "Follow-up request:\n" + trimmedPrompt;
-
-    json nextAttachments = NormalizeAttachments(attachments);
-    if (nextAttachments.empty()) nextAttachments = parentAttachments;
-    return StartTask(extension, repoPath, context, filePath, selectedText, parentId, threadId,
-                     trimmedPrompt, json::array(), json::object(), autoApprove, nextAttachments,
-                     autonomy);
-}
-
 json AgentTaskManager::ListTasks() const {
     std::lock_guard<std::mutex> lock(mutex_);
     json arr = json::array();
