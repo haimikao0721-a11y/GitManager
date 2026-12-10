@@ -34,7 +34,7 @@ import {
   Switch,
   Tooltip
 } from '@/components/ui'
-import { cn, copyText, shortPath } from '@/lib/utils'
+import { cn, copyText, isImeComposing, shortPath } from '@/lib/utils'
 
 interface ConfirmState {
   title: string
@@ -134,10 +134,7 @@ export function SettingsPage() {
   }, [systemProxy.enabled, systemProxy.server])
 
   const defaultAccount = accounts.find((account) => account.isDefault) ?? accounts[0]
-  const gitCredentials = useMemo(
-    () => credentials.filter(isGitCredential),
-    [credentials]
-  )
+  const gitCredentials = useMemo(() => credentials.filter(isGitCredential), [credentials])
 
   const startGenerateKey = () => {
     const alias = defaultAccount?.githubUser || 'github'
@@ -214,7 +211,9 @@ export function SettingsPage() {
               <Field label={t('historyLimitLabel')}>
                 <Select
                   value={String(settings?.historyLimit ?? 2000)}
-                  onChange={(event) => void updateSettings({ historyLimit: Number(event.target.value) })}
+                  onChange={(event) =>
+                    void updateSettings({ historyLimit: Number(event.target.value) })
+                  }
                 >
                   <option value="500">{t('historyLimitOption', { count: 500 })}</option>
                   <option value="1000">{t('historyLimitOption', { count: 1000 })}</option>
@@ -251,7 +250,7 @@ export function SettingsPage() {
                     }
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
+                    if (event.key === 'Enter' && !isImeComposing(event)) {
                       event.currentTarget.blur()
                     }
                   }}
@@ -271,7 +270,7 @@ export function SettingsPage() {
                     }
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
+                    if (event.key === 'Enter' && !isImeComposing(event)) {
                       event.currentTarget.blur()
                     }
                   }}
@@ -286,7 +285,9 @@ export function SettingsPage() {
                 </span>
                 <Switch
                   checked={settings?.confirmDestructive ?? true}
-                  onCheckedChange={(checked) => void updateSettings({ confirmDestructive: checked })}
+                  onCheckedChange={(checked) =>
+                    void updateSettings({ confirmDestructive: checked })
+                  }
                 />
               </div>
             </div>
@@ -300,7 +301,12 @@ export function SettingsPage() {
                   <Button size="sm" variant="secondary" onClick={addRoot}>
                     <FolderPlus className="h-3.5 w-3.5" /> {t('add')}
                   </Button>
-                  <Button size="sm" variant="ghost" loading={loading.scan} onClick={() => scanRepos()}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    loading={loading.scan}
+                    onClick={() => scanRepos()}
+                  >
                     <RefreshCw className="h-3.5 w-3.5" /> {t('scan')}
                   </Button>
                 </div>
@@ -308,7 +314,11 @@ export function SettingsPage() {
             />
             <div className="space-y-1.5">
               {(config?.scanRoots ?? []).length === 0 ? (
-                <EmptyState icon={<FolderOpen className="h-5 w-5" />} title={t('noScanRoots')} className="py-6" />
+                <EmptyState
+                  icon={<FolderOpen className="h-5 w-5" />}
+                  title={t('noScanRoots')}
+                  className="py-6"
+                />
               ) : (
                 (config?.scanRoots ?? []).map((root) => (
                   <div
@@ -316,7 +326,10 @@ export function SettingsPage() {
                     className="flex items-center gap-2.5 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2"
                   >
                     <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
-                    <span className="code-font min-w-0 flex-1 truncate text-xs text-[var(--text)]" title={root}>
+                    <span
+                      className="code-font min-w-0 flex-1 truncate text-xs text-[var(--text)]"
+                      title={root}
+                    >
                       {root}
                     </span>
                     <Button
@@ -401,7 +414,9 @@ export function SettingsPage() {
                   {systemProxy.server || t('notSet')}
                 </span>
                 {systemProxy.autoConfig ? (
-                  <span className="truncate">{t('autoConfigPrefix', { value: systemProxy.autoConfig })}</span>
+                  <span className="truncate">
+                    {t('autoConfigPrefix', { value: systemProxy.autoConfig })}
+                  </span>
                 ) : null}
               </div>
             </Card>
@@ -410,7 +425,13 @@ export function SettingsPage() {
           <Card className="p-4">
             <SectionTitle
               title={t('githubTokenTestSection')}
-              action={githubUser ? <Badge variant="success" dot>{githubUser.login}</Badge> : null}
+              action={
+                githubUser ? (
+                  <Badge variant="success" dot>
+                    {githubUser.login}
+                  </Badge>
+                ) : null
+              }
             />
             <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-[240px] flex-1">
@@ -438,7 +459,11 @@ export function SettingsPage() {
                 disabled={!githubUser || !githubToken.trim()}
                 onClick={async () => {
                   if (!githubUser) return
-                  await storeCredential('GitAccountSwitcherV2:github', githubUser.login, githubToken.trim())
+                  await storeCredential(
+                    'GitAccountSwitcherV2:github',
+                    githubUser.login,
+                    githubToken.trim()
+                  )
                 }}
               >
                 {t('saveAsCredential')}
@@ -585,11 +610,16 @@ export function SettingsPage() {
                         </Button>
                       </Tooltip>
                     </div>
-                    <div className="code-font mt-1.5 truncate text-[11px] text-[var(--muted)]" title={key.path}>
+                    <div
+                      className="code-font mt-1.5 truncate text-[11px] text-[var(--muted)]"
+                      title={key.path}
+                    >
                       {shortPath(key.path, 68)}
                     </div>
                     {key.comment ? (
-                      <div className="mt-0.5 truncate text-[11px] text-[var(--faint)]">{key.comment}</div>
+                      <div className="mt-0.5 truncate text-[11px] text-[var(--faint)]">
+                        {key.comment}
+                      </div>
                     ) : null}
                   </div>
                 ))
@@ -632,11 +662,7 @@ export function SettingsPage() {
               title={t('envInfoSection')}
               action={
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => setEnvSetupOpen(true)}
-                  >
+                  <Button size="sm" variant="primary" onClick={() => setEnvSetupOpen(true)}>
                     <Wrench className="h-3.5 w-3.5" /> {t('envWizardBtn')}
                   </Button>
                   <Button
@@ -666,8 +692,15 @@ export function SettingsPage() {
               }
             />
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              <AboutRow label={t('gitVersionLabel')} value={envStatus?.git.version || system?.git.version || t('notDetected')} />
-              <AboutRow label={t('gitPathLabel')} value={envStatus?.git.path || system?.git.path || '-'} mono />
+              <AboutRow
+                label={t('gitVersionLabel')}
+                value={envStatus?.git.version || system?.git.version || t('notDetected')}
+              />
+              <AboutRow
+                label={t('gitPathLabel')}
+                value={envStatus?.git.path || system?.git.path || '-'}
+                mono
+              />
               <AboutRow
                 label={t('envItemCredentialHelper')}
                 value={envStatus?.gitGlobal.credentialHelper || t('envUnsetBadge')}
@@ -713,10 +746,18 @@ export function SettingsPage() {
         }
       >
         <Field label={t('credTargetLabel')}>
-          <Input value={tokenTarget} onChange={(event) => setTokenTarget(event.target.value)} className="code-font" />
+          <Input
+            value={tokenTarget}
+            onChange={(event) => setTokenTarget(event.target.value)}
+            className="code-font"
+          />
         </Field>
         <Field label={t('credUserOptionalLabel')}>
-          <Input value={tokenUser} onChange={(event) => setTokenUser(event.target.value)} placeholder={t('credUserPlaceholder')} />
+          <Input
+            value={tokenUser}
+            onChange={(event) => setTokenUser(event.target.value)}
+            placeholder={t('credUserPlaceholder')}
+          />
         </Field>
         <Field label={t('credTokenLabel')}>
           <Input
@@ -758,11 +799,17 @@ export function SettingsPage() {
       >
         <Field label={t('privateKeyPathLabel')}>
           <div className="flex gap-2">
-            <Input value={keyPath} onChange={(event) => setKeyPath(event.target.value)} className="code-font" />
+            <Input
+              value={keyPath}
+              onChange={(event) => setKeyPath(event.target.value)}
+              className="code-font"
+            />
             <Button
               variant="secondary"
               onClick={async () => {
-                const file = await window.api.pickFile([{ name: t('allFilesFilter'), extensions: ['*'] }])
+                const file = await window.api.pickFile([
+                  { name: t('allFilesFilter'), extensions: ['*'] }
+                ])
                 if (file) setKeyPath(file)
               }}
             >
@@ -803,16 +850,32 @@ export function SettingsPage() {
       >
         <div className="grid grid-cols-2 gap-3">
           <Field label={t('sshAliasLabel')}>
-            <Input value={sshHost} onChange={(event) => setSshHost(event.target.value)} className="code-font" />
+            <Input
+              value={sshHost}
+              onChange={(event) => setSshHost(event.target.value)}
+              className="code-font"
+            />
           </Field>
           <Field label={t('sshHostNameLabel')}>
-            <Input value={sshHostName} onChange={(event) => setSshHostName(event.target.value)} className="code-font" />
+            <Input
+              value={sshHostName}
+              onChange={(event) => setSshHostName(event.target.value)}
+              className="code-font"
+            />
           </Field>
           <Field label={t('sshUserLabel')}>
-            <Input value={sshUser} onChange={(event) => setSshUser(event.target.value)} className="code-font" />
+            <Input
+              value={sshUser}
+              onChange={(event) => setSshUser(event.target.value)}
+              className="code-font"
+            />
           </Field>
           <Field label={t('sshIdentityLabel')}>
-            <Input value={sshIdentity} onChange={(event) => setSshIdentity(event.target.value)} className="code-font" />
+            <Input
+              value={sshIdentity}
+              onChange={(event) => setSshIdentity(event.target.value)}
+              className="code-font"
+            />
           </Field>
         </div>
         <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
@@ -905,7 +968,10 @@ function CredentialRow({
       <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="truncate text-xs font-medium text-[var(--text-strong)]" title={credential.target}>
+          <span
+            className="truncate text-xs font-medium text-[var(--text-strong)]"
+            title={credential.target}
+          >
             {credential.target}
           </span>
           {credential.isGitHub ? <Badge variant="accent">GitHub</Badge> : null}
@@ -956,7 +1022,10 @@ function AboutRow({ label, value, mono }: { label: string; value: string; mono?:
   return (
     <div className="rounded-md border border-[var(--border)] bg-[var(--panel-soft)] px-3 py-2">
       <div className="text-[11px] text-[var(--faint)]">{label}</div>
-      <div className={cn('mt-0.5 truncate text-xs text-[var(--text-strong)]', mono && 'code-font')} title={value}>
+      <div
+        className={cn('mt-0.5 truncate text-xs text-[var(--text-strong)]', mono && 'code-font')}
+        title={value}
+      >
         {value}
       </div>
     </div>

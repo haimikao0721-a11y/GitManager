@@ -44,7 +44,7 @@ import { Button, Card, Field, Input, SectionTitle, Switch } from '@/components/u
 import { TerminalAppearanceSettings } from '@/components/TerminalAppearanceSettings'
 import { TerminalPreview } from '@/components/TerminalPreview'
 import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
-import { cn } from '@/lib/utils'
+import { cn, isImeComposing } from '@/lib/utils'
 
 const PREVIEW_TABS: Array<{ id: 'workspace' | 'dialog' | 'terminal'; labelKey: MessageKey }> = [
   { id: 'workspace', labelKey: 'previewSceneWorkspace' },
@@ -97,7 +97,9 @@ function SliderRow({ label, value, min, max, unit, disabled, hint, onChange }: S
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-[var(--text)]">
           {label}
-          {hint ? <span className="ml-1.5 text-[10px] font-normal text-[var(--faint)]">{hint}</span> : null}
+          {hint ? (
+            <span className="ml-1.5 text-[10px] font-normal text-[var(--faint)]">{hint}</span>
+          ) : null}
         </span>
         <span className="code-font tabular-nums text-[var(--muted)]">
           {value}
@@ -125,13 +127,7 @@ interface ColorFieldRowProps {
   onChange: (hex: string, saveNow?: boolean) => void
 }
 
-function ColorFieldRow({
-  label,
-  value,
-  fallbackHex,
-  placeholder,
-  onChange
-}: ColorFieldRowProps) {
+function ColorFieldRow({ label, value, fallbackHex, placeholder, onChange }: ColorFieldRowProps) {
   const { t } = useI18n()
   const pickerValue = normalizeHex(value) || fallbackHex
   return (
@@ -168,7 +164,12 @@ function ColorFieldRow({
           className="code-font flex-1"
         />
         {value ? (
-          <Button size="sm" variant="ghost" title={t('resetToDefault')} onClick={() => onChange('', true)}>
+          <Button
+            size="sm"
+            variant="ghost"
+            title={t('resetToDefault')}
+            onClick={() => onChange('', true)}
+          >
             {t('resetShort')}
           </Button>
         ) : null}
@@ -206,9 +207,7 @@ export function ThemePage() {
 
   const theme: Theme = config?.settings.theme ?? 'dark'
   const appearance = normalizeAppearance(config?.settings.appearance)
-  const terminalAppearance = normalizeTerminalAppearance(
-    config?.settings.terminalAppearance
-  )
+  const terminalAppearance = normalizeTerminalAppearance(config?.settings.terminalAppearance)
   const savedCombos = config?.settings.themeCombos ?? []
   const bgPreview = resolveBackgroundStyles(theme, appearance)
   const currentBackgroundKind = backgroundKind(appearance.backgroundImage)
@@ -437,7 +436,9 @@ export function ThemePage() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => void updateAppearance({ customPaletteEnabled: false }, { saveNow: true })}
+                    onClick={() =>
+                      void updateAppearance({ customPaletteEnabled: false }, { saveNow: true })
+                    }
                   >
                     {t('disableCustomPalette')}
                   </Button>
@@ -473,7 +474,9 @@ export function ThemePage() {
                           />
                           <div className="min-w-0">
                             <div className="text-xs font-semibold">{t(item.labelKey)}</div>
-                            <div className="truncate text-[10.5px] text-[var(--faint)]">{t(item.descKey)}</div>
+                            <div className="truncate text-[10.5px] text-[var(--faint)]">
+                              {t(item.descKey)}
+                            </div>
                           </div>
                         </button>
                       )
@@ -483,7 +486,9 @@ export function ThemePage() {
 
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-[var(--text)]">{t('themeSchemesHeading')}</span>
+                    <span className="text-xs font-medium text-[var(--text)]">
+                      {t('themeSchemesHeading')}
+                    </span>
                     <div className="flex flex-wrap items-center gap-2">
                       {hasAnyBackground ? (
                         <>
@@ -569,9 +574,12 @@ export function ThemePage() {
                       value={comboName}
                       onChange={(event) => setComboName(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') void handleSaveCombo()
+                        if (event.key === 'Enter' && !isImeComposing(event)) void handleSaveCombo()
                       }}
-                      placeholder={t('comboNamePlaceholder', { bg: currentBgLabel, theme: themeLabel })}
+                      placeholder={t('comboNamePlaceholder', {
+                        bg: currentBgLabel,
+                        theme: themeLabel
+                      })}
                       className="min-w-[200px] flex-1"
                     />
                     <Button
@@ -634,7 +642,9 @@ export function ThemePage() {
                               >
                                 <span
                                   className="absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border border-white/70"
-                                  style={{ backgroundColor: combo.appearance.accentColor || '#64748b' }}
+                                  style={{
+                                    backgroundColor: combo.appearance.accentColor || '#64748b'
+                                  }}
                                 />
                               </span>
                               <div className="min-w-0 flex-1">
@@ -642,7 +652,10 @@ export function ThemePage() {
                                   {combo.name}
                                 </div>
                                 <div className="truncate text-[10.5px] text-[var(--faint)]">
-                                  {t('comboMeta', { theme: comboThemeLabel, opacity: combo.appearance.panelOpacity })}
+                                  {t('comboMeta', {
+                                    theme: comboThemeLabel,
+                                    opacity: combo.appearance.panelOpacity
+                                  })}
                                 </div>
                               </div>
                             </button>
@@ -677,7 +690,11 @@ export function ThemePage() {
                     >
                       <ImageIcon className="h-3.5 w-3.5" /> {t('pickLocalMedia')}
                     </Button>
-                    <Button size="sm" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
                       <Upload className="h-3.5 w-3.5" /> {t('uploadMedia')}
                     </Button>
                     {hasAnyBackground ? (
@@ -726,7 +743,8 @@ export function ThemePage() {
                       value={backgroundUrlDraft}
                       onChange={(event) => setBackgroundUrlDraft(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === 'Enter') void applyBackgroundUrl()
+                        if (event.key === 'Enter' && !isImeComposing(event))
+                          void applyBackgroundUrl()
                       }}
                       placeholder="https://example.com/a.gif / a.mp4 / x.com/user/status/..."
                       className="code-font min-w-0 flex-1 text-[11px]"
@@ -739,8 +757,7 @@ export function ThemePage() {
                       disabled={
                         !backgroundUrlDraft.trim() ||
                         resolvingUrl ||
-                        (isTwitterUrl(backgroundUrlDraft) &&
-                          !isSocialStatusUrl(backgroundUrlDraft))
+                        (isTwitterUrl(backgroundUrlDraft) && !isSocialStatusUrl(backgroundUrlDraft))
                       }
                     >
                       <Link2 className="h-3.5 w-3.5" />
@@ -757,7 +774,9 @@ export function ThemePage() {
                 </Field>
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">{t('builtinBgPresets')}</div>
+                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
+                    {t('builtinBgPresets')}
+                  </div>
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                     {BACKGROUND_PRESETS.map((preset) => {
                       const active = appearance.backgroundImage === preset.id
@@ -769,7 +788,10 @@ export function ThemePage() {
                             if (!preset.id) {
                               void clearBackground()
                             } else {
-                              void updateAppearance({ backgroundImage: preset.id }, { saveNow: true })
+                              void updateAppearance(
+                                { backgroundImage: preset.id },
+                                { saveNow: true }
+                              )
                             }
                           }}
                           className={cn(
@@ -779,7 +801,10 @@ export function ThemePage() {
                               : 'border-[var(--border)] hover:border-[var(--border-strong)]'
                           )}
                         >
-                          <div className="relative h-10 w-full" style={{ background: preset.preview }}>
+                          <div
+                            className="relative h-10 w-full"
+                            style={{ background: preset.preview }}
+                          >
                             {active ? (
                               <span className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
                                 <Check className="h-2.5 w-2.5" />
@@ -796,7 +821,9 @@ export function ThemePage() {
                 </div>
 
                 <div>
-                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">{t('bgFitModeLabel')}</div>
+                  <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
+                    {t('bgFitModeLabel')}
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                     {FIT_OPTIONS.map((fit) => {
                       const active = appearance.backgroundFit === fit.id
@@ -823,8 +850,12 @@ export function ThemePage() {
                 </div>
 
                 <div className="space-y-2">
-                  <div className="text-[11px] font-medium text-[var(--muted)]">{t('bgSizePosLabel')}</div>
-                  <div className="text-[10px] leading-4 text-[var(--faint)]">{t('bgSizePosHint')}</div>
+                  <div className="text-[11px] font-medium text-[var(--muted)]">
+                    {t('bgSizePosLabel')}
+                  </div>
+                  <div className="text-[10px] leading-4 text-[var(--faint)]">
+                    {t('bgSizePosHint')}
+                  </div>
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
                     <SliderRow
                       label={t('bgScaleLabel')}
@@ -907,7 +938,9 @@ export function ThemePage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="mr-1 text-[11px] text-[var(--muted)]">{t('panelOpacityQuickLabel')}</span>
+                  <span className="mr-1 text-[11px] text-[var(--muted)]">
+                    {t('panelOpacityQuickLabel')}
+                  </span>
                   {[
                     { labelKey: 'opacityPresetUltra' as const, value: 20 },
                     { labelKey: 'opacityPresetAiry' as const, value: 45 },
@@ -945,7 +978,9 @@ export function ThemePage() {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-xs font-medium text-[var(--text)]">{t('bgAudioTitle')}</div>
+                      <div className="text-xs font-medium text-[var(--text)]">
+                        {t('bgAudioTitle')}
+                      </div>
                       <div className="text-[11px] text-[var(--muted)]">{t('bgAudioDesc')}</div>
                     </div>
                     <Switch
@@ -964,13 +999,9 @@ export function ThemePage() {
                       max={100}
                       unit="%"
                       disabled={
-                        appearance.backgroundMuted ||
-                        !hasVideoBackground ||
-                        !hasAnyBackground
+                        appearance.backgroundMuted || !hasVideoBackground || !hasAnyBackground
                       }
-                      onChange={(val) =>
-                        void updateAppearance({ backgroundVolume: val })
-                      }
+                      onChange={(val) => void updateAppearance({ backgroundVolume: val })}
                     />
                   </div>
                 </div>
@@ -1066,7 +1097,9 @@ export function ThemePage() {
                     label={t('windowBgColorLabel')}
                     value={appearance.bgColor}
                     fallbackHex={fallbackTokens.bg}
-                    onChange={(hex, saveNow) => void updateAppearance({ bgColor: hex }, { saveNow })}
+                    onChange={(hex, saveNow) =>
+                      void updateAppearance({ bgColor: hex }, { saveNow })
+                    }
                   />
                   <ColorFieldRow
                     label={t('panelBgColorLabel')}
@@ -1131,127 +1164,143 @@ export function ThemePage() {
                 />
               ) : (
                 <div className="relative overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg)] shadow-lg">
-                {bgPreview.active ? (
-                  <BackgroundMedia theme={theme} appearance={appearance} silent />
-                ) : null}
+                  {bgPreview.active ? (
+                    <BackgroundMedia theme={theme} appearance={appearance} silent />
+                  ) : null}
 
-                <div className="relative z-10 flex h-[286px] flex-col">
-                  <div className="glass-surface flex h-8 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elevated)] px-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="h-2 w-2 rounded-full bg-[var(--danger)]/75" />
-                      <span className="h-2 w-2 rounded-full bg-[var(--warning)]/75" />
-                      <span className="h-2 w-2 rounded-full bg-[var(--success)]/75" />
-                      <span className="ml-1.5 flex items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-strong)]">
-                        <GitBranch className="h-2.5 w-2.5 text-[var(--accent)]" />
-                        git-switcher-v2
+                  <div className="relative z-10 flex h-[286px] flex-col">
+                    <div className="glass-surface flex h-8 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--bg-elevated)] px-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-[var(--danger)]/75" />
+                        <span className="h-2 w-2 rounded-full bg-[var(--warning)]/75" />
+                        <span className="h-2 w-2 rounded-full bg-[var(--success)]/75" />
+                        <span className="ml-1.5 flex items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-strong)]">
+                          <GitBranch className="h-2.5 w-2.5 text-[var(--accent)]" />
+                          git-switcher-v2
+                        </span>
+                      </div>
+                      <span className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
+                        main · HTTPS
                       </span>
                     </div>
-                    <span className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]">
-                      main · HTTPS
-                    </span>
-                  </div>
 
-                  <div className="flex min-h-0 flex-1">
-                    <div className="glass-surface flex w-[104px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)] p-2">
-                      <div className="mb-1.5 text-[10px] font-semibold text-[var(--faint)]">{t('sidebarReposTitle')}</div>
-                      <div className="space-y-1">
-                        <div className="relative flex items-center gap-1.5 rounded bg-[var(--accent-soft)] px-1.5 py-1 text-[10.5px] font-medium text-[var(--text-strong)]">
-                          <span className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r bg-[var(--accent)]" />
-                          <FolderGit2 className="h-3 w-3 shrink-0 text-[var(--accent)]" />
-                          <span className="truncate">v2-core</span>
+                    <div className="flex min-h-0 flex-1">
+                      <div className="glass-surface flex w-[104px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-elevated)] p-2">
+                        <div className="mb-1.5 text-[10px] font-semibold text-[var(--faint)]">
+                          {t('sidebarReposTitle')}
                         </div>
-                        <div className="flex items-center gap-1.5 rounded px-1.5 py-1 text-[10.5px] text-[var(--muted)]">
-                          <FolderGit2 className="h-3 w-3 shrink-0 text-[var(--faint)]" />
-                          <span className="truncate">docs-site</span>
+                        <div className="space-y-1">
+                          <div className="relative flex items-center gap-1.5 rounded bg-[var(--accent-soft)] px-1.5 py-1 text-[10.5px] font-medium text-[var(--text-strong)]">
+                            <span className="absolute left-0 top-1 bottom-1 w-[2px] rounded-r bg-[var(--accent)]" />
+                            <FolderGit2 className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                            <span className="truncate">v2-core</span>
+                          </div>
+                          <div className="flex items-center gap-1.5 rounded px-1.5 py-1 text-[10.5px] text-[var(--muted)]">
+                            <FolderGit2 className="h-3 w-3 shrink-0 text-[var(--faint)]" />
+                            <span className="truncate">docs-site</span>
+                          </div>
+                        </div>
+                        <div className="mt-auto flex items-center justify-between border-t border-[var(--border)] pt-1.5 text-[9.5px] text-[var(--faint)]">
+                          <span>{t('previewDefaultAccount')}</span>
+                          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
                         </div>
                       </div>
-                      <div className="mt-auto flex items-center justify-between border-t border-[var(--border)] pt-1.5 text-[9.5px] text-[var(--faint)]">
-                        <span>{t('previewDefaultAccount')}</span>
-                        <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                      </div>
-                    </div>
 
-                    <div className="relative flex min-w-0 flex-1 flex-col gap-2 p-2.5">
+                      <div className="relative flex min-w-0 flex-1 flex-col gap-2 p-2.5">
+                        {previewScene === 'workspace' ? (
+                          <>
+                            <div className="panel p-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-[var(--text-strong)]">
+                                  {t('changesTitle')}
+                                </span>
+                                <span className="rounded border border-[var(--success-border)] bg-[var(--success-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--success)]">
+                                  {t('previewIdentityMatch')}
+                                </span>
+                              </div>
+                              <div className="mt-2 space-y-1 text-[10px]">
+                                <div
+                                  className="rounded px-1.5 py-0.5 font-mono text-[var(--text)]"
+                                  style={{ background: 'var(--diff-add-bg)' }}
+                                >
+                                  {t('previewDiffAdded')}
+                                </div>
+                                <div
+                                  className="rounded px-1.5 py-0.5 font-mono text-[var(--muted)]"
+                                  style={{ background: 'var(--diff-del-bg)' }}
+                                >
+                                  {t('previewDiffRemoved')}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="panel flex flex-1 flex-col justify-between p-2.5">
+                              <div className="flex items-center gap-1.5 text-[10px]">
+                                <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                                <span className="font-medium text-[var(--text-strong)]">
+                                  feat/custom-theme
+                                </span>
+                                <span className="ml-auto text-[var(--faint)]">
+                                  {t('previewJustNow')}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between gap-1.5 pt-2">
+                                <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1 text-[10px] text-[var(--text)]">
+                                  {t('stageAll')}
+                                </span>
+                                <span className="rounded bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-[var(--accent-fg)]">
+                                  {t('commitAndPush')}
+                                </span>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="glass-surface my-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-3 shadow-lg">
+                            <div className="text-[11px] font-semibold text-[var(--text-strong)]">
+                              {t('previewDialogTitle')}
+                            </div>
+                            <div className="mt-1 text-[10px] leading-4 text-[var(--muted)]">
+                              {t('previewDialogDesc')}
+                            </div>
+                            <div className="mt-2 rounded border border-[var(--border)] bg-[var(--input-bg)] px-2 py-1 text-[10px] text-[var(--text)]">
+                              git@github.com:owner/repo.git
+                            </div>
+                            <div className="mt-2.5 flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--danger)]">
+                                <AlertTriangle className="h-2.5 w-2.5" />
+                                {t('previewDangerBadge')}
+                              </span>
+                              <div className="flex gap-1.5">
+                                <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-0.5 text-[10px] text-[var(--text)]">
+                                  {t('cancel')}
+                                </span>
+                                <span className="rounded bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
+                                  {t('confirm')}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       {previewScene === 'workspace' ? (
-                        <>
-                          <div className="panel p-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-[var(--text-strong)]">
-                                {t('changesTitle')}
-                              </span>
-                              <span className="rounded border border-[var(--success-border)] bg-[var(--success-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--success)]">
-                                {t('previewIdentityMatch')}
-                              </span>
+                        <div className="glass-surface flex w-[84px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-elevated)] p-2">
+                          <div className="text-[10px] font-semibold text-[var(--text-strong)]">
+                            {t('previewDetailsTitle')}
+                          </div>
+                          <div className="mt-1.5 space-y-1 text-[9.5px] text-[var(--muted)]">
+                            <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-1">
+                              {t('previewCommitItem')}
                             </div>
-                            <div className="mt-2 space-y-1 text-[10px]">
-                              <div className="rounded px-1.5 py-0.5 font-mono text-[var(--text)]" style={{ background: 'var(--diff-add-bg)' }}>
-                                {t('previewDiffAdded')}
-                              </div>
-                              <div className="rounded px-1.5 py-0.5 font-mono text-[var(--muted)]" style={{ background: 'var(--diff-del-bg)' }}>
-                                {t('previewDiffRemoved')}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="panel flex flex-1 flex-col justify-between p-2.5">
-                            <div className="flex items-center gap-1.5 text-[10px]">
-                              <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                              <span className="font-medium text-[var(--text-strong)]">feat/custom-theme</span>
-                              <span className="ml-auto text-[var(--faint)]">{t('previewJustNow')}</span>
-                            </div>
-                            <div className="flex items-center justify-between gap-1.5 pt-2">
-                              <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-1 text-[10px] text-[var(--text)]">
-                                {t('stageAll')}
-                              </span>
-                              <span className="rounded bg-[var(--accent)] px-2.5 py-1 text-[10px] font-medium text-[var(--accent-fg)]">
-                                {t('commitAndPush')}
-                              </span>
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <div className="glass-surface my-auto rounded-lg border border-[var(--border-strong)] bg-[var(--panel-solid)] p-3 shadow-lg">
-                          <div className="text-[11px] font-semibold text-[var(--text-strong)]">
-                            {t('previewDialogTitle')}
-                          </div>
-                          <div className="mt-1 text-[10px] leading-4 text-[var(--muted)]">
-                            {t('previewDialogDesc')}
-                          </div>
-                          <div className="mt-2 rounded border border-[var(--border)] bg-[var(--input-bg)] px-2 py-1 text-[10px] text-[var(--text)]">
-                            git@github.com:owner/repo.git
-                          </div>
-                          <div className="mt-2.5 flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1 rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] px-1.5 py-0.5 text-[9.5px] text-[var(--danger)]">
-                              <AlertTriangle className="h-2.5 w-2.5" />
-                              {t('previewDangerBadge')}
-                            </span>
-                            <div className="flex gap-1.5">
-                              <span className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-2 py-0.5 text-[10px] text-[var(--text)]">
-                                {t('cancel')}
-                              </span>
-                              <span className="rounded bg-[var(--accent)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent-fg)]">
-                                {t('confirm')}
-                              </span>
+                            <div className="truncate text-[var(--faint)]">
+                              {t('previewTreeItem')}
                             </div>
                           </div>
                         </div>
-                      )}
+                      ) : null}
                     </div>
-
-                    {previewScene === 'workspace' ? (
-                      <div className="glass-surface flex w-[84px] shrink-0 flex-col border-l border-[var(--border)] bg-[var(--bg-elevated)] p-2">
-                        <div className="text-[10px] font-semibold text-[var(--text-strong)]">{t('previewDetailsTitle')}</div>
-                        <div className="mt-1.5 space-y-1 text-[9.5px] text-[var(--muted)]">
-                          <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 py-1">
-                            {t('previewCommitItem')}
-                          </div>
-                          <div className="truncate text-[var(--faint)]">{t('previewTreeItem')}</div>
-                        </div>
-                      </div>
-                    ) : null}
                   </div>
                 </div>
-              </div>
               )}
 
               <div className="mt-3 space-y-2 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-2.5 text-[11px]">
@@ -1262,7 +1311,9 @@ export function ThemePage() {
                 <div className="flex items-center justify-between">
                   <span className="text-[var(--muted)]">{t('summaryCustomPalette')}</span>
                   <span className="font-medium text-[var(--text-strong)]">
-                    {appearance.customPaletteEnabled ? t('summaryEnabledPalette') : t('summaryDisabled')}
+                    {appearance.customPaletteEnabled
+                      ? t('summaryEnabledPalette')
+                      : t('summaryDisabled')}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
@@ -1278,7 +1329,10 @@ export function ThemePage() {
                   <span className="inline-flex items-center gap-1 font-medium text-[var(--text-strong)]">
                     <Layers className="h-3 w-3 text-[var(--accent)]" />
                     {hasAnyBackground
-                      ? t('summaryGlassActive', { opacity: appearance.panelOpacity, blur: appearance.panelBlur })
+                      ? t('summaryGlassActive', {
+                          opacity: appearance.panelOpacity,
+                          blur: appearance.panelBlur
+                        })
                       : t('summaryGlassInactive')}
                   </span>
                 </div>

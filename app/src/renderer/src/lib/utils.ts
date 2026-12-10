@@ -5,6 +5,17 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * True while a CJK IME is composing. Enter commits the candidate instead of
+ * submitting the surrounding form, so keyboard handlers must ignore it.
+ */
+export function isImeComposing(event: {
+  nativeEvent?: { isComposing?: boolean }
+  keyCode?: number
+}): boolean {
+  return event.nativeEvent?.isComposing === true || event.keyCode === 229
+}
+
 export function initials(value: string): string {
   const text = (value || '?').trim()
   if (!text) return '?'
@@ -36,7 +47,8 @@ export function parseDecorations(decorations: string): DecorationChip[] {
     .filter(Boolean)
     .map((token) => {
       if (token.startsWith('tag: ')) return { text: token.slice(5).trim(), kind: 'tag' as const }
-      if (token.startsWith('HEAD -> ')) return { text: token.slice(8).trim(), kind: 'head' as const }
+      if (token.startsWith('HEAD -> '))
+        return { text: token.slice(8).trim(), kind: 'head' as const }
       if (/^(origin|upstream)\//.test(token)) return { text: token, kind: 'remote' as const }
       return { text: token, kind: 'branch' as const }
     })

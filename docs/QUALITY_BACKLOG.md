@@ -29,8 +29,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-02 Generated RPC method contract (C++ whitelist + required/type
   validation, TS `RpcMethod`, parameter reference docs) and runtime validation.
 - [ ] P1-03 Remove or unify the legacy core `FollowUpTask` path.
-- [x] Store split into `terminalSlice`, `agentTaskSlice`, `repoSlice`, agent
-  storage and repo storage/types; the main store keeps state declarations.
+- [~] Store split into `terminalSlice`, `agentTaskSlice`, `repoSlice`, agent
+  storage and repo storage/types; the main store keeps state declarations and
+  `repoSlice` still carries a documented `@ts-nocheck` pending a typing pass.
 - [~] Terminal search/tab/media bars, clipboard and file-drop handlers, and
   Workspace branch/file components extracted; agent dispatch remains inside
   TerminalPane. ESLint + Prettier tooling added and run by the build.
@@ -55,7 +56,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-18 i18n dictionaries split into `lib/i18n/zh-CN.ts` and `lib/i18n/en.ts`.
 - [x] P1-19 Lighthouse accessibility/SEO/best-practices all 1.0 with no
   failures; includes screen-reader terminal mode, live regions, nav state,
-  labels and contrast fixes.
+  labels, contrast fixes and IME composition guards on Enter-to-submit
+  handlers (composer, palette, terminal search, commit, settings).
 - [x] P1-20 Follow-ups use `session/load` when the ACP declares loadSession,
   with automatic `session/new` fallback; completed history survives restarts.
 - [x] P1-21 Configurable scrollback, WebGL renderer and list virtualization.

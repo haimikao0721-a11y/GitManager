@@ -21,7 +21,7 @@ import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
 import type { AgentAttachment } from '@/types/api'
 import { Badge, Button, Kbd, Spinner, Switch, Textarea } from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { cn, isImeComposing } from '@/lib/utils'
 
 function shortHash(hash: string): string {
   return hash.length > 10 ? hash.slice(0, 7) : hash
@@ -80,7 +80,10 @@ export function WorkspaceAgentFloat() {
       setAlias('')
       return
     }
-    if (!alias || !enabledExtensions.some((ext) => ext.alias.toLowerCase() === alias.toLowerCase())) {
+    if (
+      !alias ||
+      !enabledExtensions.some((ext) => ext.alias.toLowerCase() === alias.toLowerCase())
+    ) {
       setAlias(selectedExt.alias)
     }
   }, [alias, enabledExtensions, selectedExt])
@@ -122,7 +125,8 @@ export function WorkspaceAgentFloat() {
 
   const runningCount = agentTasks.filter(
     (task) =>
-      task.status === 'queued' || task.status === 'starting' ||
+      task.status === 'queued' ||
+      task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length
@@ -217,9 +221,7 @@ export function WorkspaceAgentFloat() {
             <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
             <span className="truncate">{t('workspaceAgentFloatTitle')}</span>
           </div>
-          <p className="truncate text-[10px] text-[var(--faint)]">
-            {t('workspaceAgentFloatDesc')}
-          </p>
+          <p className="truncate text-[10px] text-[var(--faint)]">{t('workspaceAgentFloatDesc')}</p>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
           {runningCount > 0 ? (
@@ -241,12 +243,7 @@ export function WorkspaceAgentFloat() {
           >
             <ExternalLink className="h-3.5 w-3.5" />
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-7 w-7 px-0"
-            onClick={() => setOpen(false)}
-          >
+          <Button size="sm" variant="ghost" className="h-7 w-7 px-0" onClick={() => setOpen(false)}>
             <Minimize2 className="h-3.5 w-3.5" />
           </Button>
         </div>
@@ -293,9 +290,7 @@ export function WorkspaceAgentFloat() {
                       size="sm"
                       value={taskConfig[option.id] ?? ''}
                       values={flattenOptionValues(option.options)}
-                      onChange={(next) =>
-                        setTaskConfig((prev) => ({ ...prev, [option.id]: next }))
-                      }
+                      onChange={(next) => setTaskConfig((prev) => ({ ...prev, [option.id]: next }))}
                       className="w-[220px] shrink-0"
                       searchPlaceholder={t('agentModelSearch')}
                       emptyText={t('agentModelNoMatch')}
@@ -351,7 +346,7 @@ export function WorkspaceAgentFloat() {
               placeholder={t('workspaceAgentFloatPlaceholder')}
               className="min-h-[88px] resize-none text-xs"
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
+                if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
                   event.preventDefault()
                   void handleSend()
                 }
@@ -380,7 +375,11 @@ export function WorkspaceAgentFloat() {
                 loading={submitting}
                 onClick={() => void handleSend()}
               >
-                {submitting ? <Spinner className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                {submitting ? (
+                  <Spinner className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
                 {t('workspaceAgentSendBtn')}
               </Button>
             </div>

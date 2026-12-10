@@ -23,7 +23,7 @@ import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
 import type { AgentAttachment, AgentAutonomy } from '@/types/api'
 import { Badge, Button, Card, EmptyState, Select, Spinner, Textarea } from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { cn, isImeComposing } from '@/lib/utils'
 import { ExtensionsPage } from '@/pages/ExtensionsPage'
 import { SchedulerPage, SchedulerTaskCard } from '@/pages/SchedulerPage'
 import { UsagePage } from '@/pages/UsagePage'
@@ -127,7 +127,8 @@ function Workbench() {
     return agentTasks.filter((task) => {
       if (filter === 'running') {
         return (
-          task.status === 'queued' || task.status === 'starting' ||
+          task.status === 'queued' ||
+          task.status === 'starting' ||
           task.status === 'running' ||
           task.status === 'waiting_permission'
         )
@@ -140,7 +141,8 @@ function Workbench() {
 
   const runningCount = agentTasks.filter(
     (task) =>
-      task.status === 'queued' || task.status === 'starting' ||
+      task.status === 'queued' ||
+      task.status === 'starting' ||
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length
@@ -296,7 +298,7 @@ function Workbench() {
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+            if (event.key === 'Enter' && !event.shiftKey && !isImeComposing(event)) {
               event.preventDefault()
               void dispatch()
             }
@@ -339,7 +341,9 @@ function Workbench() {
                 {t('agentAttachFileLabel')}: {selectedWorkFile.path}
               </label>
             ) : (
-              <span>{en ? 'Enter to run · Shift+Enter for newline' : 'Enter 发送 · Shift+Enter 换行'}</span>
+              <span>
+                {en ? 'Enter to run · Shift+Enter for newline' : 'Enter 发送 · Shift+Enter 换行'}
+              </span>
             )}
           </div>
           <Button

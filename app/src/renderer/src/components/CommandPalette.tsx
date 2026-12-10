@@ -21,7 +21,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { toggleFullscreen, useFullscreenState } from '@/lib/fullscreen'
 import { Dialog, Input, Kbd } from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { cn, isImeComposing } from '@/lib/utils'
 import type { PageId } from '@/types/api'
 
 interface Command {
@@ -69,13 +69,22 @@ export function CommandPalette() {
     const theme = config?.settings.theme ?? 'dark'
     const nextTheme = theme === 'dark' ? 'light' : theme === 'light' ? 'sepia' : 'dark'
     const nextThemeLabel =
-      nextTheme === 'dark' ? t('themeDark') : nextTheme === 'light' ? t('themeLight') : t('themeSepia')
+      nextTheme === 'dark'
+        ? t('themeDark')
+        : nextTheme === 'light'
+          ? t('themeLight')
+          : t('themeSepia')
     const nextLanguage = language === 'en' ? 'zh-CN' : 'en'
     const nextLanguageLabel = nextLanguage === 'en' ? t('langEn') : t('langZh')
 
     const base: Command[] = [
       { id: 'repos', label: t('palettePageRepos'), icon: FolderGit2, run: navigate('repos') },
-      { id: 'workspace', label: t('palettePageWorkspace'), icon: GitBranch, run: navigate('workspace') },
+      {
+        id: 'workspace',
+        label: t('palettePageWorkspace'),
+        icon: GitBranch,
+        run: navigate('workspace')
+      },
       { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
       {
         id: 'theme-page',
@@ -83,8 +92,18 @@ export function CommandPalette() {
         icon: Palette,
         run: navigate('theme')
       },
-      { id: 'terminal', label: t('terminalPageTitle'), icon: SquareTerminal, run: navigate('terminal') },
-      { id: 'settings', label: t('palettePageSettings'), icon: Settings2, run: navigate('settings') },
+      {
+        id: 'terminal',
+        label: t('terminalPageTitle'),
+        icon: SquareTerminal,
+        run: navigate('terminal')
+      },
+      {
+        id: 'settings',
+        label: t('palettePageSettings'),
+        icon: Settings2,
+        run: navigate('settings')
+      },
       {
         id: 'toggle-sidebar',
         label: sidebarCollapsed ? t('paletteExpandSidebar') : t('paletteCollapseSidebar'),
@@ -224,7 +243,7 @@ export function CommandPalette() {
             } else if (event.key === 'ArrowUp') {
               event.preventDefault()
               setActiveIndex((index) => Math.max(0, index - 1))
-            } else if (event.key === 'Enter' && filtered[activeIndex]) {
+            } else if (event.key === 'Enter' && filtered[activeIndex] && !isImeComposing(event)) {
               event.preventDefault()
               filtered[activeIndex].run()
             }
@@ -237,7 +256,9 @@ export function CommandPalette() {
 
       <div className="max-h-[340px] space-y-0.5 overflow-y-auto">
         {filtered.length === 0 ? (
-          <div className="py-10 text-center text-xs text-[var(--muted)]">{t('paletteNoMatches')}</div>
+          <div className="py-10 text-center text-xs text-[var(--muted)]">
+            {t('paletteNoMatches')}
+          </div>
         ) : (
           filtered.map((command, index) => {
             const Icon = command.icon
@@ -260,7 +281,9 @@ export function CommandPalette() {
                     active ? 'text-[var(--accent)]' : 'text-[var(--faint)]'
                   )}
                 />
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{command.label}</span>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                  {command.label}
+                </span>
                 {command.meta ? (
                   <span className="code-font max-w-[210px] truncate text-[11px] text-[var(--faint)]">
                     {command.meta}

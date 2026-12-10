@@ -25,7 +25,7 @@ import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
 import type { AgentAttachment, AgentAutonomy } from '@/types/api'
 import { Badge, Button, Card, Dialog, Kbd, Select, Spinner, Textarea } from '@/components/ui'
-import { cn } from '@/lib/utils'
+import { cn, isImeComposing } from '@/lib/utils'
 
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`
@@ -300,7 +300,11 @@ export function AgentDispatchPanel() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !e.shiftKey)) {
+                  if (
+                    e.key === 'Enter' &&
+                    (e.ctrlKey || e.metaKey || !e.shiftKey) &&
+                    !isImeComposing(e)
+                  ) {
                     e.preventDefault()
                     void handleDispatch()
                   }

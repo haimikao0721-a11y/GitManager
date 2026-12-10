@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SearchAddon } from '@xterm/addon-search'
 import { useI18n } from '@/lib/i18n'
+import { isImeComposing } from '@/lib/utils'
 
 export function TerminalSearchBar({
   addon,
@@ -39,7 +40,7 @@ export function TerminalSearchBar({
           if (event.key === 'Escape') {
             event.preventDefault()
             onClose()
-          } else if (event.key === 'Enter') {
+          } else if (event.key === 'Enter' && !isImeComposing(event)) {
             event.preventDefault()
             if (event.shiftKey) addon?.findPrevious(text)
             else addon?.findNext(text)
