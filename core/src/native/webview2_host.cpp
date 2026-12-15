@@ -4,6 +4,7 @@
 
 #include <shellapi.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <vector>
@@ -162,6 +163,7 @@ WebView2Host::WebView2Host(bool secondary, std::string profileSuffix)
     if (!secondary_) InitBackendState();
     theme_ = g_config.settings.theme;
     accentHex_ = g_config.settings.appearance.accentColor;
+    termOpThread_ = std::thread([this]() { TerminalOpLoop(); });
 }
 
 WebView2Host::~WebView2Host() {
@@ -171,6 +173,15 @@ WebView2Host::~WebView2Host() {
         AgentTaskManager::Instance().CancelAll();
     }
     UnsubscribeWatcher();
+    {
+        {
+            std::lock_guard<std::mutex> lock(termOpMutex_);
+            termOpStop_.store(true);
+            termOps_.clear();
+        }
+        termOpCv_.notify_all();
+        if (termOpThread_.joinable()) termOpThread_.join();
+    }
     StopAllTerminalStreams();
     if (controller_) {
         controller_->lpVtbl->Close(controller_);
@@ -707,10 +718,16 @@ void WebView2Host::EnqueueOutboundJson(std::string text) {
         std::lock_guard<std::mutex> lock(outMutex_);
         outQueue_.push_back(std::move(text));
     }
-    if (hwnd_ && IsWindow(hwnd_)) PostMessageW(hwnd_, WM_APP_WV_POST_JSON, 0, 0);
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    if (!outPostPending_.exchange(true)) {
+        if (!PostMessageW(hwnd_, WM_APP_WV_POST_JSON, 0, 0)) {
+            outPostPending_.store(false);
+        }
+    }
 }
 
 void WebView2Host::FlushOutboundJson() {
+    outPostPending_.store(false);
     std::deque<std::string> batch;
     {
         std::lock_guard<std::mutex> lock(outMutex_);
@@ -743,10 +760,6 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
 
     auto replyOk = [&](const json& res) {
         PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", res}});
-    };
-    auto replyErr = [&](const std::string& err) {
-        PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
-                          {"error", json{{"message", err}}}});
     };
 
     if (kind == "rpc") {
@@ -860,69 +873,93 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
         opts.shell = msg.value("shell", "auto");
         opts.cols = msg.value("cols", 120);
         opts.rows = msg.value("rows", 32);
-        std::string err;
-        auto sess = TerminalManager::Instance().Start(opts, err);
-        if (!sess) {
-            replyErr(err.empty() ? "Failed to start terminal" : err);
-            return;
-        }
-        TerminalInfo info = sess->Info();
-        StartTerminalStream(info.id);
-        replyOk(json{
-            {"ok", true},
-            {"terminal", json{
-                {"id", info.id},
-                {"shell", info.shell},
-                {"cwd", info.cwd},
-                {"cols", info.cols},
-                {"rows", info.rows},
-                {"running", info.running},
-            }}
+        EnqueueTerminalOp([this, id, opts]() {
+            std::string err;
+            auto sess = TerminalManager::Instance().Start(opts, err);
+            if (!sess) {
+                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                  {"error", json{{"message", err.empty() ? "Failed to start terminal" : err}}}});
+                return;
+            }
+            TerminalInfo info = sess->Info();
+            StartTerminalStream(info.id);
+            PostJsonToJs(json{
+                {"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},
+                {"result", json{
+                    {"ok", true},
+                    {"terminal", json{
+                        {"id", info.id},
+                        {"shell", info.shell},
+                        {"cwd", info.cwd},
+                        {"cols", info.cols},
+                        {"rows", info.rows},
+                        {"running", info.running},
+                        {"busy", info.busy},
+                    }}
+                }}
+            });
         });
         return;
     }
     if (kind == "terminal.write") {
         std::string termId = strField("terminalId", "id");
         std::string data = strField("data");
-        auto s = TerminalManager::Instance().Find(termId);
-        if (!s) {
-            replyErr("Terminal not found");
-            return;
-        }
-        replyOk(json{{"ok", s->Write(data)}});
+        EnqueueTerminalOp([this, id, termId, data]() {
+            auto s = TerminalManager::Instance().Find(termId);
+            if (!s) {
+                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                  {"error", json{{"message", "Terminal not found"}}}});
+                return;
+            }
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},
+                              {"result", json{{"ok", s->Write(data)}}}});
+        });
         return;
     }
     if (kind == "terminal.resize") {
         std::string termId = strField("terminalId", "id");
-        auto s = TerminalManager::Instance().Find(termId);
-        if (!s) {
-            replyErr("Terminal not found");
-            return;
-        }
         int cols = msg.contains("cols") && msg["cols"].is_number_integer() ? msg["cols"].get<int>() : 120;
         int rows = msg.contains("rows") && msg["rows"].is_number_integer() ? msg["rows"].get<int>() : 32;
-        replyOk(json{{"ok", s->Resize(cols, rows)}});
+        EnqueueTerminalOp([this, id, termId, cols, rows]() {
+            auto s = TerminalManager::Instance().Find(termId);
+            if (!s) {
+                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                  {"error", json{{"message", "Terminal not found"}}}});
+                return;
+            }
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},
+                              {"result", json{{"ok", s->Resize(cols, rows)}}}});
+        });
         return;
     }
     if (kind == "terminal.close") {
         std::string termId = strField("terminalId", "id");
-        TerminalManager::Instance().Close(termId);
-        replyOk(json{{"ok", true}});
+        EnqueueTerminalOp([this, id, termId]() {
+            StopTerminalStream(termId);
+            TerminalManager::Instance().Close(termId);
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},
+                              {"result", json{{"ok", true}}}});
+        });
         return;
     }
     if (kind == "terminal.list") {
-        json list = json::array();
-        for (const auto& info : TerminalManager::Instance().List()) {
-            list.push_back(json{
-                {"id", info.id},
-                {"shell", info.shell},
-                {"cwd", info.cwd},
-                {"cols", info.cols},
-                {"rows", info.rows},
-                {"running", info.running},
-            });
-        }
-        replyOk(json{{"terminals", list}});
+        EnqueueTerminalOp([this, id]() {
+            ReapFinishedTerminalStreams();
+            json list = json::array();
+            for (const auto& info : TerminalManager::Instance().List()) {
+                list.push_back(json{
+                    {"id", info.id},
+                    {"shell", info.shell},
+                    {"cwd", info.cwd},
+                    {"cols", info.cols},
+                    {"rows", info.rows},
+                    {"running", info.running},
+                    {"busy", info.busy},
+                });
+            }
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},
+                              {"result", json{{"terminals", list}}}});
+        });
         return;
     }
 }
@@ -967,34 +1004,135 @@ void WebView2Host::UnsubscribeWatcher() {
     watchedRepoPath_.clear();
 }
 
+void WebView2Host::ReapFinishedTerminalStreams() {
+    std::vector<std::unique_ptr<TermReader>> finishedReaders;
+    {
+        std::lock_guard<std::mutex> lock(termMutex_);
+        for (auto it = termReaders_.begin(); it != termReaders_.end();) {
+            if (it->second && it->second->finished.load()) {
+                finishedReaders.push_back(std::move(it->second));
+                it = termReaders_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    for (auto& reader : finishedReaders) {
+        if (reader && reader->thread.joinable()) reader->thread.join();
+    }
+}
+
+void WebView2Host::StopTerminalStream(const std::string& id) {
+    std::unique_ptr<TermReader> reader;
+    {
+        std::lock_guard<std::mutex> lock(termMutex_);
+        auto it = termReaders_.find(id);
+        if (it != termReaders_.end()) {
+            reader = std::move(it->second);
+            termReaders_.erase(it);
+        }
+    }
+    if (reader) {
+        reader->stop.store(true);
+        TerminalManager::Instance().Close(id);
+        if (reader->thread.joinable()) reader->thread.join();
+    }
+}
+
 void WebView2Host::StartTerminalStream(const std::string& id) {
     auto session = TerminalManager::Instance().Find(id);
     if (!session) return;
+    ReapFinishedTerminalStreams();
     auto reader = std::make_unique<TermReader>();
     auto* rawPtr = reader.get();
     {
         std::lock_guard<std::mutex> lock(termMutex_);
+        if (termReaders_.count(id)) {
+            // Already attached (for example restored session). Keep the
+            // existing reader instead of destroying a joinable thread.
+            return;
+        }
         termReaders_[id] = std::move(reader);
     }
     rawPtr->thread = std::thread([this, id, session, rawPtr]() {
-        while (!rawPtr->stop.load() && !g_shuttingDown.load() && !session->IsClosed()) {
+        std::string pending;
+        auto lastFlush = std::chrono::steady_clock::now();
+        auto flush = [&]() {
+            if (pending.empty()) return;
+            PostJsonToJs(json{
+                {"type", "term-data"},
+                {"id", id},
+                {"data", Base64Encode(pending)},
+                {"closed", false}
+            });
+            pending.clear();
+            lastFlush = std::chrono::steady_clock::now();
+        };
+
+        while (!rawPtr->stop.load() && !g_shuttingDown.load()) {
             std::string chunk;
-            if (session->Read(chunk, 120) && !chunk.empty()) {
-                PostJsonToJs(json{
-                    {"type", "term-data"},
-                    {"id", id},
-                    {"data", Base64Encode(chunk)},
-                    {"closed", false}
-                });
+            const int waitMs = pending.empty() ? 120 : 4;
+            bool open = session->Read(chunk, waitMs);
+            if (!chunk.empty()) {
+                pending += chunk;
+                // Bound one message even if a command dumps megabytes at once.
+                while (pending.size() >= 256 * 1024) {
+                    std::string part = pending.substr(0, 64 * 1024);
+                    pending.erase(0, 64 * 1024);
+                    PostJsonToJs(json{
+                        {"type", "term-data"},
+                        {"id", id},
+                        {"data", Base64Encode(part)},
+                        {"closed", false}
+                    });
+                    lastFlush = std::chrono::steady_clock::now();
+                }
+            }
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - lastFlush);
+            if (!pending.empty() && (pending.size() >= 32 * 1024 || elapsed.count() >= 12)) {
+                flush();
+            }
+            if (!open && chunk.empty()) {
+                flush();
+                break;
             }
         }
+        flush();
         PostJsonToJs(json{
             {"type", "term-data"},
             {"id", id},
             {"data", ""},
             {"closed", true}
         });
+        rawPtr->finished.store(true);
     });
+}
+
+void WebView2Host::EnqueueTerminalOp(std::function<void()> op) {
+    {
+        std::lock_guard<std::mutex> lock(termOpMutex_);
+        if (termOpStop_.load()) return;
+        termOps_.push_back(std::move(op));
+    }
+    termOpCv_.notify_one();
+}
+
+void WebView2Host::TerminalOpLoop() {
+    for (;;) {
+        std::function<void()> op;
+        {
+            std::unique_lock<std::mutex> lock(termOpMutex_);
+            termOpCv_.wait(lock, [this]() { return termOpStop_.load() || !termOps_.empty(); });
+            if (termOpStop_.load() && termOps_.empty()) return;
+            op = std::move(termOps_.front());
+            termOps_.pop_front();
+        }
+        try {
+            if (op) op();
+        } catch (...) {
+        }
+    }
 }
 
 void WebView2Host::StopAllTerminalStreams() {

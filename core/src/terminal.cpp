@@ -8,17 +8,53 @@
 #include "terminal.hpp"
 
 #include <consoleapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <chrono>
 #include <iterator>
 #include <system_error>
+#include <unordered_set>
 
 namespace gs {
 
 namespace {
 
 constexpr size_t kMaxBufferedOutput = 4 * 1024 * 1024;
+constexpr size_t kMaxReadBatch = 256 * 1024;
+
+bool IsHelperConsoleProcess(const wchar_t* exeName) {
+    std::string name = ToLower(WideToUtf8(exeName ? exeName : L""));
+    // ConPTY hosts / helper consoles are implementation details, not
+    // foreground programs started by the user.
+    return name == "conhost.exe" || name == "openconsole.exe" ||
+           name == "winpty-agent.exe";
+}
+
+std::unordered_set<DWORD> BusyParentProcessIds() {
+    std::unordered_set<DWORD> parents;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return parents;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (entry.th32ProcessID == 0) continue;
+            if (IsHelperConsoleProcess(entry.szExeFile)) continue;
+            if (entry.th32ParentProcessID != 0 &&
+                entry.th32ParentProcessID != entry.th32ProcessID) {
+                parents.insert(entry.th32ParentProcessID);
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return parents;
+}
+
+bool HasChildProcess(DWORD parentPid) {
+    if (parentPid == 0) return false;
+    return BusyParentProcessIds().count(parentPid) > 0;
+}
 
 std::string WindowsError(const std::string& prefix) {
     return prefix + ": " +
@@ -329,13 +365,30 @@ void TerminalSession::ReaderLoop() {
 
 bool TerminalSession::Read(std::string& data, int timeoutMs) {
     std::unique_lock<std::mutex> lock(mutex_);
-    cv_.wait_for(lock, std::chrono::milliseconds(std::max(1, timeoutMs)), [this]() {
-        return closed_ || !chunks_.empty();
-    });
+    data.clear();
+    if (!closed_ && chunks_.empty()) {
+        const auto wait = std::chrono::milliseconds(std::max(0, timeoutMs));
+        cv_.wait_for(lock, wait, [this]() { return closed_ || !chunks_.empty(); });
+    }
     if (chunks_.empty()) return !closed_;
-    data = std::move(chunks_.front());
-    bufferedBytes_ -= data.size();
-    chunks_.pop_front();
+    // Coalesce all queued chunks into one bounded batch. ConPTY emits 8 KB
+    // pipe reads; forwarding each one as its own IPC message floods WebView2
+    // and makes a fast build log feel like the whole UI is frozen.
+    while (!chunks_.empty() && data.size() < kMaxReadBatch) {
+        std::string& front = chunks_.front();
+        const size_t room = kMaxReadBatch - data.size();
+        if (front.size() <= room) {
+            const size_t frontSize = front.size();
+            data += std::move(front);
+            bufferedBytes_ -= frontSize;
+            chunks_.pop_front();
+        } else {
+            data.append(front.data(), room);
+            front.erase(0, room);
+            bufferedBytes_ -= room;
+            break;
+        }
+    }
     return true;
 }
 
@@ -398,6 +451,11 @@ bool TerminalSession::IsClosed() const {
     return closed_;
 }
 
+bool TerminalSession::IsDrained() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return closed_ && chunks_.empty();
+}
+
 void TerminalSession::Close() {
     std::lock_guard<std::mutex> ioLock(ioMutex_);
     HPCON pseudoConsole = nullptr;
@@ -439,17 +497,28 @@ void TerminalSession::Close() {
     if (reader_.joinable()) reader_.join();
 }
 
-TerminalInfo TerminalSession::Info() const {
-    std::lock_guard<std::mutex> lock(mutex_);
+TerminalInfo TerminalSession::Info(bool includeBusy) const {
     TerminalInfo info;
-    info.id = id_;
-    info.shell = shell_;
-    info.cwd = cwd_;
-    info.cols = cols_;
-    info.rows = rows_;
-    info.running = !closed_ && process_ != nullptr &&
-                   WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
+    DWORD shellPid = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        info.id = id_;
+        info.shell = shell_;
+        info.cwd = cwd_;
+        info.cols = cols_;
+        info.rows = rows_;
+        info.running = !closed_ && process_ != nullptr &&
+                       WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
+        if (info.running && process_) shellPid = GetProcessId(process_);
+    }
+    info.busy = includeBusy && info.running && HasChildProcess(shellPid);
     return info;
+}
+
+DWORD TerminalSession::ShellProcessId() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (closed_ || !process_) return 0;
+    return GetProcessId(process_);
 }
 
 TerminalManager& TerminalManager::Instance() {
@@ -461,6 +530,13 @@ std::shared_ptr<TerminalSession> TerminalManager::Start(
     const TerminalLaunchOptions& options, std::string& error) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = sessions_.begin(); it != sessions_.end();) {
+            if (it->second && it->second->IsDrained()) {
+                it = sessions_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (sessions_.size() >= 16) {
             error = UiText("终端数量已达上限（16 个）。", "Maximum terminal count reached (16).");
             return nullptr;
@@ -503,9 +579,16 @@ std::vector<TerminalInfo> TerminalManager::List() const {
             sessions.push_back(session);
         }
     }
+    const auto busyParents = BusyParentProcessIds();
     std::vector<TerminalInfo> result;
     result.reserve(sessions.size());
-    for (const auto& session : sessions) result.push_back(session->Info());
+    for (const auto& session : sessions) {
+        TerminalInfo info = session->Info(false);
+        if (info.running) {
+            info.busy = busyParents.count(session->ShellProcessId()) > 0;
+        }
+        result.push_back(std::move(info));
+    }
     return result;
 }
 

@@ -106,6 +106,8 @@ MANUAL_REQUIRED = {
     "agent.task.start": ["alias", "prompt"],
     "agent.task.get": ["id"],
     "agent.task.cancel": ["id"],
+    "agent.task.pause": ["id"],
+    "agent.task.rollback": ["id"],
     "agent.task.permission": ["taskId", "outcome"],
     "config.save": ["config"],
     "extensions.save": ["extension"],

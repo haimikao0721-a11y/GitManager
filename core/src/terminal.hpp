@@ -24,6 +24,10 @@ struct TerminalInfo {
     int cols = 0;
     int rows = 0;
     bool running = false;
+    // True when the root shell has a live child process (for example a nested
+    // CLI/TUI). The renderer uses this to stop intercepting @alias / slash
+    // commands while another interactive program owns the terminal input.
+    bool busy = false;
 };
 
 class TerminalSession {
@@ -35,7 +39,8 @@ public:
     TerminalSession& operator=(const TerminalSession&) = delete;
     ~TerminalSession();
 
-    TerminalInfo Info() const;
+    TerminalInfo Info(bool includeBusy = true) const;
+    DWORD ShellProcessId() const;
     bool Write(const std::string& data);
     bool Resize(int cols, int rows);
     void Close();
@@ -43,6 +48,7 @@ public:
     bool TryAttach();
     void Detach();
     bool IsClosed() const;
+    bool IsDrained() const;
 
 private:
     TerminalSession() = default;

@@ -11,6 +11,7 @@
 #include <winreg.h>
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -69,7 +70,11 @@ private:
     void SubscribeWatcher(const std::string& repoPath);
     void UnsubscribeWatcher();
     void StartTerminalStream(const std::string& id);
+    void StopTerminalStream(const std::string& id);
+    void ReapFinishedTerminalStreams();
     void StopAllTerminalStreams();
+    void EnqueueTerminalOp(std::function<void()> op);
+    void TerminalOpLoop();
 
     void ToggleFullscreen();
     void ApplyThemeHeader(const std::string& theme);
@@ -119,6 +124,7 @@ private:
     // Outbound message queue (worker threads -> UI thread -> PostWebMessageAsJson)
     std::mutex outMutex_;
     std::deque<std::string> outQueue_;
+    std::atomic<bool> outPostPending_{false};
 
     // Watcher stream
     std::shared_ptr<RepoWatcher> watcher_;
@@ -129,10 +135,20 @@ private:
     // Terminal stream threads keyed by terminal id
     struct TermReader {
         std::atomic<bool> stop{false};
+        std::atomic<bool> finished{false};
         std::thread thread;
     };
     std::mutex termMutex_;
     std::unordered_map<std::string, std::unique_ptr<TermReader>> termReaders_;
+
+    // Serialized worker for blocking terminal operations (start/write/resize/
+    // close/list). Running these on the WebView2 UI thread froze the host
+    // whenever ConPTY was busy or a process was being torn down.
+    std::mutex termOpMutex_;
+    std::condition_variable termOpCv_;
+    std::deque<std::function<void()>> termOps_;
+    std::thread termOpThread_;
+    std::atomic<bool> termOpStop_{false};
 };
 
 }  // namespace gs::native

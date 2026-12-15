@@ -378,6 +378,7 @@ export default function App() {
         event.preventDefault()
         event.stopPropagation()
       }
+      if (event.isComposing) return
 
       if (event.key === 'F11') {
         consume()
@@ -387,6 +388,18 @@ export default function App() {
       if (event.key === 'Escape' && isFullscreen()) {
         consume()
         void toggleFullscreen()
+        return
+      }
+      // When the xterm surface has focus, leave text-editing shortcuts to the
+      // terminal program. Ctrl+B / Ctrl+K / Ctrl+J / Ctrl+1..6 / Alt+[/] are
+      // real shell, readline, vim or nested-CLI inputs and must not be stolen
+      // by global page navigation.
+      const target = event.target
+      if (
+        activePage === 'terminal' &&
+        target instanceof Element &&
+        target.closest('.xterm')
+      ) {
         return
       }
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
@@ -449,6 +462,7 @@ export default function App() {
     window.addEventListener('keydown', handler, true)
     return () => window.removeEventListener('keydown', handler, true)
   }, [
+    activePage,
     paletteOpen,
     setActivePage,
     setAgentDispatchOpen,

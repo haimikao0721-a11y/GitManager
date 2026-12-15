@@ -3,7 +3,7 @@ import { tStatic } from '@/lib/i18n'
 
 const AGENT_USAGE_KEY = 'gitmanager.agentUsage.v1'
 const AGENT_TASK_HISTORY_KEY = 'gitmanager.agentTaskHistory.v1'
-const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v1'
+const AGENT_MODEL_CACHE_KEY = 'gitmanager.agentModelCache.v2'
 const AGENT_FUSION_HISTORY_KEY = 'gitmanager.agentFusionHistory.v1'
 const AGENT_AUTONOMY_KEY = 'gitmanager.agentAutonomy.v1'
 export function loadAgentAutonomy(): AgentAutonomy {

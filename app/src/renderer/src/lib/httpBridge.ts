@@ -170,14 +170,31 @@ function createHttpApi(): ElectronApi {
       stream: (id, handlers) => {
         let cancelled = false
         const decoder = new TextDecoder()
+        const controller = new AbortController()
         const run = async () => {
           while (!cancelled) {
-            const result = await post<{
+            const response = await fetch('/terminal/read', {
+              method: 'POST',
+              headers: authHeaders({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ id, timeoutMs: 25000 }),
+              signal: controller.signal
+            })
+            if (!response.ok) {
+              let message = `HTTP ${response.status}`
+              try {
+                const payload = await response.json()
+                message = payload.error?.message ?? payload.error ?? message
+              } catch {
+                // Keep the status code.
+              }
+              throw new Error(message)
+            }
+            const result = (await response.json()) as {
               ok: boolean
               data?: string
               closed?: boolean
               error?: string
-            }>('/terminal/read', { id, timeoutMs: 25000 })
+            }
             if (cancelled) return
             if (result.data) {
               const binary = atob(result.data)
@@ -195,6 +212,7 @@ function createHttpApi(): ElectronApi {
         }
         void run().catch((error) => {
           if (cancelled) return
+          if (error instanceof DOMException && error.name === 'AbortError') return
           const message = error instanceof Error ? error.message : String(error)
           if (message.includes('终端不存在') || message.includes('Terminal not found')) {
             handlers.onEnd?.()
@@ -204,6 +222,7 @@ function createHttpApi(): ElectronApi {
         })
         return () => {
           cancelled = true
+          controller.abort()
         }
       }
     },
@@ -255,15 +274,19 @@ function createWebView2Api(): ElectronApi {
   const decoders = new Map<string, TextDecoder>()
 
   const decodeChunk = (termId: string, base64Data: string): string => {
-    const binary = atob(base64Data)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-    let dec = decoders.get(termId)
-    if (!dec) {
-      dec = new TextDecoder()
-      decoders.set(termId, dec)
+    try {
+      const binary = atob(base64Data)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
+      let dec = decoders.get(termId)
+      if (!dec) {
+        dec = new TextDecoder()
+        decoders.set(termId, dec)
+      }
+      return dec.decode(bytes, { stream: true })
+    } catch {
+      return ''
     }
-    return dec.decode(bytes, { stream: true })
   }
 
   wv.addEventListener('message', (event: MessageEvent) => {
@@ -401,7 +424,14 @@ function createWebView2Api(): ElectronApi {
       close: async (id) => {
         earlyTermChunks.delete(id)
         earlyTermClosed.delete(id)
-        await callNative({ type: 'terminal.close', terminalId: id })
+        decoders.delete(id)
+        try {
+          await callNative({ type: 'terminal.close', terminalId: id })
+        } finally {
+          earlyTermChunks.delete(id)
+          earlyTermClosed.delete(id)
+          decoders.delete(id)
+        }
       },
       list: async () => {
         const r = await callNative<{ terminals: TerminalInfo[] }>({ type: 'terminal.list' })

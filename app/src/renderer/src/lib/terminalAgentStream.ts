@@ -2,6 +2,7 @@ import type { AgentTask, AgentTaskStatus } from '@/types/api'
 import { tStatic } from '@/lib/i18n'
 import { useAppStore } from '@/store/app'
 import { createTerminalMarkdownStream, sanitizeTerminalText } from '@/lib/terminalMarkdown'
+import { resolveAgentModelInfo } from '@/lib/terminalMetrics'
 
 const RESET = '\x1b[0m'
 const DIM = '\x1b[2m'
@@ -11,7 +12,12 @@ const YELLOW = '\x1b[33m'
 const RED = '\x1b[31m'
 
 function isTerminalStatus(status: AgentTaskStatus): boolean {
-  return status === 'completed' || status === 'failed' || status === 'cancelled'
+  return (
+    status === 'completed' ||
+    status === 'failed' ||
+    status === 'cancelled' ||
+    status === 'paused'
+  )
 }
 
 function formatDuration(ms: number): string {
@@ -71,6 +77,7 @@ export function attachTerminalAgentStream(
   let lastStatus: AgentTaskStatus | '' = ''
   let permissionKey = ''
   let finished = false
+  let lastTask: AgentTask | null = null
   const stepStates = new Map<string, string>()
   let unsubscribe: (() => void) | null = null
 
@@ -88,9 +95,27 @@ export function attachTerminalAgentStream(
         : task.autonomy === 'auto'
           ? tStatic('agentAutonomyAuto')
           : ''
-    const meta = [task.configValues?.model, task.configValues?.mode, autonomy]
-      .filter((value) => Boolean(value && String(value).trim()))
-      .join(' · ')
+    const state = useAppStore.getState()
+    const ext = (state.config?.agentExtensions ?? []).find(
+      (item) =>
+        item.id === task.extensionId ||
+        item.alias.toLowerCase() === task.alias.toLowerCase()
+    )
+    const modelInfo = resolveAgentModelInfo(
+      ext,
+      state.extensionModels[ext?.id || task.extensionId],
+      task.configValues
+    )
+    const meta = Array.from(
+      new Set(
+        [
+          modelInfo.modelLabel,
+          modelInfo.effortLabel,
+          task.configValues?.mode,
+          autonomy
+        ].filter((value) => Boolean(value && String(value).trim()))
+      )
+    ).join(' · ')
     if (meta) write(`${DIM}  ${oneLine(meta, 180)}${RESET}\r\n`)
     const prompt = oneLine(task.prompt, 260)
     if (prompt) write(`${DIM}  > ${prompt}${RESET}\r\n`)
@@ -105,10 +130,25 @@ export function attachTerminalAgentStream(
         // Ignore stale snapshot.
       } else {
         let delta: string
-        if (full.startsWith(lastOutput)) delta = full.slice(lastOutput.length)
-        else {
+        if (full.startsWith(lastOutput)) {
+          delta = full.slice(lastOutput.length)
+        } else {
+          // Snapshot was rewritten/reordered. Find the longest common prefix
+          // and continue from there instead of re-printing the whole answer
+          // a second time (which used to duplicate long outputs).
+          let common = 0
+          const max = Math.min(full.length, lastOutput.length)
+          while (common < max && full.charCodeAt(common) === lastOutput.charCodeAt(common)) {
+            common += 1
+          }
+          const lastNewline = lastOutput.lastIndexOf('\n')
+          if (common > lastNewline + 1) {
+            // Divergence happened inside the not-yet-flushed trailing line;
+            // Markdown stream had not emitted it yet, so re-feed that line.
+            common = lastNewline + 1
+          }
           outputStream.reset()
-          delta = full
+          delta = full.slice(common)
         }
         lastOutput = full
         if (!outputStarted && hasVisibleText(full)) {
@@ -188,7 +228,7 @@ export function attachTerminalAgentStream(
       write(`${DIM}${tStatic('terminalAgentNoOutput')}${RESET}\r\n`)
     }
 
-    if (task.error) {
+    if (task.error && task.status !== 'paused') {
       const error = sanitizeTerminalText(task.error)
         .replace(/\r\n/g, '\n')
         .replace(/\r/g, '\n')
@@ -210,6 +250,8 @@ export function attachTerminalAgentStream(
     const usage = usageText(task)
     if (task.status === 'completed') {
       write(`${GREEN}✓ ${tStatic('terminalAgentStatusCompleted')} · ${duration}${RESET}\r\n`)
+    } else if (task.status === 'paused') {
+      write(`${YELLOW}⏸ ${tStatic('terminalAgentStatusPaused')} · ${duration}${RESET}\r\n`)
     } else if (task.status === 'cancelled') {
       write(`${YELLOW}■ ${tStatic('terminalAgentStatusCancelled')} · ${duration}${RESET}\r\n`)
     } else {
@@ -227,6 +269,8 @@ export function attachTerminalAgentStream(
 
   const handle = (task: AgentTask) => {
     if (finished) return
+    if (task === lastTask) return
+    lastTask = task
     feedOutput(task, false)
     printSteps(task)
     printStatus(task)

@@ -37,11 +37,20 @@
 
 - 无显式参数
 
+### `agent.task.pause`
+
+- `id`: `string`
+
 ### `agent.task.permission`
 
 - `optionId`: `string`
 - `outcome`: `string`
 - `taskId`: `string`
+
+### `agent.task.rollback`
+
+- `id`: `string`
+- `steps`: `unknown`
 
 ### `agent.task.start`
 

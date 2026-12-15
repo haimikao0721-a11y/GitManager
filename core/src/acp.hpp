@@ -45,6 +45,8 @@ public:
     bool RespondPermission(const std::string& taskId, const std::string& outcome,
                            const std::string& optionId = {});
     bool CancelTask(const std::string& id);
+    bool PauseTask(const std::string& id);
+    json RollbackTask(const std::string& id, int steps, std::string& error);
     void CancelAll();
     size_t ClearFinishedTasks(const std::string& repoPath = {});
     void RestoreTasks(const std::string& path, const Config& config);

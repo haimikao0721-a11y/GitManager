@@ -192,6 +192,9 @@ function statusBadge(status: AgentTask['status'], en: boolean) {
   if (status === 'cancelled') {
     return <Badge variant="muted">{en ? 'Cancelled' : '已取消'}</Badge>
   }
+  if (status === 'paused') {
+    return <Badge variant="warning">{en ? 'Paused' : '已暂停'}</Badge>
+  }
   if (status === 'queued') {
     return <Badge variant="muted">{en ? 'Queued' : '排队中'}</Badge>
   }

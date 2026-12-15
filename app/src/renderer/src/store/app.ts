@@ -290,6 +290,9 @@ export interface AppState extends TerminalSlice, AgentTaskSlice {
   clearAgentSessionHistory: (repoPath?: string) => Promise<number>
   respondAgentPermission: (taskId: string, outcome: 'selected' | 'cancelled' | 'auto', optionId?: string) => Promise<void>
   cancelAgentTask: (id: string) => Promise<void>
+  pauseAgentTask: (id: string) => Promise<boolean>
+  getAgentTask: (id: string) => Promise<AgentTask | null>
+  rollbackAgentTask: (id: string, steps?: number) => Promise<AgentTask | null>
   setupGitDefaults: (params?: {
     userName?: string
     userEmail?: string
@@ -1372,7 +1375,19 @@ export const useAppStore = create<AppState>()((set, get) => {
       })
       window.setTimeout(
         () => {
-          void window.api.terminal.write(tabId, `${cleaned}\r`).catch(() => {})
+          if (createdNew) {
+            void window.api.terminal.write(tabId, `${cleaned}\r`).catch(() => {})
+            return
+          }
+          // Reused pane may currently be inside the local Agent prompt; let
+          // the terminal pane leave Agent mode first and then run the shell
+          // command so its output is visible and not swallowed by the PTY
+          // stream filter.
+          window.dispatchEvent(
+            new CustomEvent('gitmgr:terminal-shell-command', {
+              detail: { tabId, command: cleaned }
+            })
+          )
         },
         createdNew ? 450 : 60
       )
@@ -1473,7 +1488,8 @@ export const useAppStore = create<AppState>()((set, get) => {
         set((state) => ({
           extensionProbes: { ...state.extensionProbes, [id]: res }
         }))
-        if (res.ok) {
+        const verified = res.ok && !res.authError
+        if (verified) {
           const name = res.agentInfo?.title || res.agentInfo?.name || id
           get().toast(
             'success',
@@ -1489,7 +1505,11 @@ export const useAppStore = create<AppState>()((set, get) => {
             }
           }
         } else {
-          get().toast('error', tStatic('extProbeFailed'), res.error)
+          get().toast(
+            'error',
+            res.authError ? tStatic('extLoginRequiredToast') : tStatic('extProbeFailed'),
+            res.authError || res.error || res.configError
+          )
         }
         return res
       } catch (error) {
@@ -1510,9 +1530,9 @@ export const useAppStore = create<AppState>()((set, get) => {
         const cwd = get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
         const res = await call<AgentAcpProbeResult>('extensions.models', { id, cwd })
         const options = Array.isArray(res.configOptions) ? res.configOptions : []
-        const success = Boolean(res.ok) && options.length > 0
+        const success = Boolean(res.ok) && !res.authError && options.length > 0
         const failureText =
-          res.error || res.configError || tStatic('extModelsEmptyDesc')
+          res.authError || res.error || res.configError || tStatic('extModelsEmptyDesc')
         const updatedAt = Date.now()
         if (success) cacheAgentModels(id, options, updatedAt)
         set((state) => ({
@@ -1528,7 +1548,11 @@ export const useAppStore = create<AppState>()((set, get) => {
             [id]: success ? '' : failureText
           }
         }))
-        if (!res.ok) {
+        if (res.authError) {
+          if (!silent) {
+            get().toast('error', tStatic('extLoginRequiredToast'), res.authError)
+          }
+        } else if (!res.ok) {
           if (!silent) get().toast('error', tStatic('extModelsFailed'), res.error)
         } else if (options.length === 0) {
           if (!silent) {
@@ -2220,7 +2244,10 @@ export const useAppStore = create<AppState>()((set, get) => {
         await call('agent.task.clear', { repoPath: repoPath ?? '' })
         const before = get()
         const isFinished = (status: AgentTask['status']) =>
-          status === 'completed' || status === 'failed' || status === 'cancelled'
+          status === 'completed' ||
+          status === 'failed' ||
+          status === 'cancelled' ||
+          status === 'paused'
         const nextTasks = before.agentTasks.filter(
           (task) =>
             !(
@@ -2270,6 +2297,57 @@ export const useAppStore = create<AppState>()((set, get) => {
         await call('agent.task.cancel', { id })
       } catch (error) {
         fail(error)
+      }
+    },
+
+    pauseAgentTask: async (id) => {
+      try {
+        const res = await call<{ ok: boolean }>('agent.task.pause', { id })
+        if (!res?.ok) {
+          get().toast('info', tStatic('agentTaskPauseUnavailable'))
+        }
+        return Boolean(res?.ok)
+      } catch (error) {
+        fail(error)
+        return false
+      }
+    },
+
+    getAgentTask: async (id) => {
+      try {
+        const res = await call<{ task: AgentTask }>('agent.task.get', { id })
+        if (!res?.task) return null
+        set((state) => ({
+          agentTasks: state.agentTasks.some((task) => task.id === res.task.id)
+            ? state.agentTasks.map((task) => (task.id === res.task.id ? res.task : task))
+            : [res.task, ...state.agentTasks]
+        }))
+        return res.task
+      } catch {
+        return null
+      }
+    },
+
+    rollbackAgentTask: async (id, steps = 1) => {
+      try {
+        const res = await call<{ task: AgentTask; removed: string[] }>('agent.task.rollback', {
+          id,
+          steps
+        })
+        if (!res?.task) return null
+        const removed = new Set(res.removed ?? [])
+        const target = res.task
+        set((state) => ({
+          agentTasks: state.agentTasks
+            .filter((task) => !removed.has(task.id))
+            .map((task) => (task.id === target.id ? target : task))
+        }))
+        persistAgentTaskHistory(get().agentTasks)
+        clearThreadSnapshot(threadIdOf(target))
+        return target
+      } catch (error) {
+        fail(error)
+        return null
       }
     },
 

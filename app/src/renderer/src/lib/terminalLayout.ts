@@ -32,10 +32,60 @@ export interface TerminalDividerPlacement {
 }
 
 let splitIdCounter = 0
+const splitIdSession =
+  typeof Date !== 'undefined' ? Date.now().toString(36) : 'session'
+let splitIdNonce = 0
 
 export function nextTerminalSplitId(): string {
   splitIdCounter += 1
-  return `terminal-split-${splitIdCounter}`
+  splitIdNonce += 1
+  // Include a per-load nonce so restored layouts from an earlier session can
+  // never collide with newly created split dividers (duplicate React keys
+  // previously made dragging one divider resize a different pane).
+  return `terminal-split-${splitIdSession}-${splitIdNonce.toString(36)}-${splitIdCounter}`
+}
+
+export function clampTerminalSplitRatio(value: unknown): number {
+  const numeric = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(numeric)) return 0.5
+  return Math.max(0.15, Math.min(0.85, numeric))
+}
+
+/** Validate persisted layout JSON so a corrupt value cannot crash rendering. */
+export function sanitizeTerminalLayout(
+  raw: unknown,
+  depth = 0,
+  seenLeaves = new Set<string>(),
+  seenSplits = new Set<string>()
+): TerminalLayoutNode | null {
+  if (!raw || typeof raw !== 'object' || depth > 64) return null
+  const value = raw as Record<string, unknown>
+  if (value.type === 'leaf') {
+    const tabId = typeof value.tabId === 'string' ? value.tabId.trim() : ''
+    if (!tabId || seenLeaves.has(tabId)) return null
+    seenLeaves.add(tabId)
+    return terminalLeaf(tabId)
+  }
+  if (value.type === 'split') {
+    if (value.direction !== 'row' && value.direction !== 'column') return null
+    const first = sanitizeTerminalLayout(value.first, depth + 1, seenLeaves, seenSplits)
+    const second = sanitizeTerminalLayout(value.second, depth + 1, seenLeaves, seenSplits)
+    if (!first && !second) return null
+    if (!first) return second
+    if (!second) return first
+    let id = typeof value.id === 'string' ? value.id.trim() : ''
+    if (!id || seenSplits.has(id)) id = nextTerminalSplitId()
+    seenSplits.add(id)
+    return {
+      type: 'split',
+      id,
+      direction: value.direction,
+      ratio: clampTerminalSplitRatio(value.ratio),
+      first,
+      second
+    }
+  }
+  return null
 }
 
 export function terminalLeaf(tabId: string): TerminalLayoutNode {
@@ -79,7 +129,7 @@ export function remapTerminalLayout(
     type: 'split',
     id: nextTerminalSplitId(),
     direction: node.direction,
-    ratio: node.ratio,
+    ratio: clampTerminalSplitRatio(node.ratio),
     first,
     second
   }
@@ -231,7 +281,7 @@ export function updateTerminalSplitRatio(
   splitId: string,
   ratio: number
 ): TerminalLayoutNode {
-  const nextRatio = Math.max(0.15, Math.min(0.85, ratio))
+  const nextRatio = clampTerminalSplitRatio(ratio)
   if (node.type === 'leaf') return node
   if (node.id === splitId) return { ...node, ratio: nextRatio }
 

@@ -157,6 +157,9 @@ export interface AgentAcpProbeResult {
   agentInfo?: { name?: string; title?: string; version?: string }
   agentCapabilities?: Record<string, unknown>
   authMethods?: Array<{ id?: string; name?: string; description?: string }>
+  selectedAuthMethod?: string
+  authenticated?: boolean
+  authError?: string
   sessionId?: string
   configOptions?: AgentConfigOption[]
   configError?: string
@@ -168,6 +171,7 @@ export type AgentTaskStatus =
   | 'starting'
   | 'running'
   | 'waiting_permission'
+  | 'paused'
   | 'completed'
   | 'failed'
   | 'cancelled'
@@ -327,6 +331,7 @@ export interface TerminalInfo {
   cols: number
   rows: number
   running: boolean
+  busy?: boolean
 }
 
 export interface TerminalStartOptions {
@@ -344,6 +349,14 @@ export interface TerminalTab {
   cwd: string
   running: boolean
   createdAt: number
+}
+
+export interface TerminalAgentMeta {
+  alias: string
+  mode: 'prompt' | 'running' | 'fusion'
+  taskId?: string
+  fusionRunId?: string
+  fusionLevel?: string
 }
 
 export interface GitInfo {

@@ -175,7 +175,23 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
         const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
         const merged = new Map<string, AgentTask>()
         for (const task of previous) merged.set(task.id, task)
-        for (const task of res.tasks ?? []) merged.set(task.id, task)
+        const isTerminal = (status: AgentTask['status']) =>
+          status === 'completed' ||
+          status === 'failed' ||
+          status === 'cancelled' ||
+          status === 'paused'
+        for (const task of res.tasks ?? []) {
+          const existing = merged.get(task.id)
+          if (existing) {
+            const existingTime = Date.parse(existing.updatedAt) || 0
+            const incomingTime = Date.parse(task.updatedAt) || 0
+            // Poll snapshots can race with live task events; never regress a
+            // finished task or replace a newer local snapshot with an older one.
+            if (isTerminal(existing.status) && !isTerminal(task.status)) continue
+            if (incomingTime < existingTime) continue
+          }
+          merged.set(task.id, task)
+        }
         const next = Array.from(merged.values())
           .sort(
             (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
@@ -240,8 +256,19 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
 
     handleAgentTaskEvent: ({ event, task }) => {
       set((state: any) => {
-        const exists = state.agentTasks.some((t: AgentTask) => t.id === task.id)
-        const nextTasks = exists
+        const existing = state.agentTasks.find((t: AgentTask) => t.id === task.id)
+        if (existing) {
+          const isTerminal = (status: AgentTask['status']) =>
+            status === 'completed' ||
+            status === 'failed' ||
+            status === 'cancelled' ||
+            status === 'paused'
+          const existingTime = Date.parse(existing.updatedAt) || 0
+          const incomingTime = Date.parse(task.updatedAt) || 0
+          if (incomingTime < existingTime) return {}
+          if (isTerminal(existing.status) && !isTerminal(task.status)) return {}
+        }
+        const nextTasks = existing
           ? state.agentTasks.map((t: AgentTask) => (t.id === task.id ? task : t))
           : [task, ...state.agentTasks]
         return { agentTasks: nextTasks }

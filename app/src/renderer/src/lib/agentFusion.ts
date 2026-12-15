@@ -147,7 +147,7 @@ function pickThinking(
 ): { id: string; value: string } {
   const option = (options ?? []).find((item) => {
     const signature = `${item.id} ${item.category ?? ''} ${item.name}`.toLowerCase()
-    return /think|reason/.test(signature)
+    return /think|reason|effort/.test(signature)
   })
   if (!option) return { id: '', value: '' }
   const values = flattenOptionValues(option.options)

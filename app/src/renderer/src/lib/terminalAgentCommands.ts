@@ -15,15 +15,22 @@ export interface TerminalAgentCommandContext {
   getFusionLevel: () => FusionLevel | null
   getHandoffContext: () => string
   clearHandoffContext: () => void
+  isFollowUpReady: () => boolean
   setFollowUpReady: (value: boolean) => void
   getPendingAttachments: () => AgentAttachment[]
   assignPending: (next: AgentAttachment[]) => void
   mediaOnlyPrompt: () => string
   printAliasPrompt: (alias: string, withHint?: boolean) => void
   printFollowUpPrompt: (task: AgentTask, withHint?: boolean) => void
-  printFusionPrompt: (level: FusionLevel) => void
+  printFusionPrompt: (level: FusionLevel, runId?: string | null) => void
   reprintAgentPrompt: () => void
   startTask: (alias: string, prompt: string, fromFollowUp?: boolean, displayPrompt?: string) => void
+  startTaskAt: (alias: string, prompt: string) => void
+  openAliasPrompt: (alias: string) => void
+  pauseActiveTask: () => boolean
+  resumePausedTask: () => boolean
+  cancelActiveTask: () => boolean
+  rollbackActiveTask: (steps: number) => void
   exitFollowUp: () => void
   findPendingPermissionTask: () => AgentTask | null
   runFusion: (level: FusionLevel, goal: string) => Promise<void> | void
@@ -40,14 +47,72 @@ export interface TerminalAgentCommandContext {
 const PERMISSION_COMMAND = /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i
 
 const MANAGED_COMMAND =
-  /^\/(?:fusion|sessions?|compact|models|effort|attach|attachments?|detach|docs|help)(?:\s|$)/i
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+
+const ALL_SLASH_NAMES = [
+  'fusion',
+  'session',
+  'sessions',
+  'compact',
+  'models',
+  'effort',
+  'effo',
+  'attach',
+  'attachments',
+  'detach',
+  'docs',
+  'help',
+  'pause',
+  'resume',
+  'continue',
+  'rollback',
+  'rewind',
+  'stop',
+  'cancel',
+  'approve',
+  'allow',
+  'yes',
+  'auto',
+  'takeover',
+  'deny',
+  'reject',
+  'no'
+]
+
+const SLASH_COMMAND_PATTERN =
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+
+export function isManagedSlashCommand(line: string): boolean {
+  return SLASH_COMMAND_PATTERN.test(line) || PERMISSION_COMMAND.test(line)
+}
+
+/**
+ * True while a partially typed slash line can still become one of the app's
+ * commands. The input router hands the line to the shell as soon as this
+ * returns false, so `/usr/bin/...` or `/model something` typed for a nested
+ * CLI are never swallowed locally.
+ */
+export function isSlashCommandPrefix(line: string): boolean {
+  if (!line.startsWith('/')) return false
+  if (isManagedSlashCommand(line)) return true
+  const match = /^\/([a-zA-Z-]*)([\s\S]*)$/.exec(line)
+  if (!match) return false
+  const token = (match[1] ?? '').toLowerCase()
+  const rest = match[2] ?? ''
+  if (!token) return rest.length === 0
+  if (!rest) return ALL_SLASH_NAMES.some((name) => name.startsWith(token))
+  if (!/^\s/.test(rest)) return false
+  return ALL_SLASH_NAMES.includes(token)
+}
 
 export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
   const isPermissionCommand = (line: string) => PERMISSION_COMMAND.test(line)
 
   const handleFollowUpLine = (line: string) => {
     const text = line.trim()
+    const ready = ctx.isFollowUpReady()
     if (!text) {
+      if (!ready) return
       const followUpTask = ctx.getFollowUpTask()
       const fusionLevel = ctx.getFusionLevel()
       const pendingAlias = ctx.getPendingAlias()
@@ -86,6 +151,75 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     if (text === '/exit' || text === '/shell') {
       ctx.exitFollowUp()
       return
+    }
+    if (/^\/pause$/i.test(text)) {
+      if (ctx.pauseActiveTask()) {
+        ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentTaskPausing')}]\x1b[0m\r\n`)
+      } else {
+        ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentNoRunningTask')}]\x1b[0m\r\n`)
+        ctx.reprintAgentPrompt()
+      }
+      return
+    }
+    if (/^\/(?:resume|continue)$/i.test(text)) {
+      if (!ctx.resumePausedTask()) {
+        ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentNoPausedTask')}]\x1b[0m\r\n`)
+        ctx.reprintAgentPrompt()
+      }
+      return
+    }
+    if (/^\/(?:stop|cancel)$/i.test(text)) {
+      if (ctx.cancelActiveTask()) {
+        ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentTaskCancelling')}]\x1b[0m\r\n`)
+      } else {
+        ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentNoRunningTask')}]\x1b[0m\r\n`)
+        ctx.reprintAgentPrompt()
+      }
+      return
+    }
+    const rollbackMatch = text.match(/^\/(?:rollback|rewind)(?:\s+(\d+))?$/i)
+    if (rollbackMatch) {
+      ctx.rollbackActiveTask(Math.max(1, Number(rollbackMatch[1] ?? '1') || 1))
+      return
+    }
+    // `@alias <instruction>` always dispatches a new task to that ACP, even
+    // from inside another Agent prompt (/follow-up) — it must never be
+    // swallowed as ordinary prompt text of the current ACP.
+    const atTarget = text.match(/^@([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/)
+    if (atTarget) {
+      const targetAlias = atTarget[1].toLowerCase()
+      const targetPrompt = (atTarget[2] ?? '').trim()
+      const extensions = useAppStore.getState().config?.agentExtensions ?? []
+      const enabledAliases = new Set(
+        extensions
+          .filter((ext) => ext.enabled)
+          .map((ext) => ext.alias.toLowerCase())
+          .filter(Boolean)
+      )
+      const knownAliases = new Set(
+        extensions.map((ext) => ext.alias.toLowerCase()).filter(Boolean)
+      )
+      if (enabledAliases.has(targetAlias)) {
+        if (targetPrompt) {
+          ctx.startTaskAt(targetAlias, targetPrompt)
+          return
+        }
+        if (ready || ctx.getPendingAlias()) {
+          ctx.openAliasPrompt(targetAlias)
+          return
+        }
+        ctx.writeLocal(
+          `\r\n\x1b[2m[${ctx.t('terminalAgentNeedPrompt', { alias: targetAlias })}]\x1b[0m\r\n`
+        )
+        return
+      }
+      if (knownAliases.has(targetAlias)) {
+        ctx.writeLocal(
+          `\r\n\x1b[33m[${ctx.t('terminalAgentDisabled', { alias: targetAlias })}]\x1b[0m\r\n`
+        )
+        ctx.reprintAgentPrompt()
+        return
+      }
     }
     const pendingTask = ctx.findPendingPermissionTask()
     if (pendingTask) {
@@ -135,6 +269,17 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       ctx.reprintAgentPrompt()
       return
     }
+    if (pendingTask) {
+      ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalAgentPermissionHint')}]\x1b[0m\r\n`)
+      ctx.reprintAgentPrompt()
+      return
+    }
+    if (!ready) {
+      // A task is still running or starting. Consume the line locally instead
+      // of letting it leak into the hidden shell prompt.
+      ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('agentTaskBusy')}]\x1b[0m\r\n`)
+      return
+    }
     const fusionMatch = text.match(/^\/fusion(?:\s+(.*))?$/i)
     if (fusionMatch) {
       ctx.handleFusionCommand(fusionMatch[1] ?? '')
@@ -155,7 +300,7 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       void ctx.handleConfigCommand('model', modelsMatch[1] ?? '')
       return
     }
-    const effortMatch = text.match(/^\/effort(?:\s+(.*))?$/i)
+    const effortMatch = text.match(/^\/(?:effort|effo)(?:\s+(.*))?$/i)
     if (effortMatch) {
       void ctx.handleConfigCommand('effort', effortMatch[1] ?? '')
       return
@@ -228,12 +373,6 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       return
     }
 
-    const nextTask = text.match(/^@([a-zA-Z0-9_-]+)\s+([\s\S]+)$/)
-    if (nextTask) {
-      ctx.startTask(nextTask[1].toLowerCase(), nextTask[2].trim(), false)
-      return
-    }
-
     if (!followUpTask) {
       ctx.writeLocal(`\r\n\x1b[31m[${ctx.t('terminalAgentFollowUpFailed')}]\x1b[0m\r\n`)
       return
@@ -261,7 +400,7 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
     const compact = line.match(/^\/compact(?:\s+(.*))?$/i)
     const models = line.match(/^\/models(?:\s+(.*))?$/i)
-    const effort = line.match(/^\/effort(?:\s+(.*))?$/i)
+    const effort = line.match(/^\/(?:effort|effo)(?:\s+(.*))?$/i)
     const attach = line.match(/^\/attach(?:\s+(.*))?$/i)
     let asyncHandled = false
     if (fusion) {
@@ -286,6 +425,10 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       ctx.writeLocal(`\r\n\x1b[32m[${ctx.t('terminalAgentAttachCleared')}]\x1b[0m\r\n`)
     } else if (/^\/(?:docs|help)(?:\s|$)/i.test(line)) {
       ctx.printTerminalDocs()
+    } else if (
+      /^\/(?:pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i.test(line)
+    ) {
+      ctx.writeLocal(`\r\n\x1b[2m[${ctx.t('terminalQuickCommandAgentOnly')}]\x1b[0m\r\n`)
     } else {
       return
     }
@@ -307,32 +450,13 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     if (line === '/' && ctx.findPendingPermissionTask()) return true
     if (isPermissionCommand(line)) return true
     if (ctx.findPendingPermissionTask()) return true
-    const lower = line.toLowerCase()
-    return (
-      /^\/fusion(?:\s|$)/i.test(line) ||
-      /^\/sessions?(?:\s|$)/i.test(line) ||
-      /^\/compact(?:\s|$)/i.test(line) ||
-      /^\/models(?:\s|$)/i.test(line) ||
-      /^\/effort(?:\s|$)/i.test(line) ||
-      /^\/attach(?:\s|$)/i.test(line) ||
-      /^\/attachments?(?:\s|$)/i.test(line) ||
-      /^\/detach(?:\s|$)/i.test(line) ||
-      /^\/(?:docs|help)(?:\s|$)/i.test(line) ||
-      [
-        '/fusion',
-        '/session',
-        '/sessions',
-        '/compact',
-        '/models',
-        '/effort',
-        '/attach',
-        '/attachments',
-        '/detach',
-        '/docs',
-        '/help'
-      ].some((command) => command.startsWith(lower))
-    )
+    return SLASH_COMMAND_PATTERN.test(line)
   }
 
-  return { handleFollowUpLine, handleShellSlashCommand, isSlashCommand }
+  return {
+    handleFollowUpLine,
+    handleShellSlashCommand,
+    isSlashCommand,
+    isSlashPrefix: isSlashCommandPrefix
+  }
 }

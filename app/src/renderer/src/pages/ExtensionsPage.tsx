@@ -254,8 +254,22 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
           const isProbing = probingExtensionId === ext.id
           const installed = Boolean(st?.installed)
           const brokenShim = Boolean(st?.brokenShim)
-          const acpCmdDisplay = [ext.command, ...(ext.acpArgs ?? [])].filter(Boolean).join(' ')
           const configOptions = extensionModels[ext.id] ?? []
+          const authFailed = Boolean(probe?.authError)
+          const modelsLoaded = Boolean(extensionModelsUpdatedAt[ext.id]) && configOptions.length > 0
+          // Only trust verified probe/session results; otherwise show an
+          // explicit unknown state instead of pretending every installed CLI
+          // is logged in.
+          const loginUnknown = installed && !probe && !modelsLoaded
+          const loggedIn =
+            installed &&
+            !authFailed &&
+            Boolean(
+              (probe && probe.ok && probe.authenticated !== false) ||
+                probe?.authenticated === true ||
+                modelsLoaded
+            )
+          const acpCmdDisplay = [ext.command, ...(ext.acpArgs ?? [])].filter(Boolean).join(' ')
           const selectConfigOptions = configOptions.filter(
             (option) => option.type === 'select' && (option.options?.length ?? 0) > 0
           )
@@ -306,9 +320,31 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                       <Spinner className="h-3.5 w-3.5" />
                     )}
 
+                    {installed ? (
+                      authFailed ? (
+                        <Badge
+                          variant="warning"
+                          title={probe?.authError}
+                        >
+                          {t('extNotLoggedInBadge')}
+                        </Badge>
+                      ) : loggedIn ? (
+                        <Badge
+                          variant="success"
+                          title={probe?.selectedAuthMethod || undefined}
+                        >
+                          {t('extLoggedInBadge')}
+                        </Badge>
+                      ) : loginUnknown ? (
+                        <Badge variant="muted">{t('extLoginUnknownBadge')}</Badge>
+                      ) : null
+                    ) : null}
+
                     {ext.acpConfigured ? (
                       probe ? (
-                        probe.ok ? (
+                        probe.authError ? (
+                          <Badge variant="warning">{t('extAcpVerifyFailedBadge')}</Badge>
+                        ) : probe.ok ? (
                           <Badge variant="success">{t('extAcpVerifiedBadge')}</Badge>
                         ) : (
                           <Badge variant="danger">
@@ -359,7 +395,7 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                       </span>
                     </div>
                   ) : null}
-                  {ext.loginCommand ? (
+                  {ext.loginCommand && installed && !loggedIn ? (
                     <div className="flex items-center justify-between gap-2">
                       <span className="shrink-0 text-[var(--faint)]">{t('extLoginCmdLabel')}</span>
                       <span className="code-font truncate text-[var(--muted)]" title={ext.loginCommand}>
@@ -524,14 +560,15 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                   </Button>
                 ) : null}
 
-                {ext.loginCommand ? (
+                {ext.loginCommand && installed ? (
                   <Button
                     size="sm"
-                    variant="secondary"
+                    variant={loggedIn ? 'ghost' : 'secondary'}
+                    title={ext.loginCommand}
                     onClick={() => void runInTerminal(ext.loginCommand)}
                   >
                     <KeyRound className="h-3.5 w-3.5" />
-                    {t('extLoginBtn')}
+                    {loggedIn ? t('extReloginBtn') : t('extLoginBtn')}
                   </Button>
                 ) : null}
 

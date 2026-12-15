@@ -4,6 +4,7 @@
 
 #include <deque>
 #include <future>
+#include <unordered_set>
 
 namespace gs {
 
@@ -1214,6 +1215,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                     {"agentInfo", res.value("agentInfo", json::object())},
                     {"agentCapabilities", res.value("agentCapabilities", json::object())},
                     {"authMethods", res.value("authMethods", json::array())},
+                    {"authenticated", false},
                 };
 
                 // Negotiate protocol-driven auth before session/new so Cursor /
@@ -1278,6 +1280,9 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                         "该 ACP 仅支持交互式终端登录。请先在扩展页点击“终端登录”。",
                         "This ACP only supports interactive terminal login. Use Extensions → Terminal login first.");
                     if (!loadModels) return out;
+                } else {
+                    // No auth methods advertised: the ACP is usable without login.
+                    out["authenticated"] = true;
                 }
 
                 if (!loadModels) return out;
@@ -1295,8 +1300,28 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                     out["configError"] = UiText("创建 ACP 会话失败。", "Failed to create ACP session.");
                     return out;
                 }
+                auto mergeConfigOptions = [](json& target, const json& updates) {
+                    if (!target.is_array()) target = json::array();
+                    if (!updates.is_array()) return;
+                    for (const auto& option : updates) {
+                        if (!option.is_object()) continue;
+                        std::string id = option.value("id", "");
+                        bool replaced = false;
+                        for (auto& existing : target) {
+                            if (existing.is_object() &&
+                                existing.value("id", "") == id) {
+                                existing = option;
+                                replaced = true;
+                                break;
+                            }
+                        }
+                        if (!replaced) target.push_back(option);
+                    }
+                };
                 auto sessDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
                 std::vector<std::string> sessLogs;
+                json liveConfigOptions = json::array();
+                bool gotSession = false;
                 while (std::chrono::steady_clock::now() < sessDeadline) {
                     std::string sessLine;
                     bool sessEof = false;
@@ -1306,22 +1331,113 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                     }
                     try {
                         json sessMsg = json::parse(sessLine);
-                        if (sessMsg.is_object() && sessMsg.contains("id") &&
-                            sessMsg["id"] == nextId) {
+                        if (!sessMsg.is_object()) continue;
+                        if (sessMsg.value("method", "") == "session/update") {
+                            json upd = sessMsg.value("params", json::object())
+                                           .value("update", json::object());
+                            if (upd.value("sessionUpdate", "") ==
+                                "config_option_update") {
+                                mergeConfigOptions(
+                                    liveConfigOptions,
+                                    upd.value("configOptions", json::array()));
+                            }
+                            continue;
+                        }
+                        if (sessMsg.contains("id") && sessMsg["id"] == nextId) {
                             if (sessMsg.contains("error")) {
                                 out["configError"] =
                                     sessMsg["error"].value("message", "ACP session/new error");
-                            } else {
-                                json sessRes = sessMsg.value("result", json::object());
-                                out["sessionId"] = sessRes.value("sessionId", "");
-                                out["configOptions"] =
-                                    sessRes.value("configOptions", json::array());
+                                return out;
                             }
-                            return out;
+                            json sessRes = sessMsg.value("result", json::object());
+                            out["sessionId"] = sessRes.value("sessionId", "");
+                            // Some ACPs (OpenCode included) emit model-dependent
+                            // options such as `effort` via config_option_update
+                            // right after session/new instead of the response.
+                            mergeConfigOptions(
+                                liveConfigOptions,
+                                sessRes.value("configOptions", json::array()));
+                            gotSession = true;
+                            // Drain briefly for options that follow the response.
+                            sessDeadline =
+                                std::chrono::steady_clock::now() +
+                                std::chrono::milliseconds(500);
                         }
                     } catch (...) {
                         sessLogs.push_back(sessLine);
                     }
+                }
+                if (gotSession) {
+                    // ACP adapters such as OpenCode derive additional options
+                    // (notably `effort`) only after a model has been applied
+                    // to the session. Probe the effective model so the UI can
+                    // show low/high/max instead of incorrectly reporting that
+                    // the ACP has no thinking-effort option.
+                    std::string probeModel;
+                    if (ext.configValues.count("model")) {
+                        probeModel = ext.configValues.at("model");
+                    }
+                    if (probeModel.empty()) {
+                        for (const auto& option : liveConfigOptions) {
+                            if (option.value("id", "") != "model") continue;
+                            probeModel = option.value("currentValue", "");
+                            if (!probeModel.empty()) break;
+                        }
+                    }
+                    std::string sessionId = out.value("sessionId", "");
+                    if (!probeModel.empty() && !sessionId.empty()) {
+                        int modelReqId = nextId++;
+                        json modelReq{
+                            {"jsonrpc", "2.0"},
+                            {"id", modelReqId},
+                            {"method", "session/set_config_option"},
+                            {"params", {
+                                {"sessionId", sessionId},
+                                {"configId", "model"},
+                                {"value", probeModel},
+                            }},
+                        };
+                        if (proc.WriteJsonLine(modelReq)) {
+                            auto derivedDeadline =
+                                std::chrono::steady_clock::now() +
+                                std::chrono::seconds(3);
+                            while (std::chrono::steady_clock::now() <
+                                   derivedDeadline) {
+                                std::string derivedLine;
+                                bool derivedEof = false;
+                                if (!proc.NextLine(derivedLine, derivedEof, 200)) {
+                                    if (derivedEof) break;
+                                    continue;
+                                }
+                                try {
+                                    json msg = json::parse(derivedLine);
+                                    if (!msg.is_object()) continue;
+                                    if (msg.value("method", "") == "session/update") {
+                                        json upd = msg.value("params", json::object())
+                                                       .value("update", json::object());
+                                        if (upd.value("sessionUpdate", "") ==
+                                            "config_option_update") {
+                                            mergeConfigOptions(
+                                                liveConfigOptions,
+                                                upd.value("configOptions", json::array()));
+                                        }
+                                        continue;
+                                    }
+                                    if (msg.contains("id") && msg["id"] == modelReqId) {
+                                        if (!msg.contains("error")) {
+                                            mergeConfigOptions(
+                                                liveConfigOptions,
+                                                msg.value("result", json::object())
+                                                    .value("configOptions", json::array()));
+                                        }
+                                    }
+                                } catch (...) {
+                                }
+                            }
+                        }
+                    }
+                    out["configOptions"] = liveConfigOptions;
+                    return out;
                 }
                 out["configError"] = sessLogs.empty()
                                          ? UiText("ACP 会话创建超时，暂时无法读取模型列表。",
@@ -1353,7 +1469,7 @@ struct AgentTaskManager::TaskState {
     std::string parentId;
     std::string threadId;
     json mcpServers = json::array();
-    std::string status = "starting";  // starting | running | waiting_permission | completed | failed | cancelled
+    std::string status = "starting";  // starting | queued | running | waiting_permission | paused | completed | failed | cancelled
     std::string createdAt;
     std::string updatedAt;
     long long startedTick = 0;
@@ -1379,6 +1495,7 @@ struct AgentTaskManager::TaskState {
     AgentExtension extension;
     std::string selectedText;
     std::atomic<bool> cancelRequested{false};
+    std::atomic<bool> pauseRequested{false};
     std::condition_variable permCv;
     std::mutex permMutex;
     std::thread worker;
@@ -1551,7 +1668,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                     break;
                 }
                 const std::string& status = found->second->status;
-                if (status == "completed" || status == "failed" || status == "cancelled") {
+                if (status == "completed" || status == "failed" || status == "cancelled" || status == "paused") {
                     tasks_.erase(found);
                     order_.erase(it);
                     removed = true;
@@ -1650,6 +1767,98 @@ bool AgentTaskManager::CancelTask(const std::string& id) {
     return true;
 }
 
+bool AgentTaskManager::PauseTask(const std::string& id) {
+    std::shared_ptr<TaskState> task;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        task = FindTaskLocked(id);
+    }
+    if (!task) return false;
+    if (task->status != "queued" && task->status != "starting" &&
+        task->status != "running" && task->status != "waiting_permission") {
+        return false;
+    }
+    task->pauseRequested.store(true);
+    {
+        std::lock_guard<std::mutex> plock(task->permMutex);
+        task->permissionOutcome = "cancelled";
+        task->permissionAnswered = true;
+    }
+    task->permCv.notify_all();
+    queueCv_.notify_all();
+    return true;
+}
+
+json AgentTaskManager::RollbackTask(const std::string& id, int steps, std::string& error) {
+    std::vector<std::string> removedIds;
+    json targetSnapshot;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto current = FindTaskLocked(id);
+        if (!current) {
+            error = UiText("??????", "Task not found.");
+            return nullptr;
+        }
+        const std::string threadKey = current->threadId.empty() ? current->id : current->threadId;
+        auto keyOf = [](const std::shared_ptr<TaskState>& task) {
+            return task->threadId.empty() ? task->id : task->threadId;
+        };
+        std::vector<std::shared_ptr<TaskState>> threadTasks;
+        for (const auto& taskId : order_) {
+            auto found = FindTaskLocked(taskId);
+            if (found && keyOf(found) == threadKey) threadTasks.push_back(found);
+        }
+        int currentIndex = -1;
+        for (size_t i = 0; i < threadTasks.size(); ++i) {
+            if (threadTasks[i]->id == id) {
+                currentIndex = static_cast<int>(i);
+                break;
+            }
+        }
+        if (currentIndex < 0) {
+            error = UiText("??????????", "Task does not belong to this session.");
+            return nullptr;
+        }
+        const int count = std::max(1, steps);
+        const int targetIndex = currentIndex - count;
+        if (targetIndex < 0) {
+            error = UiText("????????????", "No earlier turn to roll back to.");
+            return nullptr;
+        }
+        auto isActive = [](const std::string& status) {
+            return status == "queued" || status == "starting" || status == "running" ||
+                   status == "waiting_permission";
+        };
+        for (int i = targetIndex + 1; i <= currentIndex; ++i) {
+            if (isActive(threadTasks[static_cast<size_t>(i)]->status)) {
+                error = UiText("???????????????", "Pause the running task before rolling back.");
+                return nullptr;
+            }
+        }
+        std::unordered_set<std::string> removeSet;
+        for (int i = targetIndex + 1; i <= currentIndex; ++i) {
+            removeSet.insert(threadTasks[static_cast<size_t>(i)]->id);
+        }
+        for (const auto& taskId : order_) {
+            if (removeSet.count(taskId)) {
+                removedIds.push_back(taskId);
+                tasks_.erase(taskId);
+            }
+        }
+        order_.erase(std::remove_if(order_.begin(), order_.end(),
+                                    [&](const std::string& taskId) { return removeSet.count(taskId) > 0; }),
+                     order_.end());
+        // Force the next follow-up to start a fresh ACP session rebuilt from
+        // the trimmed frontend context instead of reloading server-side state
+        // that still contains the rolled-back turns.
+        threadTasks[static_cast<size_t>(targetIndex)]->acpSessionId.clear();
+        threadTasks[static_cast<size_t>(targetIndex)]->resumeSessionId.clear();
+        targetSnapshot = TaskToJsonLocked(*threadTasks[static_cast<size_t>(targetIndex)]);
+    }
+    PersistTasks();
+    return json{{"task", targetSnapshot}, {"removed", removedIds}};
+}
+
 void AgentTaskManager::CancelAll() {
     std::vector<std::shared_ptr<TaskState>> list;
     {
@@ -1678,7 +1887,7 @@ size_t AgentTaskManager::ClearFinishedTasks(const std::string& repoPath) {
         if (it == tasks_.end()) continue;
         const auto& task = *it->second;
         const bool finished = task.status == "completed" || task.status == "failed" ||
-                              task.status == "cancelled";
+                              task.status == "cancelled" || task.status == "paused";
         const bool matchRepo = repoPath.empty() || task.repoPath == repoPath;
         if (finished && matchRepo) {
             tasks_.erase(it);
@@ -1815,6 +2024,15 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         ~WorkerDone() { self->FinishWorker(); }
     } workerDone{this};
 
+    auto stopRequested = [&]() {
+        return task->cancelRequested.load() || task->pauseRequested.load();
+    };
+    auto interruptedName = [&]() {
+        return task->cancelRequested.load() ? "cancelled" : "paused";
+    };
+    auto interruptedStatus = [&]() {
+        return task->cancelRequested.load() ? "cancelled" : "paused";
+    };
     auto updateAndEmit = [&](const std::string& eventName, const std::function<void()>& fn) {
         json snap;
         {
@@ -1825,7 +2043,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
             snap = TaskToJsonLocked(*task);
         }
         EmitEvent(eventName, snap);
-        if (eventName == "completed" || eventName == "failed" || eventName == "cancelled") {
+        if (eventName == "completed" || eventName == "failed" || eventName == "cancelled" || eventName == "paused") {
             AuditLog("task." + eventName, task->id,
                      "status=" + task->status + " stop=" + task->stopReason +
                          " autoContinues=" + std::to_string(task->autoContinues) +
@@ -1837,13 +2055,16 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     {
         std::unique_lock<std::mutex> lock(queueMutex_);
         queueCv_.wait(lock, [&]() {
-            return task->cancelRequested.load() || activeRuns_ < kMaxConcurrentRuns;
+            return stopRequested() || activeRuns_ < kMaxConcurrentRuns;
         });
-        if (task->cancelRequested.load()) {
-            updateAndEmit("cancelled", [&]() {
-                task->status = "cancelled";
+        if (stopRequested()) {
+            const bool paused = task->pauseRequested.load() && !task->cancelRequested.load();
+            updateAndEmit(paused ? "paused" : "cancelled", [&]() {
+                task->status = paused ? "paused" : "cancelled";
                 task->pendingPermission = nullptr;
-                if (task->error.empty()) {
+                if (paused) {
+                    task->stopReason = "paused";
+                } else if (task->error.empty()) {
                     task->error = UiText("任务在排队时被取消。", "Task cancelled while queued.");
                 }
             });
@@ -1888,7 +2109,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     auto waitResponse = [&](int reqId, std::string& errOut, json& resultOut,
                             int timeoutSec = 25) -> bool {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSec);
-        while (!task->cancelRequested.load() && std::chrono::steady_clock::now() < deadline) {
+        while (!stopRequested() && std::chrono::steady_clock::now() < deadline) {
             std::string line;
             bool eof = false;
             if (!proc.NextLine(line, eof, 200)) {
@@ -1912,8 +2133,10 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
             } catch (...) {
             }
         }
-        errOut = task->cancelRequested.load()
-                     ? UiText("任务已取消。", "Task cancelled.")
+        const bool pausedNow = task->pauseRequested.load() && !task->cancelRequested.load();
+        errOut = stopRequested()
+                     ? (pausedNow ? UiText("任务已暂停。", "Task paused.")
+                                  : UiText("任务已取消。", "Task cancelled."))
                      : UiText("ACP 响应超时。", "ACP response timeout.");
         return false;
     };
@@ -1943,9 +2166,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     std::string stepErr;
     json initRes;
     if (!waitResponse(1, stepErr, initRes, 60)) {
-        updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
-            task->status = task->cancelRequested.load() ? "cancelled" : "failed";
-            task->error = stepErr;
+        updateAndEmit(stopRequested() ? interruptedName() : "failed", [&]() {
+            task->status = stopRequested() ? interruptedStatus() : "failed";
+            if (stopRequested() && task->pauseRequested.load() && !task->cancelRequested.load()) {
+                task->stopReason = "paused";
+            } else {
+                task->error = stepErr;
+            }
         });
         return;
     }
@@ -1987,9 +2214,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                                         : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：",
                                                          "Try logging in via: ") +
                                            task->extension.loginCommand);
-            updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
-                task->status = task->cancelRequested.load() ? "cancelled" : "failed";
-                task->error = stepErr + loginHint;
+            updateAndEmit(stopRequested() ? interruptedName() : "failed", [&]() {
+                task->status = stopRequested() ? interruptedStatus() : "failed";
+                if (stopRequested() && task->pauseRequested.load() && !task->cancelRequested.load()) {
+                    task->stopReason = "paused";
+                } else {
+                    task->error = stepErr + loginHint;
+                }
             });
             return;
         }
@@ -2042,10 +2273,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                 }
             }
         }
-        if (!resumed && task->cancelRequested.load()) {
-            updateAndEmit("cancelled", [&]() {
-                task->status = "cancelled";
+        if (!resumed && stopRequested()) {
+            updateAndEmit(interruptedName(), [&]() {
+                task->status = interruptedStatus();
                 task->pendingPermission = nullptr;
+                if (task->pauseRequested.load() && !task->cancelRequested.load()) {
+                    task->stopReason = "paused";
+                }
             });
             return;
         }
@@ -2073,9 +2307,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                                         ? ""
                                         : ("\n" + UiText("可尝试在扩展页点击“终端登录”执行：", "Try logging in via: ") +
                                            task->extension.loginCommand);
-            updateAndEmit(task->cancelRequested.load() ? "cancelled" : "failed", [&]() {
-                task->status = task->cancelRequested.load() ? "cancelled" : "failed";
-                task->error = stepErr + loginHint;
+            updateAndEmit(stopRequested() ? interruptedName() : "failed", [&]() {
+                task->status = stopRequested() ? interruptedStatus() : "failed";
+                if (stopRequested() && task->pauseRequested.load() && !task->cancelRequested.load()) {
+                    task->stopReason = "paused";
+                } else {
+                    task->error = stepErr + loginHint;
+                }
             });
             return;
         }
@@ -2126,9 +2364,29 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         }
     }
 
-    // Apply selected model / mode / reasoning effort before the first prompt.
+    // Apply model first: adapters such as OpenCode only expose dependent
+    // options (effort/reasoning) after the model is applied. Config values are
+    // stored in a std::map, so alphabetical order would otherwise send
+    // `effort` before `model` and silently fail to set high/low/max.
+    std::vector<std::pair<std::string, std::string>> configEntries;
     for (const auto& [configId, configValue] : task->extension.configValues) {
         if (configId.empty() || configValue.empty()) continue;
+        configEntries.emplace_back(configId, configValue);
+    }
+    std::stable_sort(configEntries.begin(), configEntries.end(),
+                     [](const auto& left, const auto& right) {
+                         auto priority = [](const std::string& id) {
+                             if (id == "model") return 0;
+                             if (id == "effort" || id == "reasoning_effort" ||
+                                 id == "thinking" || id == "reason") {
+                                 return 2;
+                             }
+                             return 1;
+                         };
+                         return priority(left.first) < priority(right.first);
+                     });
+    // Apply selected model / mode / reasoning effort before the first prompt.
+    for (const auto& [configId, configValue] : configEntries) {
         int configReqId = nextRequestId++;
         json configReq{
             {"jsonrpc", "2.0"},
@@ -2184,7 +2442,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     // 4. Stream loop until the prompt request completes or cancellation.
     // ACP keeps the session alive for the whole worker, so an auto-continue
     // can issue another prompt without losing the agent's in-session context.
-    while (!task->cancelRequested.load()) {
+    while (!stopRequested()) {
         json promptBlocks = json::array();
         promptBlocks.push_back(json{{"type", "text"}, {"text", turnPrompt}});
         if (includeAttachments) {
@@ -2214,7 +2472,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         std::string turnOutput;
         bool continueTurn = false;
 
-        while (!task->cancelRequested.load() && !continueTurn) {
+        while (!stopRequested() && !continueTurn) {
             std::string line;
             bool eof = false;
             if (!proc.NextLine(line, eof, 500)) {
@@ -2250,9 +2508,10 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                 json res = msg.value("result", json::object());
                 std::string stopReason = res.value("stopReason", "end_turn");
                 if (stopReason == "cancelled") {
-                    updateAndEmit("cancelled", [&]() {
-                        task->status = "cancelled";
-                        task->stopReason = stopReason;
+                    const bool paused = task->pauseRequested.load() && !task->cancelRequested.load();
+                    updateAndEmit(paused ? "paused" : "cancelled", [&]() {
+                        task->status = paused ? "paused" : "cancelled";
+                        task->stopReason = paused ? "paused" : stopReason;
                         task->pendingPermission = nullptr;
                     });
                     return;
@@ -2411,14 +2670,14 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
 
                         std::unique_lock<std::mutex> plock(task->permMutex);
                         task->permCv.wait(plock, [&]() {
-                            return task->permissionAnswered || task->cancelRequested.load();
+                            return task->permissionAnswered || stopRequested();
                         });
-                        std::string chosenOutcome = task->cancelRequested.load() ? "cancelled" : task->permissionOutcome;
+                        std::string chosenOutcome = stopRequested() ? "cancelled" : task->permissionOutcome;
                         std::string chosenOption = task->permissionOptionId;
                         plock.unlock();
 
                         updateAndEmit("running", [&]() {
-                            task->status = task->cancelRequested.load() ? "cancelled" : "running";
+                            task->status = stopRequested() ? interruptedStatus() : "running";
                             task->pendingPermission = nullptr;
                         });
 
@@ -2488,11 +2747,16 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         if (!continueTurn) break;
     }
 
-    if (task->cancelRequested.load()) {
-        updateAndEmit("cancelled", [&]() {
-            task->status = "cancelled";
+    if (stopRequested()) {
+        const bool paused = task->pauseRequested.load() && !task->cancelRequested.load();
+        updateAndEmit(paused ? "paused" : "cancelled", [&]() {
+            task->status = paused ? "paused" : "cancelled";
             task->pendingPermission = nullptr;
-            if (task->error.empty()) task->error = UiText("任务已手动取消。", "Task cancelled by user.");
+            if (paused) {
+                task->stopReason = "paused";
+            } else if (task->error.empty()) {
+                task->error = UiText("任务已手动取消。", "Task cancelled by user.");
+            }
         });
     }
 }

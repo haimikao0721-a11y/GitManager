@@ -77,6 +77,7 @@ json TerminalInfoJson(const TerminalInfo& info) {
         {"cols", info.cols},
         {"rows", info.rows},
         {"running", info.running},
+        {"busy", info.busy},
     };
 }
 

@@ -241,6 +241,20 @@ pre,
   text-rendering: optimizeSpeed;
 }
 
+/*
+ * The DOM renderer paints text into a transparent layer above the wallpaper.
+ * Chromium keeps LCD subpixel antialiasing on in that case, which produces
+ * colored fringes / a doubled-looking edge around every glyph. Promoting the
+ * row layer forces grayscale antialiasing (and a clean recomposite after
+ * display:none -> visible tab/pane switches) without turning on WebGL, whose
+ * text atlas is not reliable with transparent backgrounds.
+ */
+.terminal-transparent .xterm-rows {
+  transform: translateZ(0);
+  will-change: transform;
+  -webkit-font-smoothing: antialiased;
+}
+
 .focus-ring:focus-visible {
   outline: none;
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent-border);

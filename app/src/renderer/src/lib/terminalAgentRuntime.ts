@@ -5,6 +5,7 @@ import type {
   AgentConfigOption,
   AgentCoordinatorRun,
   AgentTask,
+  TerminalAgentMeta,
   TerminalTab,
   ToastItem
 } from '@/types/api'
@@ -36,6 +37,7 @@ import {
 } from '@/lib/agentContext'
 import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
 import { findConfigOption, flattenOptionValues, formatModelLabel } from '@/lib/agentConfig'
+import { formatAgentTag, resolveAgentModelInfo } from '@/lib/terminalMetrics'
 import { readClipboardText } from '@/lib/clipboard'
 import {
   readBrowserClipboardFiles,
@@ -52,13 +54,13 @@ export interface TerminalAgentRuntimeDeps {
   toast: (kind: ToastItem['kind'], title: string, description?: string) => void
   writeLocal: (data: string) => void
   writePty: (data: string) => void
-  flushPendingPtyResize: () => void
+  flushPendingPtyResize: () => Promise<void>
   agentModeRef: MutableRefObject<boolean>
   activeRef: MutableRefObject<boolean>
   isDisposed: () => boolean
+  isPassthrough: () => boolean
   setStagedMedia: (items: AgentAttachment[]) => void
   setMediaTarget: (target: 'agent' | 'shell') => void
-  addRendererCleanup: (cleanup: () => void) => void
 }
 
 export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
@@ -73,9 +75,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     agentModeRef,
     activeRef,
     isDisposed,
+    isPassthrough,
     setStagedMedia,
-    setMediaTarget,
-    addRendererCleanup
+    setMediaTarget
   } = deps
 
   let followUpReady = false
@@ -87,8 +89,56 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   let fusionLevel: FusionLevel | null = null
   let fusionRunId: string | null = null
   let fusionCleanup: (() => void) | null = null
+  let taskStreamCleanup: (() => void) | null = null
+  let taskRequestSeq = 0
   let followUpHintShown = false
   let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
+
+  const clearLocalInput = () => {
+    const hadContent = atRouter?.clearLine() ?? false
+    if (hadContent) writeLocal('\r\n')
+  }
+
+  const shellClearInput = (() => {
+    const shell = tab.shell.trim().toLowerCase()
+    // cmd.exe echoes Ctrl+L as a literal `^L`; only PSReadLine/readline
+    // shells understand Ctrl+L as clear-screen + redraw prompt.
+    return /(^|[\\/])cmd(?:\.exe)?$/.test(shell) ? 'cls\r' : '\x0c'
+  })()
+
+  const handBackToShell = () => {
+    // Let a pending ConPTY resize finish first. The clear-screen input is
+    // queued after it, so it wipes any resize repaint along with the old
+    // shell prompt and the local agent transcript, leaving one fresh prompt.
+    const finish = () => {
+      if (isDisposed()) return
+      writePty(shellClearInput)
+    }
+    void Promise.resolve(flushPendingPtyResize())
+      .catch(() => undefined)
+      .then(finish)
+  }
+
+  const setMeta = (meta: TerminalAgentMeta | null) => {
+    if (isDisposed()) return
+    useAppStore.getState().setTerminalAgentMeta(tab.id, meta)
+  }
+
+  const promptAliasTag = (alias: string, task?: AgentTask | null): string => {
+    const state = useAppStore.getState()
+    const ext = (state.config?.agentExtensions ?? []).find(
+      (item) => item.alias.toLowerCase() === alias.toLowerCase()
+    )
+    const extensionId = task?.extensionId || ext?.id || ''
+    const options =
+      (extensionId ? state.extensionModels[extensionId] : undefined) ?? []
+    const info = resolveAgentModelInfo(
+      ext,
+      options,
+      task?.configValues ?? ext?.configValues
+    )
+    return formatAgentTag(alias, info.modelLabel, info.effortLabel)
+  }
 
   const publishMedia = () => {
     if (isDisposed()) return
@@ -111,8 +161,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     })
 
   const printAliasPrompt = (alias: string, withHint = true) => {
+    clearLocalInput()
     agentModeRef.current = true
     activeTask = null
+    followUpTask = null
+    handoffContext = ''
     pendingAlias = alias
     fusionLevel = null
     fusionRunId = null
@@ -121,12 +174,14 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     if (withHint) {
       writeLocal(`\r\n\x1b[2m${t('terminalAgentNeedPromptShort', { alias })}\x1b[0m\r\n`)
     }
-    writeLocal(`\x1b[36m@${alias} ›\x1b[0m ${pendingPromptMark()}`)
+    writeLocal(`\x1b[36m${promptAliasTag(alias)} ›\x1b[0m ${pendingPromptMark()}`)
+    setMeta({ alias, mode: 'prompt' })
     publishMedia()
     if (activeRef.current) term.focus()
   }
 
   const printFollowUpPrompt = (task: AgentTask, withHint = true) => {
+    clearLocalInput()
     agentModeRef.current = true
     activeTask = task
     followUpTask = task
@@ -140,7 +195,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       followUpHintShown = true
       writeLocal(`\r\n\x1b[2m${t('terminalAgentFollowUpHint')}\x1b[0m\r\n`)
     }
-    writeLocal(`\x1b[36m@${task.alias} ›\x1b[0m ${pendingPromptMark()}`)
+    writeLocal(`\x1b[36m${promptAliasTag(task.alias, task)} ›\x1b[0m ${pendingPromptMark()}`)
+    setMeta({ alias: task.alias, mode: 'prompt', taskId: task.id })
     publishMedia()
     if (activeRef.current) term.focus()
   }
@@ -162,6 +218,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     if (status === 'completed') return t('terminalAgentStatusCompleted')
     if (status === 'failed') return t('terminalAgentStatusFailed')
     if (status === 'cancelled') return t('terminalAgentStatusCancelled')
+    if (status === 'paused') return t('terminalAgentStatusPaused')
     if (status === 'waiting_permission') return t('terminalAgentStatusWaiting')
     return t('terminalAgentStatusRunning')
   }
@@ -243,8 +300,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
 
   const reprintAgentPrompt = () => {
     if (pendingAlias) printAliasPrompt(pendingAlias, false)
-    else if (followUpTask) printFollowUpPrompt(followUpTask, false)
-    else if (fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
+    else if (followUpReady && followUpTask) printFollowUpPrompt(followUpTask, false)
+    else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
   }
 
   const renderSessions = (aliasFilter?: string) => {
@@ -328,17 +385,24 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const printHandoffPrompt = (alias: string) => {
+    clearLocalInput()
     agentModeRef.current = true
+    activeTask = null
+    followUpTask = null
+    fusionLevel = null
+    fusionRunId = null
     pendingAlias = alias
     followUpReady = true
     atRouter?.reset()
-    writeLocal(`\x1b[36m@${alias} ›\x1b[0m ${pendingPromptMark()}`)
+    writeLocal(`\x1b[36m${promptAliasTag(alias)} ›\x1b[0m ${pendingPromptMark()}`)
+    setMeta({ alias, mode: 'prompt' })
     publishMedia()
     if (activeRef.current) term.focus()
   }
 
   let fusionHintShown = false
   const printFusionPrompt = (level: FusionLevel, runId: string | null = null) => {
+    clearLocalInput()
     agentModeRef.current = true
     activeTask = null
     fusionLevel = level
@@ -353,6 +417,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       writeLocal(`\r\n\x1b[2m${t('terminalFusionPromptHint')}\x1b[0m\r\n`)
     }
     writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m ${pendingPromptMark()}`)
+    setMeta({
+      alias: 'fusion',
+      mode: 'fusion',
+      fusionRunId: runId ?? undefined,
+      fusionLevel: level
+    })
     publishMedia()
     if (activeRef.current) term.focus()
   }
@@ -363,6 +433,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       printFusionPrompt(level)
       return
     }
+    const generation = taskRequestSeq
     const staged = pendingAttachments.slice()
     assignPending([])
     const restoreStaged = () => {
@@ -389,6 +460,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     followUpTask = null
     handoffContext = ''
     atRouter?.reset()
+    setMeta({ alias: 'fusion', mode: 'fusion', fusionLevel: level })
     fusionCleanup?.()
     fusionCleanup = null
 
@@ -404,7 +476,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     if (missing.length > 0) {
       writeLocal(`\r\n\x1b[2m[${t('terminalFusionPreparing')}]\x1b[0m\r\n`)
       await Promise.allSettled(missing.map((ext) => state.loadExtensionModels(ext.id, true)))
-      if (isDisposed()) return
+      if (isDisposed() || generation !== taskRequestSeq) return
       state = useAppStore.getState()
     }
 
@@ -458,12 +530,13 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       return
     }
     fusionRunId = runId
+    setMeta({ alias: 'fusion', mode: 'fusion', fusionRunId: runId, fusionLevel: level })
     fusionCleanup = attachTerminalFusionStream(runId, writeLocal, (run) => {
       fusionCleanup = null
       if (!isDisposed()) printFusionPrompt(level, run.id)
     })
     void request.then((id) => {
-      if (!id && !isDisposed()) {
+      if (!id && !isDisposed() && generation === taskRequestSeq) {
         restoreStaged()
         writeLocal(`\r\n\x1b[31m[${t('terminalFusionFailed')}]\x1b[0m\r\n`)
         printFusionPrompt(level)
@@ -472,6 +545,10 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const handleFusionCommand = (argText: string) => {
+    if (agentModeRef.current && !followUpReady) {
+      writeLocal(`\r\n\x1b[2m[${t('agentTaskBusy')}]\x1b[0m\r\n`)
+      return
+    }
     const raw = argText.trim()
     if (!raw) {
       writeLocal(`\r\n\x1b[2m${t('terminalFusionUsage')}\x1b[0m\r\n`)
@@ -500,13 +577,23 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const currentSessionAlias = (): string | null => {
-    const alias = pendingAlias ?? followUpTask?.alias ?? null
+    const alias = pendingAlias ?? followUpTask?.alias ?? activeTask?.alias ?? null
     return alias ? alias.replace(/^@/, '').toLowerCase() : null
   }
 
   const restoreTerminalPrompt = () => {
-    if (pendingAlias || followUpTask || fusionLevel) reprintAgentPrompt()
-    else writePty('\r')
+    if (
+      pendingAlias ||
+      (followUpReady && followUpTask) ||
+      (followUpReady && fusionLevel)
+    ) {
+      reprintAgentPrompt()
+    } else if (!followUpReady && agentModeRef.current) {
+      // A task is running or waiting for permission; don't paint a follow-up
+      // prompt that would accept input the task cannot process yet.
+    } else {
+      writePty('\r')
+    }
   }
 
   const findOptionByKind = (
@@ -523,7 +610,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       )
     }
     return options.find((option) =>
-      /think|reason/.test(`${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase())
+      /think|reason|effort/.test(
+        `${option.id} ${option.category ?? ''} ${option.name}`.toLowerCase()
+      )
     )
   }
 
@@ -617,6 +706,22 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
           kind: kindLabel
         })}]\x1b[0m\r\n`
       )
+      if (kind === 'effort') {
+        const modelOption = findOptionByKind(options, 'model')
+        const modelRaw =
+          (modelOption &&
+            (ext.configValues?.[modelOption.id] || modelOption.currentValue)) ||
+          ext.configValues?.model ||
+          ''
+        if (modelRaw) {
+          writeLocal(
+            `\x1b[2m[${t('terminalConfigCurrentModel', {
+              model: formatModelLabel(modelRaw)
+            })}]\x1b[0m\r\n`
+          )
+        }
+        writeLocal(`\x1b[2m[${t('terminalConfigNoEffortHint')}]\x1b[0m\r\n`)
+      }
       restoreTerminalPrompt()
       return
     }
@@ -673,6 +778,13 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
         value: configValueLabel(chosen)
       })}]\x1b[0m\r\n`
     )
+    if (kind === 'model') {
+      // Reasoning-effort options are model-dependent in OpenCode and several
+      // other ACP adapters. Re-probe after switching models so /effort shows
+      // the real low/high/max list immediately.
+      await useAppStore.getState().loadExtensionModels(ext.id, true)
+      if (isDisposed()) return
+    }
     restoreTerminalPrompt()
   }
 
@@ -824,10 +936,14 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const clearSessions = async (all: boolean) => {
+    const generation = ++taskRequestSeq
     const state = useAppStore.getState()
     const repoPath = all ? undefined : tab.repoPath || state.selectedRepoPath
     const removed = await state.clearAgentSessionHistory(repoPath)
+    if (isDisposed() || generation !== taskRequestSeq) return
     cachedSessionItems = []
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
     agentModeRef.current = false
     followUpReady = false
     activeTask = null
@@ -840,14 +956,14 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     fusionCleanup?.()
     fusionCleanup = null
     atRouter?.reset()
-    flushPendingPtyResize()
+    setMeta(null)
     writeLocal(
       `\r\n\x1b[32m[${t('terminalAgentSessionCleared', {
         count: String(removed)
       })}]\x1b[0m\r\n`
     )
     writeLocal(`\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`)
-    writePty('\r')
+    handBackToShell()
   }
 
   const handleSessionCommand = (argText: string) => {
@@ -1003,18 +1119,25 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const attachTaskStream = (task: AgentTask) => {
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
     agentModeRef.current = true
     activeTask = task
     followUpReady = false
     pendingAlias = null
-    addRendererCleanup(
-      attachTerminalAgentStream(task, writeLocal, {
-        onFinished: (finishedTask) => {
-          if (isDisposed()) return
-          printFollowUpPrompt(finishedTask)
-        }
-      })
-    )
+    setMeta({ alias: task.alias, mode: 'running', taskId: task.id })
+    let finishedSync = false
+    let detach: (() => void) | null = null
+    detach = attachTerminalAgentStream(task, writeLocal, {
+      onFinished: (finishedTask) => {
+        finishedSync = true
+        if (taskStreamCleanup === detach) taskStreamCleanup = null
+        if (isDisposed()) return
+        printFollowUpPrompt(finishedTask)
+      }
+    })
+    if (finishedSync) detach?.()
+    else taskStreamCleanup = detach
   }
 
   const startTask = (
@@ -1024,9 +1147,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     displayPrompt?: string
   ) => {
     const state = useAppStore.getState()
+    const generation = ++taskRequestSeq
     agentModeRef.current = true
     followUpReady = false
-    const parent = followUpTask
+    setMeta({ alias, mode: 'running' })
+    const parent = fromFollowUp ? followUpTask : null
+    if (!fromFollowUp) followUpTask = null
     const extraAttachments = pendingAttachments.slice()
     assignPending([])
     const request =
@@ -1049,6 +1175,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       }]\x1b[0m\r\n`
     )
     void request.then((task) => {
+      if (isDisposed() || generation !== taskRequestSeq) return
       if (!task) {
         assignPending(
           mergeAttachments(
@@ -1061,8 +1188,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
             fromFollowUp ? 'terminalAgentFollowUpFailed' : 'terminalAgentDispatchFailed'
           )}]\x1b[0m\r\n`
         )
-        if (parent) printFollowUpPrompt(parent)
-        else if (pendingAlias) printAliasPrompt(pendingAlias, false)
+        if (fromFollowUp && parent) printFollowUpPrompt(parent, false)
+        else printAliasPrompt(alias, false)
         return
       }
       attachTaskStream(task)
@@ -1076,6 +1203,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const exitFollowUp = () => {
+    taskRequestSeq += 1
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
     agentModeRef.current = false
     followUpReady = false
     activeTask = null
@@ -1087,11 +1217,10 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     fusionCleanup?.()
     fusionCleanup = null
     atRouter?.reset()
-    flushPendingPtyResize()
+    setMeta(null)
     publishMedia()
     writeLocal(`\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`)
-    // Ask the shell for a fresh prompt after the agent's screen output.
-    writePty('\r')
+    handBackToShell()
   }
 
   const findPendingPermissionTask = (): AgentTask | null => {
@@ -1104,6 +1233,153 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       }
     }
     return null
+  }
+
+  const isActiveTaskStatus = (status: AgentTask['status']): boolean =>
+    status === 'queued' ||
+    status === 'starting' ||
+    status === 'running' ||
+    status === 'waiting_permission'
+
+  const latestTaskRecord = (candidate: AgentTask | null | undefined): AgentTask | null => {
+    if (!candidate) return null
+    const state = useAppStore.getState()
+    return state.agentTasks.find((task) => task.id === candidate.id) ?? candidate
+  }
+
+  const currentRunningTask = (): AgentTask | null => {
+    for (const candidate of [activeTask, followUpTask]) {
+      const latest = latestTaskRecord(candidate)
+      if (latest && isActiveTaskStatus(latest.status)) return latest
+    }
+    return null
+  }
+
+  const currentPausedTask = (): AgentTask | null => {
+    for (const candidate of [followUpTask, activeTask]) {
+      const latest = latestTaskRecord(candidate)
+      if (latest && latest.status === 'paused') return latest
+    }
+    return null
+  }
+
+  const startTaskAt = (alias: string, prompt: string) => {
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
+    fusionCleanup?.()
+    fusionCleanup = null
+    pendingAlias = null
+    followUpTask = null
+    activeTask = null
+    fusionLevel = null
+    fusionRunId = null
+    handoffContext = ''
+    followUpReady = false
+    atRouter?.reset()
+    writeLocal(
+      `\r\n\x1b[38;2;120;180;120m→ @${alias}\x1b[0m ${prompt}\r\n`
+    )
+    startTask(alias, prompt, false)
+  }
+
+  const openAliasPrompt = (alias: string) => {
+    taskRequestSeq += 1
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
+    fusionCleanup?.()
+    fusionCleanup = null
+    activeTask = null
+    followUpTask = null
+    fusionLevel = null
+    fusionRunId = null
+    pendingAlias = alias
+    handoffContext = ''
+    followUpReady = true
+    atRouter?.reset()
+    printAliasPrompt(alias, true)
+  }
+
+  const pauseActiveTask = (): boolean => {
+    const running = currentRunningTask()
+    if (!running) return false
+    void useAppStore.getState().pauseAgentTask(running.id)
+    return true
+  }
+
+  const cancelActiveTask = (): boolean => {
+    const running = currentRunningTask()
+    if (!running) return false
+    void useAppStore.getState().cancelAgentTask(running.id)
+    return true
+  }
+
+  const resumePausedTask = (): boolean => {
+    const paused = currentPausedTask()
+    if (!paused) return false
+    followUpTask = paused
+    activeTask = paused
+    pendingAlias = null
+    fusionLevel = null
+    fusionRunId = null
+    handoffContext = ''
+    followUpReady = true
+    agentModeRef.current = true
+    writeLocal(
+      `\r\n\x1b[38;2;120;180;120m→ @${paused.alias}\x1b[0m ${t('terminalAgentResuming')}\r\n`
+    )
+    startTask(paused.alias, t('terminalAgentResumePrompt'), true)
+    return true
+  }
+
+  const rollbackActiveTask = async (steps: number) => {
+    const generation = ++taskRequestSeq
+    const candidate = latestTaskRecord(activeTask) ?? latestTaskRecord(followUpTask)
+    if (!candidate) {
+      writeLocal(`\r\n\x1b[2m[${t('terminalAgentRollbackNoSession')}]\x1b[0m\r\n`)
+      reprintAgentPrompt()
+      return
+    }
+    const state = useAppStore.getState()
+    let fresh = state.agentTasks.find((task) => task.id === candidate.id) ?? candidate
+    if (isActiveTaskStatus(fresh.status)) {
+      await state.pauseAgentTask(fresh.id)
+      for (let i = 0; i < 60; i += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 100))
+        if (isDisposed() || generation !== taskRequestSeq) return
+        const updated = await useAppStore.getState().getAgentTask(fresh.id)
+        if (updated) fresh = updated
+        if (!isActiveTaskStatus(fresh.status)) break
+      }
+      if (isActiveTaskStatus(fresh.status)) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalAgentRollbackBusy')}]\x1b[0m\r\n`)
+        reprintAgentPrompt()
+        return
+      }
+    }
+    const target = await useAppStore.getState().rollbackAgentTask(fresh.id, steps)
+    if (isDisposed() || generation !== taskRequestSeq) return
+    if (!target) {
+      writeLocal(`\r\n\x1b[31m[${t('terminalAgentRollbackFailed')}]\x1b[0m\r\n`)
+      reprintAgentPrompt()
+      return
+    }
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
+    fusionCleanup?.()
+    fusionCleanup = null
+    pendingAlias = null
+    fusionLevel = null
+    fusionRunId = null
+    handoffContext = ''
+    activeTask = target
+    followUpTask = target
+    followUpReady = true
+    agentModeRef.current = true
+    atRouter?.reset()
+    writeLocal(
+      `\r\n\x1b[32m[${t('terminalAgentRolledBack', { turns: String(steps) })}]\x1b[0m\r\n`
+    )
+    printFollowUpPrompt(target, false)
   }
 
   const agentCommands = createTerminalAgentCommands({
@@ -1120,6 +1396,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     clearHandoffContext: () => {
       handoffContext = ''
     },
+    isFollowUpReady: () => followUpReady,
     setFollowUpReady: (value) => {
       followUpReady = value
     },
@@ -1131,6 +1408,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     printFusionPrompt,
     reprintAgentPrompt,
     startTask,
+    startTaskAt,
+    openAliasPrompt,
+    pauseActiveTask,
+    resumePausedTask,
+    cancelActiveTask,
+    rollbackActiveTask,
     exitFollowUp,
     findPendingPermissionTask,
     runFusion,
@@ -1149,6 +1432,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       (useAppStore.getState().config?.agentExtensions ?? [])
         .filter((ext) => ext.enabled)
         .map((ext) => ext.alias),
+    getKnownAliases: () =>
+      (useAppStore.getState().config?.agentExtensions ?? []).map((ext) => ext.alias),
     writePty,
     echoLocal: writeLocal,
     getCursorPosition: () => ({
@@ -1156,18 +1441,21 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       y: term.buffer.active.cursorY
     }),
     isFollowUpReady: () => followUpReady,
+    isAgentMode: () => agentModeRef.current,
+    isPassthrough,
     onFollowUp: agentCommands.handleFollowUpLine,
     onFollowUpCancel: () => {
       if (pendingAlias) {
         handoffContext = ''
         printAliasPrompt(pendingAlias, false)
-      } else if (followUpTask) {
+      } else if (followUpReady && followUpTask) {
         printFollowUpPrompt(followUpTask, false)
-      } else if (fusionLevel) {
-        printFusionPrompt(fusionLevel)
+      } else if (fusionLevel && followUpReady) {
+        printFusionPrompt(fusionLevel, fusionRunId)
       }
     },
     isSlashCommand: agentCommands.isSlashCommand,
+    isSlashPrefix: agentCommands.isSlashPrefix,
     onSlashCommand: agentCommands.handleShellSlashCommand,
     onDispatch: (alias, prompt) => {
       startTask(alias, prompt, false)
@@ -1217,8 +1505,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       files: fresh.map((item) => attachmentFromPath(item).name || item).join(', ')
     })
     const idle = atRouter?.isLineIdle() ?? true
-    const inAgent = Boolean(pendingAlias || followUpTask || fusionLevel)
-    if (inAgent && idle) {
+    const inAgent = Boolean(pendingAlias || followUpTask || fusionLevel || agentModeRef.current)
+    const canPromptNow = Boolean(
+      pendingAlias || (followUpReady && (followUpTask || fusionLevel))
+    )
+    if (inAgent && idle && canPromptNow) {
       writeLocal(`\r\n\x1b[32m[${message}]\x1b[0m\r\n`)
       writeLocal(`\x1b[2m[${t('terminalMediaReady')}]\x1b[0m\r\n`)
       reprintAgentPrompt()
@@ -1291,9 +1582,67 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   }
 
+  const recoverDisplay = (action: 'refresh' | 'reset') => {
+    if (action === 'reset') {
+      atRouter?.reset()
+      if (agentModeRef.current) {
+        if (pendingAlias) printAliasPrompt(pendingAlias, false)
+        else if (followUpReady && followUpTask) printFollowUpPrompt(followUpTask, false)
+        else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
+      }
+    }
+  }
+
+  const runCommand = (raw: string) => {
+    if (isDisposed()) return
+    const command = raw.trim()
+    if (!command) return
+    const hadContent = atRouter?.clearLine() ?? false
+    if (hadContent) writeLocal('\r\n')
+    atRouter?.reset()
+    writeLocal(`\r\n\x1b[36m› ${command}\x1b[0m\r\n`)
+    if (agentModeRef.current || followUpReady) {
+      agentCommands.handleFollowUpLine(command)
+    } else if (command === '/exit' || command === '/shell') {
+      writeLocal(`\r\n\x1b[2m[${t('terminalAgentFollowUpExit')}]\x1b[0m\r\n`)
+      writePty('\r')
+    } else if (agentCommands.isSlashCommand(command)) {
+      agentCommands.handleShellSlashCommand(command)
+    } else {
+      writeLocal(`\r\n\x1b[2m[${t('terminalQuickCommandAgentOnly')}]\x1b[0m\r\n`)
+      writePty('\r')
+    }
+  }
+
+  const runShellCommand = (raw: string) => {
+    if (isDisposed()) return
+    const command = raw.trim()
+    if (!command) return
+    if (
+      agentModeRef.current ||
+      followUpReady ||
+      pendingAlias ||
+      fusionLevel ||
+      activeTask ||
+      followUpTask
+    ) {
+      exitFollowUp()
+    } else {
+      const hadContent = atRouter?.clearLine() ?? false
+      if (hadContent) writeLocal('\r\n')
+      atRouter?.reset()
+    }
+    writeLocal(`\r\n\x1b[36m$ ${command}\x1b[0m\r\n`)
+    writePty(`${command}\r`)
+  }
+
   const dispose = () => {
+    taskRequestSeq += 1
+    taskStreamCleanup?.()
+    taskStreamCleanup = null
     fusionCleanup?.()
     fusionCleanup = null
+    atRouter?.reset()
   }
 
   return {
@@ -1302,6 +1651,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     mediaActions,
     pasteFromClipboard,
     isPasteBusy: () => pasteBusy,
+    recoverDisplay,
+    runCommand,
+    runShellCommand,
     dispose
   }
 }

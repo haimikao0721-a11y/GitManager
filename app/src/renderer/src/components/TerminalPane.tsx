@@ -24,6 +24,18 @@ import '@xterm/xterm/css/xterm.css'
 
 export const TERMINAL_RECOVER_EVENT = 'gitmgr:terminal-recover'
 export const TERMINAL_CLIPBOARD_EVENT = 'gitmgr:terminal-clipboard'
+export const TERMINAL_COMMAND_EVENT = 'gitmgr:terminal-command'
+export const TERMINAL_SHELL_COMMAND_EVENT = 'gitmgr:terminal-shell-command'
+
+export interface TerminalCommandDetail {
+  repoPath?: string
+  tabId?: string
+  command: string
+}
+
+const MAX_PENDING_OUTPUT = 1024 * 1024
+const OUTPUT_FLUSH_MS = 8
+const OUTPUT_FLUSH_THRESHOLD = 256 * 1024
 
 export interface TerminalRecoverDetail {
   repoPath?: string
@@ -66,12 +78,14 @@ export function TerminalPane({
   tab,
   visible,
   active,
+  focused,
   rect,
   onActivate
 }: {
   tab: TerminalTab
   visible: boolean
   active: boolean
+  focused: boolean
   rect?: TerminalLayoutRect
   onActivate?: () => void
 }) {
@@ -102,10 +116,11 @@ export function TerminalPane({
   const searchRef = useRef<SearchAddon | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const visibleRef = useRef(visible && active)
-  const activeRef = useRef(active)
-  const runningRef = useRef(tab.running)
+  const activeRef = useRef(active && visible && focused)
   const openedRef = useRef(false)
   const pendingOutputRef = useRef<string[]>([])
+  const foregroundBusyRef = useRef(false)
+  const foregroundPollRef = useRef<(() => void) | null>(null)
   const desiredOptionsRef = useRef<AppliedTerminalOptions>({
     fontFamily: appearance.fontFamily,
     fontSize: appearance.fontSize,
@@ -115,13 +130,11 @@ export function TerminalPane({
     theme: xtermTheme
   })
   const appliedOptionsRef = useRef(desiredOptionsRef.current)
-  const lastPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
-  const resizeTimerRef = useRef<number>(0)
   const fontEpochRef = useRef<number>(0)
   const ensureOpenedRef = useRef<(() => void) | null>(null)
+  const repaintRef = useRef<(() => void) | null>(null)
   const errorShownRef = useRef(false)
   const agentModeRef = useRef(false)
-  const pendingPtySizeRef = useRef<{ cols: number; rows: number } | null>(null)
 
   desiredOptionsRef.current = {
     fontFamily: appearance.fontFamily,
@@ -131,12 +144,8 @@ export function TerminalPane({
     scrollback: appearance.scrollback,
     theme: xtermTheme
   }
-  activeRef.current = active
-  runningRef.current = tab.running
-
-  useEffect(() => {
-    visibleRef.current = visible && active
-  }, [active, visible])
+  visibleRef.current = visible && active
+  activeRef.current = active && visible && focused
 
   useEffect(() => {
     const handler = (event: Event) => {
@@ -148,6 +157,63 @@ export function TerminalPane({
     window.addEventListener(TERMINAL_A11Y_EVENT, handler)
     return () => window.removeEventListener(TERMINAL_A11Y_EVENT, handler)
   }, [])
+
+  // Track whether the shell has a foreground child process. This disables
+  // local @alias / slash interception while a nested CLI or TUI owns input.
+  useEffect(() => {
+    if (!visible || !active) return
+    let cancelled = false
+    let timer = 0
+    let inFlight = false
+    let queued = false
+    let lastPollAt = 0
+    const poll = async () => {
+      if (cancelled) return
+      if (inFlight) {
+        queued = true
+        return
+      }
+      inFlight = true
+      lastPollAt = Date.now()
+      try {
+        const list = await window.api.terminal.list()
+        if (!cancelled) {
+          const info = list.find((item) => item.id === tab.id)
+          foregroundBusyRef.current = Boolean(info?.busy) && info?.running !== false
+        }
+      } catch {
+        // Keep the last known state; core may be restarting.
+      } finally {
+        inFlight = false
+        if (!cancelled) {
+          const delay = queued ? 0 : 450
+          queued = false
+          timer = window.setTimeout(() => void poll(), delay)
+        }
+      }
+    }
+    const trigger = () => {
+      if (cancelled) return
+      if (inFlight) {
+        queued = true
+        return
+      }
+      const wait = Math.max(0, 150 - (Date.now() - lastPollAt))
+      if (wait === 0) {
+        void poll()
+      } else {
+        window.clearTimeout(timer)
+        timer = window.setTimeout(() => void poll(), wait)
+      }
+    }
+    foregroundPollRef.current = trigger
+    void poll()
+    return () => {
+      cancelled = true
+      foregroundPollRef.current = null
+      window.clearTimeout(timer)
+    }
+  }, [active, tab.id, visible])
 
   useEffect(() => {
     const container = containerRef.current
@@ -200,46 +266,115 @@ export function TerminalPane({
     fitRef.current = fit
     openedRef.current = false
     appliedOptionsRef.current = initial
-    lastPtySizeRef.current = null
+    pendingOutputRef.current = []
 
+    let disposed = false
     let lastPtyOutputAt = 0
+    let lastSentPtySize: { cols: number; rows: number } | null = null
+    let desiredPtySize: { cols: number; rows: number } | null = null
+    let pendingResizeSince = 0
+    let resizeTimer = 0
+    let repaintBusy = false
+    let repaintRaf = 0
+    const repaintTimers = new Set<number>()
+
+    const sendPtyResizeNow = (force: boolean): Promise<void> => {
+      resizeTimer = 0
+      const desired = desiredPtySize
+      if (!desired) return Promise.resolve()
+      if (
+        lastSentPtySize &&
+        lastSentPtySize.cols === desired.cols &&
+        lastSentPtySize.rows === desired.rows
+      ) {
+        desiredPtySize = null
+        pendingResizeSince = 0
+        return Promise.resolve()
+      }
+      // While an agent owns the screen, PTY output is discarded when it
+      // arrives, so keeping the shell's ConPTY size in sync is safe and
+      // avoids a deferred resize replaying stale shell rows over the
+      // transcript after /exit. The handoff to the shell also clears the
+      // screen after any pending resize completes.
+      const now = Date.now()
+      const modes = term.modes
+      const fullscreenApp =
+        term.buffer.active.type === 'alternate' ||
+        (modes && modes.mouseTrackingMode && modes.mouseTrackingMode !== 'none')
+      const deferForOutput =
+        !force &&
+        !fullscreenApp &&
+        now - lastPtyOutputAt < 800 &&
+        now - pendingResizeSince < 2000
+      if (deferForOutput) {
+        resizeTimer = window.setTimeout(() => {
+          void sendPtyResizeNow(false)
+        }, 200)
+        return Promise.resolve()
+      }
+      const target = desired
+      desiredPtySize = null
+      pendingResizeSince = 0
+      lastSentPtySize = { cols: target.cols, rows: target.rows }
+      return window.api.terminal.resize(tab.id, target.cols, target.rows).catch(() => {})
+    }
+
     const schedulePtyResize = (cols: number, rows: number, immediate = false) => {
-      const prev = lastPtySizeRef.current
-      if (prev && prev.cols === cols && prev.rows === rows) return
-      window.clearTimeout(resizeTimerRef.current)
-      const send = () => {
-        if (agentModeRef.current || Date.now() - lastPtyOutputAt < 800) {
-          // PowerShell reprints its whole viewport on any ConPTY resize and
-          // covers the live screen with its old buffer. Hold a real size
-          // change until the agent releases the screen and the shell is quiet.
-          pendingPtySizeRef.current = { cols, rows }
-          if (!agentModeRef.current) {
-            resizeTimerRef.current = window.setTimeout(() => {
-              const pending = pendingPtySizeRef.current
-              if (!pending) return
-              schedulePtyResize(pending.cols, pending.rows, true)
-            }, 800)
-          }
-          return
-        }
-        const latest = lastPtySizeRef.current
-        if (latest && latest.cols === cols && latest.rows === rows) return
-        pendingPtySizeRef.current = null
-        lastPtySizeRef.current = { cols, rows }
-        void window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
+      if (
+        lastSentPtySize &&
+        lastSentPtySize.cols === cols &&
+        lastSentPtySize.rows === rows &&
+        !desiredPtySize
+      ) {
+        return
+      }
+      if (!desiredPtySize || desiredPtySize.cols !== cols || desiredPtySize.rows !== rows) {
+        desiredPtySize = { cols, rows }
+        pendingResizeSince = Date.now()
+      }
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer)
+        resizeTimer = 0
       }
       if (immediate) {
-        send()
+        void sendPtyResizeNow(true)
       } else {
-        resizeTimerRef.current = window.setTimeout(send, 60)
+        resizeTimer = window.setTimeout(() => {
+          void sendPtyResizeNow(false)
+        }, 60)
       }
     }
 
-    const flushPendingPtyResize = () => {
-      const pending = pendingPtySizeRef.current
-      pendingPtySizeRef.current = null
-      if (!pending || agentModeRef.current) return
-      schedulePtyResize(pending.cols, pending.rows, true)
+    const flushPendingPtyResize = (): Promise<void> => {
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer)
+        resizeTimer = 0
+      }
+      if (!desiredPtySize) return Promise.resolve()
+      return sendPtyResizeNow(true)
+    }
+
+    const forcePtyRepaint = async () => {
+      if (agentModeRef.current || repaintBusy || !openedRef.current) return
+      const cols = term.cols
+      const rows = term.rows
+      if (cols < 2 || rows < 1) return
+      repaintBusy = true
+      if (resizeTimer) {
+        window.clearTimeout(resizeTimer)
+        resizeTimer = 0
+      }
+      const tempRows = rows > 2 ? rows - 1 : rows + 1
+      try {
+        desiredPtySize = null
+        pendingResizeSince = 0
+        lastSentPtySize = { cols, rows: tempRows }
+        await window.api.terminal.resize(tab.id, cols, tempRows).catch(() => {})
+        lastSentPtySize = { cols, rows }
+        await window.api.terminal.resize(tab.id, cols, rows).catch(() => {})
+      } finally {
+        repaintBusy = false
+      }
     }
 
     // Register resize forwarding before the first fit. Otherwise the PTY keeps
@@ -268,24 +403,48 @@ export function TerminalPane({
           term.refresh(0, Math.max(0, term.rows - 1))
           return
         }
-        const cellH = Math.max(8, container.clientHeight / Math.max(1, term.rows))
-        const cellW = Math.max(4, container.clientWidth / Math.max(1, term.cols))
-        // Compare against the last size we actually applied, so a slow drag
-        // still accumulates. A single one-row or scrollbar jump does not.
-        if (dh < cellH * 2 && dw < cellW * 3) return
       }
-      lastFitBox = { width: box.width, height: box.height }
       try {
         const buffer = term.buffer.active
         const wasAtBottom = buffer.viewportY >= buffer.baseY
         fit.fit()
         if (wasAtBottom) term.scrollToBottom()
+        lastFitBox = { width: box.width, height: box.height }
         term.refresh(0, Math.max(0, term.rows - 1))
         schedulePtyResize(term.cols, term.rows, immediatePty)
       } catch {
         // The element can be between layout passes while a tab is switching.
       }
     }
+
+    const scheduleHardRepaint = () => {
+      if (disposed || !openedRef.current) return
+      const paint = () => {
+        if (disposed || !openedRef.current || !isContainerRenderable()) return
+        try {
+          term.clearTextureAtlas()
+          term.refresh(0, Math.max(0, term.rows - 1))
+        } catch {
+          // The pane may be between layout passes during tab switches.
+        }
+      }
+      // Rebuild the visible rows immediately, then again on the next frame
+      // and after the compositor settles. xterm batches refresh() via rAF and
+      // WebView2 can otherwise keep a stale paint tile when a pane switches
+      // from display:none or its background/opacity changes.
+      paint()
+      if (repaintRaf) window.cancelAnimationFrame(repaintRaf)
+      repaintRaf = window.requestAnimationFrame(() => {
+        repaintRaf = 0
+        paint()
+        const timer = window.setTimeout(() => {
+          repaintTimers.delete(timer)
+          paint()
+        }, 80)
+        repaintTimers.add(timer)
+      })
+    }
+    repaintRef.current = scheduleHardRepaint
 
     const syncOptionsAndFit = () => {
       if (!openedRef.current || !isContainerRenderable()) return
@@ -329,6 +488,58 @@ export function TerminalPane({
       }
     }
 
+    let pendingOutputBytes = 0
+    const bufferPendingOutput = (data: string) => {
+      if (!data) return
+      pendingOutputRef.current.push(data)
+      pendingOutputBytes += data.length
+      if (pendingOutputBytes > MAX_PENDING_OUTPUT) {
+        const joined = pendingOutputRef.current.join('').slice(-MAX_PENDING_OUTPUT)
+        pendingOutputRef.current = [joined]
+        pendingOutputBytes = joined.length
+      }
+    }
+
+    const flushPendingOutput = () => {
+      if (pendingOutputRef.current.length === 0) return
+      const buffered = pendingOutputRef.current.join('')
+      pendingOutputRef.current = []
+      pendingOutputBytes = 0
+      if (buffered) term.write(buffered)
+    }
+
+    let outputQueue = ''
+    let outputTimer = 0
+    const flushOutputQueue = () => {
+      if (outputTimer) {
+        window.clearTimeout(outputTimer)
+        outputTimer = 0
+      }
+      const data = outputQueue
+      outputQueue = ''
+      if (!data || disposed) return
+      if (agentModeRef.current) return
+      if (!openedRef.current) {
+        bufferPendingOutput(data)
+        return
+      }
+      term.write(data)
+    }
+
+    const enqueueOutput = (data: string) => {
+      if (!data || disposed) return
+      outputQueue += data
+      if (!openedRef.current) {
+        flushOutputQueue()
+        return
+      }
+      if (outputQueue.length >= OUTPUT_FLUSH_THRESHOLD) {
+        flushOutputQueue()
+        return
+      }
+      if (!outputTimer) outputTimer = window.setTimeout(flushOutputQueue, OUTPUT_FLUSH_MS)
+    }
+
     const ensureOpened = () => {
       if (openedRef.current) {
         syncOptionsAndFit()
@@ -349,34 +560,12 @@ export function TerminalPane({
       }
       term.open(container)
       openedRef.current = true
-      if (pendingOutputRef.current.length > 0) {
-        const buffered = pendingOutputRef.current.join('')
-        pendingOutputRef.current = []
-        if (buffered) term.write(buffered)
-      }
+      flushPendingOutput()
+      flushOutputQueue()
       fitNow(true, true)
-      term.focus()
-    }
-    ensureOpenedRef.current = ensureOpened
-
-    const recoverTerminal = (action: 'refresh' | 'reset') => {
-      if (!isContainerRenderable()) return
-      if (!openedRef.current) {
-        ensureOpened()
-        return
-      }
-      if (action === 'reset') {
-        term.reset()
-      }
-      const next = desiredOptionsRef.current
-      forceRecalculateMetrics(term, next)
-      appliedOptionsRef.current = next
-      // Repaint from xterm's own buffer. A ConPTY size pulse would make
-      // PowerShell reprint its old screen over the current output.
-      fitNow(true, true)
-      term.refresh(0, Math.max(0, term.rows - 1))
       if (activeRef.current) term.focus()
     }
+    ensureOpenedRef.current = ensureOpened
 
     let ptyQueue = ''
     let ptyFlushScheduled = false
@@ -404,16 +593,19 @@ export function TerminalPane({
     }
 
     const writeLocal = (data: string) => {
+      if (!data || disposed) return
+      // Flush queued PTY output first so locally echoed text never jumps
+      // ahead of earlier shell output (unless the agent owns the screen, in
+      // which case queued PTY bytes are stale repaint noise and get dropped).
+      if (outputQueue) flushOutputQueue()
       if (openedRef.current) {
         term.write(data)
         term.scrollToBottom()
       } else {
-        pendingOutputRef.current.push(data)
+        bufferPendingOutput(data)
       }
     }
 
-    const rendererCleanups: Array<() => void> = []
-    let disposed = false
     const agentRuntime = createTerminalAgentRuntime({
       tab,
       term,
@@ -425,12 +617,47 @@ export function TerminalPane({
       agentModeRef,
       activeRef,
       isDisposed: () => disposed,
+      isPassthrough: () => {
+        if (term.buffer.active.type === 'alternate') return true
+        const modes = term.modes
+        if (modes && modes.mouseTrackingMode && modes.mouseTrackingMode !== 'none') return true
+        return foregroundBusyRef.current
+      },
       setStagedMedia,
-      setMediaTarget,
-      addRendererCleanup: (cleanup) => rendererCleanups.push(cleanup)
+      setMediaTarget
     })
     mediaActionsRef.current = agentRuntime.mediaActions
+
+    const recoverTerminal = (action: 'refresh' | 'reset') => {
+      if (!isContainerRenderable()) return
+      if (!openedRef.current) {
+        ensureOpened()
+        return
+      }
+      if (action === 'reset') {
+        term.reset()
+        agentRuntime.recoverDisplay('reset')
+      }
+      const next = desiredOptionsRef.current
+      forceRecalculateMetrics(term, next)
+      appliedOptionsRef.current = next
+      lastFitBox = null
+      // Repaint from xterm's own buffer first.
+      fitNow(true, true)
+      scheduleHardRepaint()
+      // Ask the PTY / nested program to redraw as a real resize pulse. In
+      // agent mode that would overwrite the transcript, so skip it there and
+      // let the local prompt be reprinted instead.
+      if (!agentModeRef.current) {
+        void forcePtyRepaint().then(() => scheduleHardRepaint())
+      } else if (action === 'refresh') {
+        agentRuntime.recoverDisplay('refresh')
+      }
+      if (activeRef.current) term.focus()
+    }
+
     const dataDisposable = term.onData((data) => {
+      if (disposed) return
       // Focus reporting (DECSET 1004) makes xterm emit ESC[I / ESC[O.
       // Those are terminal control events, not user input; forwarding them
       // leaves a literal "[I" at the PowerShell prompt on every focus.
@@ -441,36 +668,48 @@ export function TerminalPane({
         agentRuntime.router.handleChunk(input)
       }
     })
+
+    let streamEnded = false
+    const finishStream = (error?: Error) => {
+      if (streamEnded || disposed) return
+      streamEnded = true
+      if (outputTimer) {
+        window.clearTimeout(outputTimer)
+        outputTimer = 0
+      }
+      if (error) {
+        if (!errorShownRef.current) {
+          errorShownRef.current = true
+          toast('error', t('terminalStreamError'), error.message)
+        }
+      } else {
+        flushOutputQueue()
+        const ended = `\r\n\x1b[2m[${t('terminalExited')}]\x1b[0m\r\n`
+        if (!openedRef.current) bufferPendingOutput(ended)
+        else term.write(ended)
+      }
+      markTerminalExited(tab.id)
+      agentRuntime.router.reset()
+    }
+
     const cancelStream = window.api.terminal.stream(tab.id, {
       onData: (chunk) => {
+        if (disposed) return
         lastPtyOutputAt = Date.now()
+        // A foreground child exiting emits the shell prompt; refresh busy
+        // state right away so the next fast @alias / slash line is not sent
+        // to the shell during the polling interval.
+        if (foregroundBusyRef.current) foregroundPollRef.current?.()
         if (agentModeRef.current) {
           // The shell is idle while an agent owns the screen. Bytes that
           // arrive here are a delayed ConPTY repaint, not command output.
+          outputQueue = ''
           return
         }
-        if (!openedRef.current) {
-          pendingOutputRef.current.push(chunk)
-          if (pendingOutputRef.current.length > 512) {
-            pendingOutputRef.current = [pendingOutputRef.current.join('').slice(-1024 * 1024)]
-          }
-          return
-        }
-        term.write(chunk)
+        enqueueOutput(chunk)
       },
-      onEnd: () => {
-        const ended = `\r\n\x1b[2m[${t('terminalExited')}]\x1b[0m\r\n`
-        if (!openedRef.current) pendingOutputRef.current.push(ended)
-        else term.write(ended)
-        markTerminalExited(tab.id)
-        agentRuntime.router.reset()
-      },
-      onError: (error) => {
-        if (errorShownRef.current) return
-        errorShownRef.current = true
-        toast('error', t('terminalStreamError'), error.message)
-        markTerminalExited(tab.id)
-      }
+      onEnd: () => finishStream(),
+      onError: (error) => finishStream(error)
     })
 
     const copySelection = async (notify = false) => {
@@ -523,7 +762,7 @@ export function TerminalPane({
     })
     const refreshOnFocus = () => {
       if (openedRef.current && isContainerRenderable()) {
-        term.refresh(0, Math.max(0, term.rows - 1))
+        scheduleHardRepaint()
       }
     }
     const refreshWhenVisible = () => {
@@ -534,6 +773,7 @@ export function TerminalPane({
     const handleWindowResize = () => {
       if (openedRef.current && isContainerRenderable()) {
         fitNow()
+        scheduleHardRepaint()
       }
     }
     const handleRecoverEvent = (event: Event) => {
@@ -551,28 +791,53 @@ export function TerminalPane({
       if (detail.action === 'copy') void copySelection(detail.notify ?? true)
       else void agentRuntime.pasteFromClipboard()
     }
+    const handleCommandEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalCommandDetail>).detail
+      if (!detail?.command) return
+      if (detail.tabId && detail.tabId !== tab.id) return
+      if (detail.repoPath && detail.repoPath !== tab.repoPath) return
+      agentRuntime.runCommand(detail.command)
+      if (activeRef.current) term.focus()
+    }
+    const handleShellCommandEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalCommandDetail>).detail
+      if (!detail?.command) return
+      if (detail.tabId && detail.tabId !== tab.id) return
+      if (detail.repoPath && detail.repoPath !== tab.repoPath) return
+      agentRuntime.runShellCommand(detail.command)
+      if (activeRef.current) term.focus()
+    }
     window.addEventListener('focus', refreshOnFocus)
     window.addEventListener('resize', handleWindowResize)
     window.addEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
     window.addEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
+    window.addEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
+    window.addEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
+      disposed = true
       fontEpochRef.current += 1
-      window.clearTimeout(resizeTimerRef.current)
+      if (resizeTimer) window.clearTimeout(resizeTimer)
+      if (outputTimer) window.clearTimeout(outputTimer)
+      if (repaintRaf) window.cancelAnimationFrame(repaintRaf)
+      for (const timer of repaintTimers) window.clearTimeout(timer)
+      repaintTimers.clear()
+      repaintRef.current = null
+      outputQueue = ''
       window.removeEventListener('focus', refreshOnFocus)
       window.removeEventListener('resize', handleWindowResize)
       window.removeEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
       window.removeEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
+      window.removeEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
+      window.removeEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       detachClipboard()
       detachFileDrop()
       mediaActionsRef.current = null
       setStagedMedia([])
       setMediaTarget('shell')
-      disposed = true
       agentRuntime.dispose()
-      rendererCleanups.forEach((cleanup) => cleanup())
       window.cancelAnimationFrame(frame)
       cancelStream()
       observer.disconnect()
@@ -583,6 +848,7 @@ export function TerminalPane({
       openedRef.current = false
       terminalRef.current = null
       fitRef.current = null
+      pendingOutputRef.current = []
     }
     // The terminal instance belongs to one session id for its lifetime.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -591,25 +857,21 @@ export function TerminalPane({
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       ensureOpenedRef.current?.()
+      repaintRef.current?.()
     })
     return () => window.cancelAnimationFrame(frame)
   }, [appearance, xtermTheme])
 
   useEffect(() => {
-    visibleRef.current = visible && active
     if (!visible || !active) return
     const frame = window.requestAnimationFrame(() => {
       ensureOpenedRef.current?.()
-      if (openedRef.current) {
-        const term = terminalRef.current
-        if (term) {
-          term.refresh(0, Math.max(0, term.rows - 1))
-          term.focus()
-        }
-      }
+      repaintRef.current?.()
+      if (!focused) return
+      terminalRef.current?.focus()
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [active, visible])
+  }, [active, focused, visible])
 
   return (
     <div

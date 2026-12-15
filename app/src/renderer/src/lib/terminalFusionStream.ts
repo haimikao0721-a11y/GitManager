@@ -37,6 +37,7 @@ export function attachTerminalFusionStream(
   const taskStates = new Map<string, string>()
   let lastRoundCount = 0
   let lastStatus = ''
+  let lastRun: AgentCoordinatorRun | null = null
   let finished = false
   let unsubscribe: (() => void) | null = null
 
@@ -84,6 +85,8 @@ export function attachTerminalFusionStream(
 
   const handle = (run: AgentCoordinatorRun) => {
     if (finished || run.id !== runId) return
+    if (run === lastRun) return
+    lastRun = run
 
     for (const round of run.rounds) {
       if (round.index > lastRoundCount) {

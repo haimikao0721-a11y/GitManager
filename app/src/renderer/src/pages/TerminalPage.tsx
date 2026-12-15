@@ -5,7 +5,6 @@ import {
   ClipboardPaste,
   Columns2,
   ExternalLink,
-  GripVertical,
   Maximize2,
   Minimize2,
   Plus,
@@ -21,12 +20,15 @@ import { useI18n } from '@/lib/i18n'
 import { RepoBar } from '@/components/RepoBar'
 import {
   TERMINAL_CLIPBOARD_EVENT,
+  TERMINAL_COMMAND_EVENT,
   TERMINAL_RECOVER_EVENT,
   TerminalPane,
   type TerminalClipboardDetail,
+  type TerminalCommandDetail,
   type TerminalRecoverDetail
 } from '@/components/TerminalPane'
-import { Badge, Button, EmptyState, Select, Spinner, Tooltip } from '@/components/ui'
+import { TerminalStatusBar } from '@/components/TerminalStatusBar'
+import { Badge, Button, EmptyState, Select, Tooltip } from '@/components/ui'
 import { backgroundMediaUrl, resolveOpaqueTerminalChrome } from '@/lib/appearance'
 import { TerminalTabBar } from '@/components/TerminalTabBar'
 import {
@@ -138,7 +140,6 @@ export function TerminalPage({ active }: { active: boolean }) {
   const dragHoverRef = useRef<{ tabId: string; zone: TerminalDropZone } | null>(null)
   const dragClickGuardRef = useRef(0)
   const autoCreatedRepos = useRef<Set<string>>(new Set())
-  const cleanupDone = useRef(false)
   const layoutRef = useRef<HTMLDivElement | null>(null)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
   const [chromeRevealed, setChromeRevealed] = useState(false)
@@ -199,26 +200,13 @@ export function TerminalPage({ active }: { active: boolean }) {
     (unassignedTabs.length > 0 || repoTabs.length < limit)
 
   useEffect(() => {
-    if (terminalRestorePending || cleanupDone.current) return
-    cleanupDone.current = true
-    void window.api.terminal
-      .list()
-      .then((terminals) => {
-        const activeIds = new Set(useAppStore.getState().terminalTabs.map((item) => item.id))
-        const orphaned = terminals.filter((terminal) => !activeIds.has(terminal.id))
-        return Promise.allSettled(
-          orphaned.map((terminal) => window.api.terminal.close(terminal.id))
-        )
-      })
-      .catch(() => {})
-  }, [terminalRestorePending])
-
-  useEffect(() => {
     if (terminalRestorePending || !active || !repo) return
     if (repoTabs.length > 0) return
     if (autoCreatedRepos.current.has(repo.path)) return
     autoCreatedRepos.current.add(repo.path)
-    void createTerminal(repo.path, 100, 30, shell)
+    void createTerminal(repo.path, 100, 30, shell).then((created) => {
+      if (!created) autoCreatedRepos.current.delete(repo.path)
+    })
   }, [active, createTerminal, repo, repoTabs.length, shell, terminalRestorePending])
 
   useEffect(() => {
@@ -241,6 +229,19 @@ export function TerminalPage({ active }: { active: boolean }) {
   useEffect(() => {
     if (!workspacePath || !activeTab) return
     updateTerminalLayout(workspacePath, (current) => current ?? terminalLeaf(activeTab.id))
+  }, [activeTab?.id, layout, updateTerminalLayout, workspacePath])
+
+  useEffect(() => {
+    if (!workspacePath || !layout || !activeTab) return
+    if (terminalLayoutContains(layout, activeTab.id)) return
+    updateTerminalLayout(workspacePath, (current) => {
+      if (!current || terminalLayoutContains(current, activeTab.id)) return current
+      const leaves = collectTerminalLeafIds(current)
+      const target = leaves[0]
+      if (!target) return terminalLeaf(activeTab.id)
+      const replaced = replaceTerminalLeaf(current, target, activeTab.id)
+      return replaced === current ? current : replaced
+    })
   }, [activeTab?.id, layout, updateTerminalLayout, workspacePath])
 
   useEffect(() => {
@@ -269,6 +270,10 @@ export function TerminalPage({ active }: { active: boolean }) {
     if (!active) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && terminalFullscreen) {
+        // Escape belongs to the terminal program (vim, less, nested CLIs).
+        // Only handle it when focus is outside the xterm surface.
+        const target = event.target
+        if (target instanceof Element && target.closest('.xterm')) return
         event.preventDefault()
         event.stopPropagation()
         toggleTerminalFullscreen()
@@ -310,8 +315,11 @@ export function TerminalPage({ active }: { active: boolean }) {
     if (!createdId) return
     setLayout((current) => {
       if (!current) return terminalLeaf(createdId)
-      const replaced = replaceTerminalLeaf(current, focused, createdId)
-      return replaced === current ? terminalLeaf(createdId) : replaced
+      const leaves = collectTerminalLeafIds(current)
+      const target = leaves.includes(focused) ? focused : leaves[0]
+      if (!target) return terminalLeaf(createdId)
+      const replaced = replaceTerminalLeaf(current, target, createdId)
+      return replaced === current ? current : replaced
     })
   }
 
@@ -320,10 +328,13 @@ export function TerminalPage({ active }: { active: boolean }) {
     setLayout((current) => {
       if (!current) return terminalLeaf(id)
       if (terminalLayoutContains(current, id)) return current
-      const focused = activeTab?.id
+      const state = useAppStore.getState()
+      const activeId = state.terminalActiveByRepo[workspacePath]
+      const leaves = collectTerminalLeafIds(current)
+      const focused = activeId && leaves.includes(activeId) ? activeId : leaves[0]
       if (!focused) return terminalLeaf(id)
       const replaced = replaceTerminalLeaf(current, focused, id)
-      return replaced === current ? terminalLeaf(id) : replaced
+      return replaced === current ? current : replaced
     })
     setActiveTerminal(workspacePath, id)
   }
@@ -341,23 +352,19 @@ export function TerminalPage({ active }: { active: boolean }) {
     }
     const splitId = nextTerminalSplitId()
     setLayout((current) => {
-      const base =
-        current && terminalLayoutContains(current, targetId) ? current : terminalLeaf(targetId)
-      return splitTerminalLeaf(base, targetId, newTabId!, direction, splitId)
+      if (current && terminalLayoutContains(current, targetId)) {
+        return splitTerminalLeaf(current, targetId, newTabId!, direction, splitId)
+      }
+      const base = current && collectTerminalLeafIds(current).length > 0 ? current : terminalLeaf(targetId)
+      const target = collectTerminalLeafIds(base)[0] ?? targetId
+      return splitTerminalLeaf(base, target, newTabId!, direction, splitId)
     })
     if (available) setActiveTerminal(workspacePath, newTabId)
   }
 
   const closeTerminalTab = async (id: string) => {
     if (!workspacePath) return
-    const nextLayout = layout ? removeTerminalLeaf(layout, id) : null
-    setLayout(() => nextLayout)
     await closeTerminal(id)
-    const remaining = nextLayout ? collectTerminalLeafIds(nextLayout) : []
-    if (remaining.length > 0) {
-      const nextActive = remaining.includes(activeTab?.id ?? '') ? activeTab!.id : remaining[0]
-      setActiveTerminal(workspacePath, nextActive)
-    }
   }
 
   const requestClipboard = (action: 'copy' | 'paste') => {
@@ -525,7 +532,7 @@ export function TerminalPage({ active }: { active: boolean }) {
         event.stopPropagation()
         const index = repoTabs.findIndex((tab) => tab.id === activeTab?.id)
         const nextIndex = (index + (event.shiftKey ? -1 : 1) + repoTabs.length) % repoTabs.length
-        setActiveTerminal(workspacePath, repoTabs[nextIndex].id)
+        activateTerminal(repoTabs[nextIndex].id)
         return
       }
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'd') {
@@ -542,7 +549,6 @@ export function TerminalPage({ active }: { active: boolean }) {
     closeTerminalTab,
     newTerminal,
     repoTabs,
-    setActiveTerminal,
     splitTerminal,
     workspacePath
   ])
@@ -712,7 +718,11 @@ export function TerminalPage({ active }: { active: boolean }) {
               onClick={() => {
                 window.dispatchEvent(
                   new CustomEvent<TerminalRecoverDetail>(TERMINAL_RECOVER_EVENT, {
-                    detail: { repoPath: workspacePath, action: 'refresh' }
+                    detail: {
+                      repoPath: workspacePath,
+                      tabId: activeTab?.id,
+                      action: 'refresh'
+                    }
                   })
                 )
                 toast('info', t('terminalRefreshedTitle'), t('terminalRefreshedDesc'))
@@ -857,6 +867,7 @@ export function TerminalPage({ active }: { active: boolean }) {
               tab={tab}
               active={active}
               visible={visible}
+              focused={activeTab?.id === tab.id}
               rect={placement?.rect}
               onActivate={() => {
                 if (tab.repoPath === workspacePath) setActiveTerminal(workspacePath, tab.id)
@@ -934,6 +945,19 @@ export function TerminalPage({ active }: { active: boolean }) {
           </div>
         ) : null}
       </div>
+
+      <TerminalStatusBar
+        activeTabId={activeTab?.id}
+        workspacePath={workspacePath}
+        onRunCommand={(command) => {
+          if (!activeTab) return
+          window.dispatchEvent(
+            new CustomEvent<TerminalCommandDetail>(TERMINAL_COMMAND_EVENT, {
+              detail: { repoPath: workspacePath, tabId: activeTab.id, command }
+            })
+          )
+        }}
+      />
     </div>
   )
 }

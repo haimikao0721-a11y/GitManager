@@ -1631,6 +1631,24 @@ json Dispatch(const std::string& method, const json& params) {
         std::string id = S(params, "id");
         return json{{"ok", AgentTaskManager::Instance().CancelTask(id)}};
     }
+    if (method == "agent.task.pause") {
+        std::string id = S(params, "id");
+        if (id.empty()) throw std::runtime_error(UiText("缺少任务 id。", "Missing task id."));
+        return json{{"ok", AgentTaskManager::Instance().PauseTask(id)}};
+    }
+    if (method == "agent.task.rollback") {
+        std::string id = S(params, "id");
+        if (id.empty()) throw std::runtime_error(UiText("缺少任务 id。", "Missing task id."));
+        int steps = params.contains("steps") && params["steps"].is_number_integer()
+                        ? params["steps"].get<int>()
+                        : 1;
+        std::string error;
+        json result = AgentTaskManager::Instance().RollbackTask(id, steps, error);
+        if (result.is_null()) {
+            throw std::runtime_error(error.empty() ? UiText("任务回退失败。", "Task rollback failed.") : error);
+        }
+        return result;
+    }
 
     throw RpcError("method_not_found",
                    UiText("未知方法：" + method, "Unknown method: " + method));
