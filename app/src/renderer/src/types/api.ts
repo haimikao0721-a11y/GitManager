@@ -100,6 +100,7 @@ export interface Settings {
   terminalAppearance?: TerminalAppearanceSettings
   appearance?: AppearanceSettings
   themeCombos?: ThemeCombo[]
+  shortcuts?: Record<string, string>
 }
 
 export interface AgentExtension {

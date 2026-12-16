@@ -1691,6 +1691,31 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     writePty(`${command}\r`)
   }
 
+  const askAgent = (prompt: string, displayPrompt?: string): boolean => {
+    if (isDisposed()) return false
+    const clean = prompt.trim()
+    if (!clean) return false
+    const state = useAppStore.getState()
+    const enabled = (state.config?.agentExtensions ?? []).filter((item) => item.enabled)
+    const preferredAlias = pendingAlias || followUpTask?.alias || activeTask?.alias || ''
+    const chosen =
+      (preferredAlias
+        ? enabled.find((item) => item.alias.toLowerCase() === preferredAlias.toLowerCase())
+        : undefined) ??
+      enabled.find((item) => item.acpConfigured) ??
+      enabled[0]
+    if (!chosen) {
+      toast('info', t('terminalBlocksNoAgentEnabled'))
+      return false
+    }
+    const hadContent = atRouter?.clearLine() ?? false
+    if (hadContent) writeLocal('\r\n')
+    atRouter?.reset()
+    startTask(chosen.alias, clean, false, displayPrompt)
+    if (activeRef.current) term.focus()
+    return true
+  }
+
   const dispose = () => {
     taskRequestSeq += 1
     taskStreamCleanup?.()
@@ -1709,6 +1734,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     recoverDisplay,
     runCommand,
     runShellCommand,
+    askAgent,
     dispose
   }
 }

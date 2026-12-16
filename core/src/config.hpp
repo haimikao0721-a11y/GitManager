@@ -125,6 +125,7 @@ struct Settings {
     TerminalAppearanceSettings terminalAppearance;
     AppearanceSettings appearance;
     std::vector<ThemeCombo> themeCombos;
+    std::map<std::string, std::string> shortcuts;
     json ToJson() const;
     static Settings FromJson(const json& value);
 };

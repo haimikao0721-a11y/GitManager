@@ -17,6 +17,14 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAgentRuntime } from '@/lib/terminalAgentRuntime'
+import {
+  buildAgentDebugPrompt,
+  createTerminalBlockTracker,
+  extractBlockCopyText,
+  extractBlockOutput,
+  TERMINAL_BLOCK_ACTION_EVENT,
+  type TerminalBlockActionDetail
+} from '@/lib/terminalBlocks'
 import { readTerminalScreenReaderMode, TERMINAL_A11Y_EVENT } from '@/lib/terminalA11y'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
@@ -104,8 +112,11 @@ export function TerminalPane({
     [resolvedTheme]
   )
   const markTerminalExited = useAppStore((state) => state.markTerminalExited)
+  const setTerminalBlocks = useAppStore((state) => state.setTerminalBlocks)
   const toast = useAppStore((state) => state.toast)
-  const { t } = useI18n()
+  const { language, t } = useI18n()
+  const languageRef = useRef(language)
+  languageRef.current = language
   const containerRef = useRef<HTMLDivElement>(null)
   const [mediaDragOver, setMediaDragOver] = useState(false)
   const [stagedMedia, setStagedMedia] = useState<AgentAttachment[]>([])
@@ -628,6 +639,15 @@ export function TerminalPane({
     })
     mediaActionsRef.current = agentRuntime.mediaActions
 
+    const blockTracker = createTerminalBlockTracker({
+      tabId: tab.id,
+      term,
+      isIgnored: () => disposed || agentModeRef.current || term.buffer.active.type === 'alternate',
+      onChange: (blocks) => {
+        if (!disposed) setTerminalBlocks(tab.id, blocks)
+      }
+    })
+
     const recoverTerminal = (action: 'refresh' | 'reset') => {
       if (!isContainerRenderable()) return
       if (!openedRef.current) {
@@ -636,6 +656,7 @@ export function TerminalPane({
       }
       if (action === 'reset') {
         term.reset()
+        blockTracker.clear()
         agentRuntime.recoverDisplay('reset')
       }
       const next = desiredOptionsRef.current
@@ -807,12 +828,46 @@ export function TerminalPane({
       agentRuntime.runShellCommand(detail.command)
       if (activeRef.current) term.focus()
     }
+    const handleBlockActionEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalBlockActionDetail>).detail
+      if (!detail || detail.tabId !== tab.id) return
+      const block = blockTracker.findBlock(detail.blockId)
+      if (!block) return
+      if (detail.action === 'scroll') {
+        term.scrollToLine(Math.max(0, block.promptLine))
+        if (activeRef.current) term.focus()
+        return
+      }
+      if (detail.action === 'copy') {
+        const text = extractBlockCopyText(term, block)
+        if (!text) {
+          toast('info', t('terminalBlocksCopyEmpty'))
+          return
+        }
+        void writeClipboardText(text)
+          .then(() => toast('success', t('terminalBlocksCopied')))
+          .catch(() => toast('error', t('terminalCopyFailed')))
+        return
+      }
+      if (detail.action === 'ask-agent') {
+        const outputTail = extractBlockOutput(term, block)
+        const prompt = buildAgentDebugPrompt(block, outputTail, languageRef.current)
+        const summary = block.command
+          ? t('terminalBlocksDebugSummary', {
+              command: block.command,
+              code: block.exitCode ?? 1
+            })
+          : undefined
+        agentRuntime.askAgent(prompt, summary)
+      }
+    }
     window.addEventListener('focus', refreshOnFocus)
     window.addEventListener('resize', handleWindowResize)
     window.addEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
     window.addEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
     window.addEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
     window.addEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
+    window.addEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
@@ -831,7 +886,10 @@ export function TerminalPane({
       window.removeEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
       window.removeEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
       window.removeEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
+      window.removeEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
+      blockTracker.dispose()
+      setTerminalBlocks(tab.id, [])
       detachClipboard()
       detachFileDrop()
       mediaActionsRef.current = null

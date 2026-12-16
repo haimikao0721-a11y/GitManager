@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  AlertTriangle,
   Copy,
   Download,
   Eye,
@@ -8,10 +9,12 @@ import {
   FolderPlus,
   Github,
   KeyRound,
+  Keyboard,
   LogOut,
   Palette,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Terminal,
   Trash2,
@@ -37,6 +40,14 @@ import {
 } from '@/components/ui'
 import { cn, copyText, isImeComposing, shortPath } from '@/lib/utils'
 import { readTerminalScreenReaderMode, writeTerminalScreenReaderMode } from '@/lib/terminalA11y'
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_DEFINITIONS,
+  eventToShortcutCombo,
+  setShortcutRecording,
+  useShortcuts,
+  type ShortcutActionId
+} from '@/lib/shortcuts'
 
 interface ConfirmState {
   title: string
@@ -98,6 +109,57 @@ export function SettingsPage() {
   const [terminalDraft, setTerminalDraft] = useState('wt')
   const [screenReaderMode, setScreenReaderMode] = useState(readTerminalScreenReaderMode)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
+  const { bindings, conflicts, setShortcut, resetShortcut, resetAllShortcuts } = useShortcuts()
+  const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null)
+  const [shortcutHint, setShortcutHint] = useState('')
+
+  useEffect(() => {
+    setShortcutRecording(recordingShortcutId !== null)
+    return () => setShortcutRecording(false)
+  }, [recordingShortcutId])
+
+  useEffect(() => {
+    if (!recordingShortcutId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape') {
+        setRecordingShortcutId(null)
+        setShortcutHint('')
+        return
+      }
+      if (event.key === 'Backspace' || event.key === 'Delete') {
+        setShortcut(recordingShortcutId, '')
+        setRecordingShortcutId(null)
+        setShortcutHint('')
+        return
+      }
+      const combo = eventToShortcutCombo(event)
+      if (!combo) {
+        setShortcutHint(t('shortcutsNeedModifier'))
+        return
+      }
+      setShortcut(recordingShortcutId, combo)
+      setRecordingShortcutId(null)
+      setShortcutHint('')
+    }
+    const onWindowBlur = () => {
+      setRecordingShortcutId(null)
+      setShortcutHint('')
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  }, [recordingShortcutId, setShortcut, t])
+
+  const hasCustomShortcuts = useMemo(
+    () => SHORTCUT_DEFINITIONS.some((def) => bindings[def.id] !== DEFAULT_SHORTCUTS[def.id]),
+    [bindings]
+  )
 
   useEffect(() => {
     setEditorDraft(settings?.editor ?? 'code')
@@ -326,6 +388,121 @@ export function SettingsPage() {
                   }
                 />
               </div>
+            </div>
+          </Card>
+
+          <Card className="p-4">
+            <SectionTitle
+              title={t('shortcutsSection')}
+              action={
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!hasCustomShortcuts}
+                  onClick={() => {
+                    setRecordingShortcutId(null)
+                    setShortcutHint('')
+                    resetAllShortcuts()
+                    toast('info', t('shortcutsResetAllDone'))
+                  }}
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> {t('shortcutsResetAll')}
+                </Button>
+              }
+            />
+            <p className="mb-3 text-xs leading-5 text-[var(--muted)]">{t('shortcutsDesc')}</p>
+            {conflicts.size > 0 ? (
+              <div className="mb-3 flex items-center gap-2 rounded-md border border-[var(--warning)]/40 bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning)]">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('shortcutsConflictBanner')}</span>
+              </div>
+            ) : null}
+            {shortcutHint ? (
+              <div className="mb-3 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3 py-1.5 text-xs text-[var(--accent)]">
+                {shortcutHint}
+              </div>
+            ) : null}
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {SHORTCUT_DEFINITIONS.map((def) => {
+                const combo = bindings[def.id]
+                const isRecording = recordingShortcutId === def.id
+                const isCustomized = combo !== DEFAULT_SHORTCUTS[def.id]
+                const conflictIds = conflicts.get(def.id) ?? []
+                const conflictNames = conflictIds
+                  .map((otherId) => {
+                    const otherDef = SHORTCUT_DEFINITIONS.find((item) => item.id === otherId)
+                    return otherDef ? t(otherDef.labelKey) : otherId
+                  })
+                  .join(', ')
+                return (
+                  <div
+                    key={def.id}
+                    className={cn(
+                      'flex items-center justify-between gap-2.5 rounded-md border px-3 py-2 transition-colors',
+                      conflictIds.length > 0
+                        ? 'border-[var(--warning)]/50 bg-[var(--warning-soft)]/40'
+                        : isRecording
+                          ? 'border-[var(--accent-border)] bg-[var(--accent-soft)]/50'
+                          : 'border-[var(--border)] bg-[var(--panel-soft)]'
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <Keyboard className="h-3 w-3 shrink-0 text-[var(--faint)]" />
+                        <span className="truncate text-xs font-medium text-[var(--text)]">
+                          {t(def.labelKey)}
+                        </span>
+                      </div>
+                      {conflictIds.length > 0 ? (
+                        <div className="mt-0.5 truncate text-[10px] text-[var(--warning)]">
+                          {t('shortcutsConflictWith', { actions: conflictNames })}
+                        </div>
+                      ) : isRecording ? (
+                        <div className="mt-0.5 truncate text-[10px] text-[var(--accent)]">
+                          {t('shortcutsRecordingHint')}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShortcutHint('')
+                          setRecordingShortcutId(isRecording ? null : def.id)
+                        }}
+                        className={cn(
+                          'focus-ring code-font min-w-[92px] rounded border px-2 py-1 text-center text-[11px] font-medium transition-colors',
+                          isRecording
+                            ? 'animate-pulse border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]'
+                            : combo
+                              ? 'border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-strong)] hover:border-[var(--accent-border)] hover:text-[var(--accent)]'
+                              : 'border-dashed border-[var(--border)] bg-transparent text-[var(--faint)] hover:border-[var(--accent-border)] hover:text-[var(--text)]'
+                        )}
+                        title={t('shortcutsClickToRecord')}
+                      >
+                        {isRecording
+                          ? t('shortcutsRecording')
+                          : combo || t('shortcutsUnbound')}
+                      </button>
+                      <Tooltip content={t('shortcutsResetOne')}>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6 text-[var(--faint)] hover:text-[var(--text)]"
+                          disabled={!isCustomized}
+                          aria-label={t('shortcutsResetOne')}
+                          onClick={() => {
+                            if (isRecording) setRecordingShortcutId(null)
+                            resetShortcut(def.id)
+                          }}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                        </Button>
+                      </Tooltip>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </Card>
 

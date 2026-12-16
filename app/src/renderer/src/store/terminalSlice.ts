@@ -1,4 +1,5 @@
 import type { TerminalAgentMeta, TerminalTab } from '@/types/api'
+import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
 import type { TerminalLayoutNode } from '@/lib/terminalLayout'
 import {
   collectTerminalLeafIds,
@@ -137,8 +138,10 @@ export interface TerminalSlice {
   terminalActiveByRepo: Record<string, string>
   terminalLayoutByRepo: Record<string, TerminalLayoutNode | null>
   terminalAgentMetaByTab: Record<string, TerminalAgentMeta>
+  terminalBlocksByTab: Record<string, TerminalCommandBlock[]>
   terminalRestorePending: boolean
   setTerminalAgentMeta: (tabId: string, meta: TerminalAgentMeta | null) => void
+  setTerminalBlocks: (tabId: string, blocks: TerminalCommandBlock[]) => void
   restoreTerminals: () => Promise<void>
   createTerminal: (
     repoPath: string,
@@ -197,6 +200,7 @@ export function createTerminalSlice(deps: TerminalSliceDeps): TerminalSlice {
     terminalActiveByRepo: {},
     terminalLayoutByRepo: {},
     terminalAgentMetaByTab: {},
+    terminalBlocksByTab: {},
     terminalRestorePending: Boolean(initialTerminalState?.tabs.length),
 
     setTerminalAgentMeta: (tabId, meta) => {
@@ -224,6 +228,24 @@ export function createTerminalSlice(deps: TerminalSliceDeps): TerminalSlice {
         terminalAgentMetaByTab: {
           ...(state.terminalAgentMetaByTab ?? {}),
           [tabId]: meta
+        }
+      })
+    },
+
+    setTerminalBlocks: (tabId, blocks) => {
+      if (!tabId) return
+      const state = get() as any
+      if (blocks.length === 0) {
+        if (!state.terminalBlocksByTab?.[tabId]) return
+        const next = { ...(state.terminalBlocksByTab ?? {}) }
+        delete next[tabId]
+        set({ terminalBlocksByTab: next })
+        return
+      }
+      set({
+        terminalBlocksByTab: {
+          ...(state.terminalBlocksByTab ?? {}),
+          [tabId]: blocks
         }
       })
     },
@@ -414,6 +436,8 @@ export function createTerminalSlice(deps: TerminalSliceDeps): TerminalSlice {
         )
         const nextMeta = { ...(state.terminalAgentMetaByTab ?? {}) }
         delete nextMeta[id]
+        const nextBlocks = { ...(state.terminalBlocksByTab ?? {}) }
+        delete nextBlocks[id]
         return {
           terminalTabs: remaining,
           terminalActiveByRepo: {
@@ -424,7 +448,8 @@ export function createTerminalSlice(deps: TerminalSliceDeps): TerminalSlice {
             ...state.terminalLayoutByRepo,
             [tab.repoPath]: reconciled.layout
           },
-          terminalAgentMetaByTab: nextMeta
+          terminalAgentMetaByTab: nextMeta,
+          terminalBlocksByTab: nextBlocks
         }
       })
       try {
@@ -444,12 +469,19 @@ export function createTerminalSlice(deps: TerminalSliceDeps): TerminalSlice {
         const nextMeta: Record<string, TerminalAgentMeta> = {
           ...(state.terminalAgentMetaByTab ?? {})
         }
-        for (const id of closingIds) delete nextMeta[id]
+        const nextBlocks: Record<string, TerminalCommandBlock[]> = {
+          ...(state.terminalBlocksByTab ?? {})
+        }
+        for (const id of closingIds) {
+          delete nextMeta[id]
+          delete nextBlocks[id]
+        }
         return {
           terminalTabs: state.terminalTabs.filter((tab: TerminalTab) => tab.repoPath !== repoPath),
           terminalActiveByRepo: { ...state.terminalActiveByRepo, [repoPath]: '' },
           terminalLayoutByRepo: { ...state.terminalLayoutByRepo, [repoPath]: null },
-          terminalAgentMetaByTab: nextMeta
+          terminalAgentMetaByTab: nextMeta,
+          terminalBlocksByTab: nextBlocks
         }
       })
       await Promise.allSettled(tabs.map((tab: TerminalTab) => window.api.terminal.close(tab.id)))
