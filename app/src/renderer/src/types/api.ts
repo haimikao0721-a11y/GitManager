@@ -601,6 +601,8 @@ export interface SshInfo {
   sshDir: string
   configPath: string
   configText: string
+  speedupEnabled?: boolean
+  multiplexEnabled?: boolean
   keys: SshKey[]
   privateKeys: Array<{ name: string; path: string }>
 }

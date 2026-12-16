@@ -109,6 +109,7 @@ export function SettingsPage() {
   const [terminalDraft, setTerminalDraft] = useState('wt')
   const [screenReaderMode, setScreenReaderMode] = useState(readTerminalScreenReaderMode)
   const [diagnosticsBusy, setDiagnosticsBusy] = useState(false)
+  const [sshOptimizeBusy, setSshOptimizeBusy] = useState(false)
   const { bindings, conflicts, setShortcut, resetShortcut, resetAllShortcuts } = useShortcuts()
   const [recordingShortcutId, setRecordingShortcutId] = useState<ShortcutActionId | null>(null)
   const [shortcutHint, setShortcutHint] = useState('')
@@ -845,6 +846,80 @@ export function SettingsPage() {
                 <span>{t('privateKeysCount', { count: ssh.privateKeys.length })}</span>
               </div>
             ) : null}
+            <div className="mt-3 space-y-2.5 rounded-md border border-[var(--border)] bg-[var(--panel-soft)] p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--text)]">
+                    {t('sshSpeedupTitle')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                    {t('sshSpeedupDesc')}
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(ssh?.speedupEnabled)}
+                  disabled={sshOptimizeBusy}
+                  onCheckedChange={(checked) => {
+                    const nextMultiplex = checked ? Boolean(ssh?.multiplexEnabled) : false
+                    setSshOptimizeBusy(true)
+                    void window.api
+                      .invoke('ssh.config.optimize', {
+                        enabled: checked,
+                        multiplex: nextMultiplex
+                      })
+                      .then(async () => {
+                        await loadSsh()
+                        toast(
+                          'success',
+                          checked ? t('sshSpeedupSavedToast') : t('sshSpeedupDisabledToast')
+                        )
+                      })
+                      .catch((error) => {
+                        toast(
+                          'error',
+                          t('sshSpeedupFailedToast'),
+                          error instanceof Error ? error.message : String(error)
+                        )
+                      })
+                      .finally(() => setSshOptimizeBusy(false))
+                  }}
+                />
+              </div>
+              <div className="flex items-start justify-between gap-3 border-t border-[var(--border)]/60 pt-2.5">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[var(--text)]">
+                    {t('sshMultiplexTitle')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] leading-relaxed text-[var(--muted)]">
+                    {t('sshMultiplexDesc')}
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(ssh?.speedupEnabled && ssh?.multiplexEnabled)}
+                  disabled={sshOptimizeBusy || !ssh?.speedupEnabled}
+                  onCheckedChange={(checked) => {
+                    setSshOptimizeBusy(true)
+                    void window.api
+                      .invoke('ssh.config.optimize', {
+                        enabled: true,
+                        multiplex: checked
+                      })
+                      .then(async () => {
+                        await loadSsh()
+                        toast('success', t('sshSpeedupSavedToast'))
+                      })
+                      .catch((error) => {
+                        toast(
+                          'error',
+                          t('sshSpeedupFailedToast'),
+                          error instanceof Error ? error.message : String(error)
+                        )
+                      })
+                      .finally(() => setSshOptimizeBusy(false))
+                  }}
+                />
+              </div>
+            </div>
           </Card>
 
           <Card className="p-4">

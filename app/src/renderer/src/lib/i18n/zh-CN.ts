@@ -1359,5 +1359,12 @@ export const zhCN = {
   terminalBlocksDebugSummary: '排查失败命令（退出码 {code}）：{command}',
   terminalBlocksNoAgentEnabled: '请先在 Agent Hub 启用至少一个 Agent 扩展',
   terminalPassthroughBadge: '直通模式',
-  terminalPassthroughTooltip: '检测到交互式进程（{process}），已暂停本地 Agent 拦截与 ConPTY 抖动重绘以避免内容冲突'
+  terminalPassthroughTooltip: '检测到交互式进程（{process}），已暂停本地 Agent 拦截与 ConPTY 抖动重绘以避免内容冲突',
+  sshSpeedupTitle: 'SSH 连接提速与保活',
+  sshSpeedupDesc: '在 ~/.ssh/config 末尾写入托管的 Host * 默认块（关闭 GSSAPI 试探、优先公钥认证、30 秒心跳保活），写入前自动备份原配置。',
+  sshMultiplexTitle: '连接复用（ControlMaster）',
+  sshMultiplexDesc: '首次握手后 10 分钟内复用连接（适用于 Git Bash / WSL；Windows 原生 ssh.exe 可能忽略）。',
+  sshSpeedupSavedToast: '已更新 SSH 提速配置',
+  sshSpeedupDisabledToast: '已关闭 SSH 提速托管块',
+  sshSpeedupFailedToast: '更新 SSH 提速配置失败'
 } as const

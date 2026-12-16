@@ -1397,5 +1397,12 @@ export const en: Messages = {
   terminalBlocksDebugSummary: 'Debug failed command (exit {code}): {command}',
   terminalBlocksNoAgentEnabled: 'Enable at least one Agent extension in Agent Hub first',
   terminalPassthroughBadge: 'Passthrough',
-  terminalPassthroughTooltip: 'Interactive process detected ({process}): local Agent interception and ConPTY repaint jitter are bypassed to avoid redraw conflicts'
+  terminalPassthroughTooltip: 'Interactive process detected ({process}): local Agent interception and ConPTY repaint jitter are bypassed to avoid redraw conflicts',
+  sshSpeedupTitle: 'SSH Speedup & Keepalive',
+  sshSpeedupDesc: 'Appends a managed Host * block to ~/.ssh/config (disables GSSAPI probing, prefers publickey auth, adds 30s keepalive). Automatically backs up the existing config.',
+  sshMultiplexTitle: 'Connection Multiplexing (ControlMaster)',
+  sshMultiplexDesc: 'Reuses the first SSH connection for 10 minutes (best for Git Bash / WSL; native Windows ssh.exe may ignore it).',
+  sshSpeedupSavedToast: 'SSH speedup config updated',
+  sshSpeedupDisabledToast: 'SSH speedup managed block removed',
+  sshSpeedupFailedToast: 'Failed to update SSH speedup config'
 }

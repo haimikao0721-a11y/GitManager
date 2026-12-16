@@ -760,7 +760,27 @@ json SshList() {
     };
     if (!fs::exists(sshDir)) return result;
 
-    result["configText"] = ReadFileUtf8(sshDir / L"config");
+    constexpr const char* kSshSpeedupStart = "# >>> GitManager SSH Speedup >>>";
+    constexpr const char* kSshSpeedupEnd = "# <<< GitManager SSH Speedup <<<";
+
+    std::string configText = ReadFileUtf8(sshDir / L"config");
+    result["configText"] = configText;
+
+    bool speedupEnabled = false;
+    bool multiplexEnabled = false;
+    {
+        size_t startPos = configText.find(kSshSpeedupStart);
+        if (startPos != std::string::npos) {
+            size_t endPos = configText.find(kSshSpeedupEnd, startPos);
+            if (endPos != std::string::npos) {
+                speedupEnabled = true;
+                std::string blockText = ToLower(configText.substr(startPos, endPos - startPos));
+                multiplexEnabled = blockText.find("controlmaster auto") != std::string::npos;
+            }
+        }
+    }
+    result["speedupEnabled"] = speedupEnabled;
+    result["multiplexEnabled"] = multiplexEnabled;
 
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(sshDir, fs::directory_options::skip_permission_denied, ec)) {
@@ -979,6 +999,81 @@ json SshUpsertConfig(const std::string& host, const std::string& hostName,
     return json{
         {"path", PathToUtf8(configPath)},
         {"host", cleanHost},
+        {"text", content},
+    };
+}
+
+json SshOptimizeConfig(bool enabled, bool multiplex) {
+    constexpr const char* kStartMarker = "# >>> GitManager SSH Speedup >>>";
+    constexpr const char* kEndMarker = "# <<< GitManager SSH Speedup <<<";
+
+    fs::path sshDir = PathFromUtf8(HomeDir()) / L".ssh";
+    EnsureDirectory(sshDir);
+    fs::path configPath = sshDir / L"config";
+
+    std::string existing = ReadFileUtf8(configPath);
+    std::string normalized = ReplaceAll(existing, "\r\n", "\n");
+    std::vector<std::string> lines;
+    {
+        std::istringstream stream(normalized);
+        std::string line;
+        while (std::getline(stream, line)) lines.push_back(line);
+    }
+
+    std::vector<std::string> output;
+    bool insideManaged = false;
+    for (const auto& line : lines) {
+        std::string trimmed = Trim(line);
+        if (trimmed == kStartMarker) {
+            insideManaged = true;
+            continue;
+        }
+        if (insideManaged) {
+            if (trimmed == kEndMarker) insideManaged = false;
+            continue;
+        }
+        output.push_back(line);
+    }
+    while (!output.empty() && Trim(output.back()).empty()) output.pop_back();
+
+    bool effectiveMultiplex = enabled && multiplex;
+    if (enabled) {
+        if (!output.empty()) output.push_back("");
+        output.push_back(kStartMarker);
+        output.push_back("Host *");
+        output.push_back("    GSSAPIAuthentication no");
+        output.push_back("    PreferredAuthentications publickey,keyboard-interactive,password");
+        output.push_back("    TCPKeepAlive yes");
+        output.push_back("    ServerAliveInterval 30");
+        output.push_back("    ServerAliveCountMax 3");
+        if (effectiveMultiplex) {
+            output.push_back("    ControlMaster auto");
+            output.push_back("    ControlPath ~/.ssh/cm-%r@%h:%p");
+            output.push_back("    ControlPersist 10m");
+        }
+        output.push_back(kEndMarker);
+    }
+
+    if (fs::exists(configPath)) {
+        fs::path backup = sshDir / PathFromUtf8("config.backup-" + TimestampForFile());
+        std::error_code ec;
+        fs::copy_file(configPath, backup, fs::copy_options::overwrite_existing, ec);
+        if (ec) {
+            throw std::runtime_error(UiText("备份 SSH 配置失败，已中止写入。",
+                                            "Failed to back up SSH config; write aborted."));
+        }
+    }
+
+    std::string content;
+    for (const auto& line : output) content += line + "\r\n";
+    if (!WriteFileUtf8(configPath, content)) {
+        throw std::runtime_error(UiText("写入 SSH 配置失败。", "Failed to write SSH config."));
+    }
+
+    return json{
+        {"path", PathToUtf8(configPath)},
+        {"enabled", enabled},
+        {"multiplex", effectiveMultiplex},
         {"text", content},
     };
 }

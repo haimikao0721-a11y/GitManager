@@ -485,12 +485,18 @@
 
 ## ssh
 
+### `ssh.config.optimize`
+
+- `enabled`: `boolean`
+- `host`: `string`
+- `multiplex`: `boolean`
+- `token`: `string`
+
 ### `ssh.config.upsert`
 
 - `host`: `string`
 - `hostName`: `string`
 - `identityFile`: `string`
-- `token`: `string`
 - `user`: `string`
 
 ### `ssh.generate`

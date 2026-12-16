@@ -92,6 +92,7 @@ export type RpcMethod =
   | 'repo.worktreeRemove'
   | 'repo.worktrees'
   | 'repos.scan'
+  | 'ssh.config.optimize'
   | 'ssh.config.upsert'
   | 'ssh.generate'
   | 'ssh.list'
