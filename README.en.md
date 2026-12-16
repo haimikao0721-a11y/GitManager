@@ -4,22 +4,20 @@
 
 > A Windows multi-repository Git workbench with account switching, commits and diffs, branch graphs, embedded terminals, an Agent Center, and customizable appearance.
 
-Current version: **v0.1.5** · Windows 10/11 x64 · MIT License
+Current version: **v0.2.0** · Windows 10/11 x64 · MIT License
 
 Git Manager is a local-first Windows desktop Git tool. It brings multiple Git accounts, repository scanning, a commit workbench, branch history, diff/conflict resolution, and embedded terminals into one window. It is built for developers who frequently switch between repositories and identities.
 
 The app combines a C++ local core with a React/TypeScript UI. The core listens only on `127.0.0.1` and does not require a cloud service.
 
-## What's New in v0.1.5 (vs. v0.1.1)
+## What's New in v0.2.0 (vs. v0.1.5)
 
-- **Unified Agent Center & ACP orchestration**: Detect, install, and sign in to ACP CLIs such as Cursor, Grok, Codex, OpenCode, and Claude. The Agent workbench combines the task board, per-task model/thinking selection, usage/model statistics, history, and serial plans, with an MCP loopback bridge and completed Cursor/Codex authentication.
-- **In-terminal agent sessions**: `@alias` at the start of a line is intercepted as an ACP task; streamed output, tool steps, permission requests, Markdown rendering, collapsible reasoning, and token usage all appear in the terminal. The `@alias ›` prompt remains after a task, so follow-ups continue the same session.
-- **`/session` management**: List, switch, hand off across ACPs, create, and clear repository-scoped sessions. Fusion runs appear as their own sessions, and running tasks are never removed.
-- **`/fusion` orchestration**: `/fusion [lite|standard|heavy] <goal>` selects the brain/workers (`@alias` in the goal can pick participating workers) while preserving every ACP's own configured model, thinking and mode; it prefers the native MCP tool bridge for parallel worker dispatch, falls back to the JSON round loop automatically, and streams progress and summaries to the terminal.
-- **No output loss on fullscreen or switches**: Agent/Fusion mode freezes PTY resize, so F11, Ctrl+Shift+F, page switches, and repository switches no longer trigger a ConPTY redraw/clear; terminal tabs stay mounted across pages and repositories.
-- **Workspace upgrades and fixes**: Identity worktrees, diff chunk staging/extraction, synchronized scrolling, and fullscreen diff; fixes for terminal copy/paste, `@` dispatch after focus, shell-level `/fusion` being sent to PowerShell, and sessions leaking across repositories.
+- **Agent × Git workflow loop**: One-click AI Commit Message generation in the workspace commit panel; AI-assisted conflict resolution with inline preview and undo; lightweight pre-task Git checkpoints with clickable diff jumps (routing committed files directly to Commit Diff).
+- **Customizable keyboard shortcuts**: Visual shortcut recorder in Settings with live conflict warnings, per-action reset, Command Palette sync, and cross-host persistence in `config.json`.
+- **Terminal command blocks & SSH/TUI polish**: OSC 133/633 command block tracking with jump, copy, and one-click **Ask Agent** debugging on failures; automatic Passthrough Mode for `ssh.exe`, `vim`, `wsl.exe`, and `tmux`; chunked `term.write()` backpressure flow control; one-click SSH speedup & keepalive preset in Settings.
+- **Redesigned status bar & rendering fixes**: Terminal-harmonized frosted single-row status bar with always-visible `tok/s` speed and context bar plus a collapsible quick-commands popover; fixes for fullscreen split blank pane, floating chrome covering row 0, and opaque selection hiding text.
 
-See [Changelog (English)](CHANGELOG.en.md) or [更新记录 (中文)](CHANGELOG.md) for full details. The release archive also ships `RELEASE_NOTES_0.1.5.md` / `.en.md`.
+See [Changelog (English)](CHANGELOG.en.md) or [更新记录 (中文)](CHANGELOG.md) for full details.
 
 ## Key Features
 

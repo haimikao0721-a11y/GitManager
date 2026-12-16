@@ -2,6 +2,30 @@
 
 [中文更新记录](CHANGELOG.md)
 
+## 0.2.0 - 2026-12-16
+
+**v0.2.0** deepens the **Agent × Git workflow loop** and upgrades **terminal & desktop ergonomics**, alongside key stability and visual polish fixes.
+
+### New Features
+
+- **Agent × Git Workflow Loop**
+  - **AI Commit Message Generation**: Generate Conventional Commits messages directly from the workspace commit panel using staged/working diffs and the 5 most recent commit subjects, with multi-ACP selection, cancel support, and permission/timeout guards.
+  - **AI-Assisted Conflict Resolution**: Added "AI Resolve" in the conflict comparison dialog with marker detection, inline preview banner, and one-click apply integrated with the existing undo and save-and-stage flow.
+  - **Agent Task Git Checkpoints**: Captures a lightweight pre-task Git baseline (`HEAD` / branch / dirty files), computes files changed during the task, and renders clickable diff jumps across Scheduler, Agent Drawer, and Workspace Float (routing committed files straight to Commit Diff).
+
+- **Customizable Keyboard Shortcuts**
+  - Added a visual Keyboard Shortcuts editor in Settings with click-to-record, live conflict detection, per-action reset, and reset-all; syncs with global handlers, Command Palette badges, and `config.json` (`settings.shortcuts`) across hosts.
+
+- **Terminal Command Blocks & SSH/TUI Passthrough**
+  - Added OSC 133 / OSC 633 command block tracking in the terminal status bar with jump-to-line, copy command + output, and one-click **Ask Agent** diagnostics on non-zero exit codes.
+  - Added foreground process-tree detection in `gitcore` to automatically enter **Passthrough Mode** for `ssh.exe`, `vim`, `nvim`, `wsl.exe`, `tmux`, etc., bypassing local interception, ConPTY repaint jitter, and resize deferral.
+  - Added one-click **SSH Speedup & Keepalive** (`ssh.config.optimize`) plus optional **Connection Multiplexing (`ControlMaster`)** in Settings with automatic `~/.ssh/config` backup.
+
+### Improvements & Fixes
+
+- **Terminal Status Bar Redesign**: Harmonized with the terminal's own background and frosted translucency, compacted into a single readable row with always-visible `tok/s` speed, context usage bar, shell/branch/folder info, and a collapsible quick-commands popover.
+- **Terminal Rendering & Reliability**: Added 64 KB chunked backpressure flow control for `term.write()`; buffered hidden-pane output and fixed initial mount fit-before-flush order; fixed fullscreen split duplicate-leaf race condition leaving the right pane blank, fullscreen floating chrome covering row 0, and opaque selection highlights hiding selected text.
+
 ## 0.1.5 - 2026-12-08
 
 Compared to the previous release (`v0.1.1`), **v0.1.5** is a systematic upgrade across the unified Agent Center, ACP multi-agent orchestration, in-terminal agent sessions, Fusion orchestration, and workspace diff/worktree capabilities. Agent work in the terminal is no longer one-shot output: it becomes a persistent session that streams, supports follow-ups, can be switched, and can be cleared.

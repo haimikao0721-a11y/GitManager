@@ -44,6 +44,9 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+EXPECTED_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()
+
+
 class Core:
     def __init__(
         self,
@@ -91,7 +94,7 @@ class Core:
                 raise RuntimeError(f"core exited early with code {self.process.returncode}")
             try:
                 with urllib.request.urlopen(self.base + "/api/version", timeout=1) as response:
-                    if json.loads(response.read().decode())["version"] == "0.1.5":
+                    if json.loads(response.read().decode())["version"] == EXPECTED_VERSION:
                         with urllib.request.urlopen(self.base + "/", timeout=1) as index_res:
                             html = index_res.read().decode("utf-8", errors="ignore")
                             match = re.search(
@@ -232,7 +235,7 @@ def main() -> int:
         check(True, "core HTTP started")
 
         info = core.rpc("system.info")
-        check(info["version"] == "0.1.5", "system.version")
+        check(info["version"] == EXPECTED_VERSION, "system.version")
         check(info["git"]["installed"] is True, "git installed")
         version_info = core.get_json("/api/version")
         check(
@@ -253,7 +256,7 @@ def main() -> int:
             (diagnostics_path / "summary.json").read_text(encoding="utf-8")
         )
         check(
-            diagnostics_summary.get("version") == "0.1.5"
+            diagnostics_summary.get("version") == EXPECTED_VERSION
             and diagnostics_summary.get("pid", 0) > 0,
             "diagnostics summary includes version and pid",
         )
