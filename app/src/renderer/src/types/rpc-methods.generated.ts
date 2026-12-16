@@ -26,6 +26,7 @@ export type RpcMethod =
   | 'env.quickSetupAccount'
   | 'env.setupGit'
   | 'env.status'
+  | 'extensions.authenticate'
   | 'extensions.delete'
   | 'extensions.detect'
   | 'extensions.list'

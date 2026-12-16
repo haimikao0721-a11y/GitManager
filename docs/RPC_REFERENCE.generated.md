@@ -147,6 +147,12 @@
 
 ## extensions
 
+### `extensions.authenticate`
+
+- `cwd`: `string`
+- `id`: `string`
+- `methodId`: `string`
+
 ### `extensions.delete`
 
 - `id`: `string`
@@ -195,8 +201,11 @@
 
 ### `mcp.info`
 
+- `autonomy`: `string`
 - `coordinatorId`: `string`
 - `repoPath`: `string`
+- `workerAliases`: `unknown`
+- `workerConfigs`: `unknown`
 
 ## proxy
 

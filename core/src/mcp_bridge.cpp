@@ -102,8 +102,50 @@ bool McpBridge::Started() const {
     return started_.load();
 }
 
-json McpBridge::Info(const std::string& coordinatorId, const std::string& repoPath) {
+bool McpBridge::PolicyFor(const std::string& coordinatorId, CoordinatorPolicy& out) const {
+    if (coordinatorId.empty()) return false;
+    std::lock_guard<std::mutex> lock(policyMutex_);
+    auto found = policies_.find(coordinatorId);
+    if (found == policies_.end()) return false;
+    out = found->second;
+    return true;
+}
+
+json McpBridge::Info(const std::string& coordinatorId, const std::string& repoPath,
+                     const json& workerAliases, const json& workerConfigs,
+                     const std::string& autonomy) {
     if (!started_.load()) Start();
+    if (!coordinatorId.empty()) {
+        CoordinatorPolicy policy;
+        policy.repoPath = repoPath;
+        if (workerAliases.is_array()) {
+            for (const auto& item : workerAliases) {
+                if (!item.is_string()) continue;
+                std::string alias = ToLower(Trim(item.get<std::string>()));
+                if (alias.empty()) continue;
+                policy.allowedWorkers.insert(alias);
+                policy.hasAllowlist = true;
+            }
+        }
+        if (workerConfigs.is_object()) {
+            for (auto it = workerConfigs.begin(); it != workerConfigs.end(); ++it) {
+                std::string alias = ToLower(Trim(it.key()));
+                if (alias.empty() || !it.value().is_object()) continue;
+                json values = json::object();
+                for (auto value = it.value().begin(); value != it.value().end(); ++value) {
+                    if (value.value().is_string() && !value.value().get<std::string>().empty()) {
+                        values[value.key()] = value.value();
+                    }
+                }
+                if (!values.empty()) policy.workerConfigs[alias] = values;
+            }
+        }
+        policy.autonomy = Trim(autonomy);
+        {
+            std::lock_guard<std::mutex> lock(policyMutex_);
+            policies_[coordinatorId] = policy;
+        }
+    }
     std::vector<std::string> args{
         "--mcp-bridge",
         "--pipe",
@@ -181,16 +223,41 @@ json McpBridge::HandleRequest(const json& request) {
     const json params = request.value("params", json::object());
     try {
         if (method == "list_agents") {
+            const std::string coordinatorId = Trim(params.value("coordinatorId", ""));
+            CoordinatorPolicy policy;
+            const bool hasPolicy = PolicyFor(coordinatorId, policy);
             Config snapshot = SnapshotConfig();
             json agents = json::array();
             for (const auto& ext : snapshot.agentExtensions) {
                 if (!ext.enabled) continue;
-                agents.push_back(json{
+                const std::string aliasKey = ToLower(Trim(ext.alias));
+                if (hasPolicy && policy.hasAllowlist &&
+                    !policy.allowedWorkers.count(aliasKey)) {
+                    continue;
+                }
+                json effectiveConfig = ext.configValues;
+                if (hasPolicy && policy.workerConfigs.is_object() &&
+                    policy.workerConfigs.contains(aliasKey) &&
+                    policy.workerConfigs[aliasKey].is_object()) {
+                    for (auto it = policy.workerConfigs[aliasKey].begin();
+                         it != policy.workerConfigs[aliasKey].end(); ++it) {
+                        effectiveConfig[it.key()] = it.value();
+                    }
+                }
+                json entry{
                     {"id", ext.id},
                     {"alias", ext.alias},
                     {"name", ext.name},
                     {"description", ext.description},
-                });
+                    {"configValues", effectiveConfig},
+                };
+                const std::string model =
+                    effectiveConfig.is_object() && effectiveConfig.contains("model") &&
+                            effectiveConfig["model"].is_string()
+                        ? effectiveConfig["model"].get<std::string>()
+                        : "";
+                if (!model.empty()) entry["model"] = model;
+                agents.push_back(entry);
             }
             return json{{"ok", true}, {"agents", agents}};
         }
@@ -220,23 +287,40 @@ json McpBridge::HandleDispatch(const json& params) {
     std::string prompt = Trim(params.value("prompt", ""));
     std::string repoPath = Trim(params.value("repoPath", ""));
     std::string coordinatorId = Trim(params.value("coordinatorId", ""));
-    std::string autonomy = Trim(params.value("autonomy", "auto"));
-    bool autoApprove = params.value("autoApprove", autonomy != "collaborate");
     if (alias.empty()) return ToolError("alias is required");
     if (prompt.empty()) return ToolError("prompt is required");
     AgentExtension ext;
     json found = FindEnabledExtension(alias, ext);
     if (!found.value("ok", false)) return found;
+    CoordinatorPolicy policy;
+    const bool hasPolicy = PolicyFor(coordinatorId, policy);
+    const std::string aliasKey = ToLower(Trim(ext.alias));
+    if (hasPolicy && policy.hasAllowlist && !policy.allowedWorkers.count(aliasKey)) {
+        return ToolError(UiText("本轮 Fusion 不允许调度 @" + ext.alias,
+                                "Worker @" + ext.alias + " is not allowed in this Fusion run"));
+    }
+    if (repoPath.empty() && hasPolicy) repoPath = policy.repoPath;
+    json configValues = json::object();
+    if (hasPolicy && policy.workerConfigs.is_object() &&
+        policy.workerConfigs.contains(aliasKey) &&
+        policy.workerConfigs[aliasKey].is_object()) {
+        configValues = policy.workerConfigs[aliasKey];
+    }
+    std::string autonomy = Trim(params.value("autonomy", ""));
+    if (autonomy.empty()) {
+        autonomy = hasPolicy && !policy.autonomy.empty() ? policy.autonomy : "auto";
+    }
+    bool autoApprove = params.value("autoApprove", autonomy != "collaborate");
     json task = AgentTaskManager::Instance().StartTask(
         ext, repoPath, prompt, "", "", "", coordinatorId, prompt,
-        json::array(), json::object(), autoApprove, json::array(), autonomy);
+        json::array(), configValues, autoApprove, json::array(), autonomy);
     return json{{"ok", true}, {"task", task}};
 }
 
 json McpBridge::HandleWait(const json& params) {
     std::string taskId = params.value("taskId", "");
     if (taskId.empty()) return ToolError("taskId is required");
-    int timeoutSec = params.value("timeoutSeconds", 120);
+    int timeoutSec = std::max(1, std::min(1800, params.value("timeoutSeconds", 120)));
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(std::max(1, timeoutSec));
     while (std::chrono::steady_clock::now() < deadline) {

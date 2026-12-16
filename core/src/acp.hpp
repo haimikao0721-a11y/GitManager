@@ -15,7 +15,8 @@ namespace gs {
 json DetectAgentExtension(const AgentExtension& ext);
 json DetectAgentExtensions(const Config& config);
 json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd = {},
-                   bool loadModels = false);
+                   bool loadModels = false, const std::string& requestedAuthMethod = {},
+                   bool authOnly = false);
 
 class AgentTaskManager {
 public:

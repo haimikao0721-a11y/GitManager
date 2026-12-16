@@ -9,12 +9,44 @@ second turn reports completion.
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 log_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+auth_mode = sys.argv[2] if len(sys.argv) > 2 else ""
 prompt_count = 0
 session_id = "mock-session"
+
+
+def auth_methods() -> list[dict]:
+    if auth_mode == "terminal":
+        return [
+            {
+                "id": "opencode-login",
+                "name": "Login with opencode",
+                "description": "Run `opencode auth login` in the terminal",
+                "_meta": {
+                    "terminal-auth": {
+                        "command": "opencode",
+                        "args": ["auth", "login"],
+                        "label": "OpenCode Login",
+                    }
+                },
+            }
+        ]
+    if auth_mode == "agent":
+        return [
+            {"id": "terminal-login", "name": "Terminal Login", "type": "terminal"},
+            {"id": "agent-login", "name": "Agent Login"},
+        ]
+    if auth_mode == "fallback":
+        return [
+            {"id": "cached_token", "name": "Cached Token"},
+            {"id": "agent-login", "name": "Agent Login"},
+        ]
+    return []
 
 
 def log(entry: dict) -> None:
@@ -51,6 +83,8 @@ def notify(text: str) -> None:
 
 def main() -> int:
     global prompt_count, session_id
+    if auth_mode == "env":
+        log({"method": "acp-env", "authContent": os.environ.get("OPENCODE_AUTH_CONTENT", "")})
     for raw in sys.stdin:
         line = raw.strip()
         if not line:
@@ -78,9 +112,29 @@ def main() -> int:
                             "embeddedContext": True,
                         },
                     },
-                    "authMethods": [],
+                    "authMethods": auth_methods(),
                 },
             )
+        elif method == "authenticate":
+            method_id = params.get("methodId", "")
+            if auth_mode == "fallback" and method_id == "cached_token":
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32000, "message": "cached token expired"},
+                    }
+                )
+            elif auth_mode == "terminal":
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32000, "message": "terminal login required"},
+                    }
+                )
+            else:
+                reply(request_id, {})
         elif method == "session/new":
             reply(
                 request_id,
@@ -102,7 +156,70 @@ def main() -> int:
             reply(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
             prompt_count += 1
-            if prompt_count == 1:
+            if auth_mode == "steps":
+                # Exercise ACP's pending -> in_progress -> completed sequence;
+                # the last update intentionally omits the title.
+                update = {
+                    "sessionId": session_id,
+                    "update": {
+                        "sessionUpdate": "tool_call",
+                        "toolCallId": "call-seq-1",
+                        "kind": "bash",
+                        "status": "pending",
+                    },
+                }
+                send({"jsonrpc": "2.0", "method": "session/update", "params": update})
+                update = {
+                    "sessionId": session_id,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "call-seq-1",
+                        "title": "echo hello",
+                        "status": "in_progress",
+                    },
+                }
+                send({"jsonrpc": "2.0", "method": "session/update", "params": update})
+                update = {
+                    "sessionId": session_id,
+                    "update": {
+                        "sessionUpdate": "tool_call_update",
+                        "toolCallId": "call-seq-1",
+                        "status": "completed",
+                    },
+                }
+                send({"jsonrpc": "2.0", "method": "session/update", "params": update})
+                for text in ("thinking 1 ", "thinking 2 ", "thinking 3 "):
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": session_id,
+                                "update": {
+                                    "sessionUpdate": "agent_thought_chunk",
+                                    "content": {"type": "text", "text": text},
+                                },
+                            },
+                        }
+                    )
+                    time.sleep(0.08)
+                for text in ("Tool ", "finished.\n"):
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "session/update",
+                            "params": {
+                                "sessionId": session_id,
+                                "update": {
+                                    "sessionUpdate": "agent_message_chunk",
+                                    "content": {"type": "text", "text": text},
+                                },
+                            },
+                        }
+                    )
+                    time.sleep(0.08)
+                reply(request_id, {"stopReason": "end_turn"})
+            elif prompt_count == 1:
                 notify("I finished the first part. Should I continue?\n")
                 reply(request_id, {"stopReason": "end_turn"})
             else:

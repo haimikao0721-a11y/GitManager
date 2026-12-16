@@ -92,6 +92,15 @@ import { createAgentTaskSlice, type AgentTaskSlice } from '@/store/agentTaskSlic
 const cancelledAgentPlans = new Set<string>()
 const cancelledCoordinators = new Set<string>()
 
+function isLiveTaskStatus(status: AgentTask['status']): boolean {
+  return (
+    status === 'queued' ||
+    status === 'starting' ||
+    status === 'running' ||
+    status === 'waiting_permission'
+  )
+}
+
 type LoadingKey =
   | 'bootstrap'
   | 'scan'
@@ -246,6 +255,7 @@ export interface AppState extends TerminalSlice, AgentTaskSlice {
   extensionModelsError: Record<string, string>
   detectingExtensions: boolean
   probingExtensionId: string
+  authenticatingExtensionId: string
   loadingModels: Record<string, boolean>
   agentPlans: AgentPlan[]
   agentCoordinator: AgentCoordinatorRun | null
@@ -263,6 +273,10 @@ export interface AppState extends TerminalSlice, AgentTaskSlice {
   saveExtension: (ext: AgentExtension, silent?: boolean) => Promise<boolean>
   deleteExtension: (id: string) => Promise<void>
   probeExtensionAcp: (id: string, enableOnSuccess?: boolean) => Promise<AgentAcpProbeResult | null>
+  authenticateExtensionAcp: (
+    id: string,
+    methodId?: string
+  ) => Promise<AgentAcpProbeResult | null>
   loadExtensionModels: (id: string, silent?: boolean) => Promise<AgentAcpProbeResult | null>
   setAgentDispatchOpen: (open: boolean, prefill?: string) => void
   setAgentDrawerOpen: (open: boolean) => void
@@ -536,6 +550,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     extensionModelsError: {},
     detectingExtensions: false,
     probingExtensionId: '',
+    authenticatingExtensionId: '',
     loadingModels: {},
     agentPlans: [],
     agentCoordinator: null,
@@ -1520,6 +1535,42 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
     },
 
+    authenticateExtensionAcp: async (id, methodId = '') => {
+      set({ authenticatingExtensionId: id })
+      try {
+        const cwd = get().selectedRepoPath || get().system?.home || get().system?.cwd || ''
+        const res = await call<AgentAcpProbeResult>('extensions.authenticate', {
+          id,
+          cwd,
+          methodId
+        })
+        set((state) => ({
+          extensionProbes: {
+            ...state.extensionProbes,
+            [id]: res
+          }
+        }))
+        const ok = Boolean(res.ok) && !res.authError
+        if (ok) {
+          const name = res.agentInfo?.title || res.agentInfo?.name || id
+          get().toast('success', tStatic('extAutoLoginSuccess', { name }))
+          await get().loadExtensionModels(id, true)
+        } else {
+          get().toast(
+            'error',
+            tStatic('extAutoLoginFailed'),
+            res.authError || res.error || res.configError
+          )
+        }
+        return res
+      } catch (error) {
+        fail(error, tStatic('extAutoLoginFailed'))
+        return null
+      } finally {
+        set({ authenticatingExtensionId: '' })
+      }
+    },
+
     loadExtensionModels: async (id, silent = false) => {
       if (get().loadingModels[id]) return null
       set((state) => ({
@@ -1730,6 +1781,9 @@ export const useAppStore = create<AppState>()((set, get) => {
       attachments = []
     }) => {
       if (!brainAlias || workerAliases.length === 0 || !goal.trim()) return null
+      if (get().agentCoordinator?.status === 'running') {
+        get().cancelAgentCoordinator()
+      }
       const runId = `coord_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
       const run: AgentCoordinatorRun = {
         id: runId,
@@ -1783,24 +1837,55 @@ export const useAppStore = create<AppState>()((set, get) => {
         let task: AgentTask | null = null
         while (true) {
           await new Promise((resolve) => window.setTimeout(resolve, 1200))
-          if (cancelledCoordinators.has(runId)) {
-            if (task) await get().cancelAgentTask(task.id)
-            return task
-          }
           const res = await call<{ task: AgentTask }>('agent.task.get', {
             id: taskId
           }).catch(() => null)
+          if (res?.task) {
+            task = res.task
+            get().handleAgentTaskEvent({ event: 'update', task })
+          }
+          if (cancelledCoordinators.has(runId)) {
+            if (task && isLiveTaskStatus(task.status)) await get().cancelAgentTask(task.id)
+            return task
+          }
           if (!res?.task) return task
-          task = res.task
-          get().handleAgentTaskEvent({ event: 'update', task })
           if (
-            task.status === 'completed' ||
-            task.status === 'failed' ||
-            task.status === 'cancelled'
+            task &&
+            (task.status === 'completed' ||
+              task.status === 'failed' ||
+              task.status === 'cancelled' ||
+              task.status === 'paused')
           ) {
             return task
           }
         }
+      }
+
+      const collectRunTasks = async (): Promise<AgentTask[]> => {
+        const byId = new Map<string, AgentTask>()
+        for (const task of get().agentTasks) {
+          if (task.threadId === runId) byId.set(task.id, task)
+        }
+        try {
+          const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
+          for (const task of res.tasks ?? []) {
+            if (task.threadId === runId) byId.set(task.id, task)
+          }
+        } catch {
+          // Fall back to the in-memory store snapshot.
+        }
+        return [...byId.values()]
+      }
+
+      const resetRunForJson = () => {
+        updateRun((current) => ({
+          ...current,
+          mode: 'json',
+          status: 'running',
+          rounds: [],
+          summary: '',
+          currentTaskId: ''
+        }))
       }
 
       const extractJson = (text: string): any | null => {
@@ -1817,6 +1902,27 @@ export const useAppStore = create<AppState>()((set, get) => {
       }
 
       let previousResults = ''
+      let previousBrainTaskId = ''
+      const workerHints = (): string => {
+        const extensions = get().config?.agentExtensions ?? []
+        return workerAliases
+          .map((alias) => {
+            const ext = extensions.find(
+              (item) => item.alias.toLowerCase() === alias.toLowerCase()
+            )
+            const model = workerConfigValues?.[alias.toLowerCase()]?.model || ''
+            const name = ext?.name && ext.name !== alias ? ext.name : ''
+            const label = [name, model].filter(Boolean).join(' · ')
+            const description = String(ext?.description ?? '')
+              .replace(/\s+/g, ' ')
+              .trim()
+              .slice(0, 120)
+            return `- @${alias}${label ? ` (${label})` : ''}${
+              description ? ` — ${description}` : ''
+            }`
+          })
+          .join('\n')
+      }
       if (useMcp) {
         try {
           const server = await window.api.invoke<{
@@ -1824,7 +1930,13 @@ export const useAppStore = create<AppState>()((set, get) => {
             command: string
             args: string[]
             env?: unknown
-          }>('mcp.info', { coordinatorId: runId, repoPath })
+          }>('mcp.info', {
+            coordinatorId: runId,
+            repoPath,
+            workerAliases,
+            workerConfigs: workerConfigValues ?? {},
+            autonomy: get().agentAutonomy
+          })
           const round = {
             index: 1,
             brainTaskId: '',
@@ -1835,89 +1947,105 @@ export const useAppStore = create<AppState>()((set, get) => {
             tasks: [] as AgentCoordinatorRun['rounds'][number]['tasks']
           }
           updateRun((current) => ({ ...current, rounds: [round] }))
+          const level = run.fusion?.level ?? difficulty ?? 'standard'
           const mcpPrompt = [
-            'You are the coordinator ("brain") for a multi-ACP workflow.',
-            `Worker ACPs available: ${workerAliases.map((alias) => `@${alias}`).join(', ')}.`,
+            'You are the coordinator ("brain") for a multi-ACP Fusion workflow.',
+            'Worker ACPs allowed in this run:',
+            workerHints(),
             `Goal: ${run.goal}`,
             `Repository: ${repoPath || '(current workspace)'}`,
+            `Workload profile: ${level}. ${
+              level === 'light'
+                ? 'Keep the workflow short and focused; one well-chosen worker is usually enough.'
+                : level === 'heavy'
+                  ? 'Be thorough; split the work across multiple workers where useful, verify, and iterate until the goal is complete.'
+                  : 'Balance speed and quality; split only when it clearly helps.'
+            }`,
             '',
             'You have these MCP tools:',
-            '- acp_list_agents: list enabled worker ACPs',
-            '- acp_dispatch(alias, prompt, repoPath?): start a worker task and get a taskId',
+            '- acp_list_agents: list the allowed worker ACPs with their configured models and descriptions',
+            '- acp_dispatch(alias, prompt, repoPath?): start a worker task and get a taskId (dispatch independent workers in parallel when useful)',
             '- acp_status(taskId): inspect a worker task',
-            '- acp_wait(taskId, timeoutSeconds?): wait until the worker finishes',
+            '- acp_wait(taskId, timeoutSeconds?): wait until the worker finishes (if timedOut is true, wait again)',
             '- acp_cancel(taskId): cancel a worker task',
             '',
-            'Use the tools to actually dispatch worker ACPs, wait for their results, and continue until the goal is complete. Do not just describe the plan. When finished, summarize what was done.'
+            'If the goal explicitly names particular workers (by @alias or name) or assigns roles, honor that intent: dispatch only the requested allowed workers and follow the division of labor. If not specified, choose the best workers yourself.',
+            'Every worker keeps its own configured model and thinking settings. Write clear, self-contained prompts, use only the allowed worker aliases, dispatch workers in parallel when the work is independent, inspect their results, retry or reassign after failures when useful, and continue until the goal is complete. Do not just describe a plan; when finished, give a concise summary of what was done and verified.'
           ].join('\n')
-          const brainTask = await window.api
-            .invoke<{ task: AgentTask }>('agent.task.start', {
-              alias: brainAlias,
-              prompt: mcpPrompt,
-              repoPath,
-              attachments,
-              mcpServers: [server],
-              configValues: brainConfigValues ?? {}
-            })
-            .then((res) => res.task)
-            .catch(() => null)
+          const brainTask = await get().startAgentTask({
+            aliasOrId: brainAlias,
+            prompt: mcpPrompt,
+            repoPath,
+            attachments,
+            mcpServers: [server],
+            configValues: brainConfigValues ?? {},
+            threadId: runId,
+            silent: true
+          })
           if (!brainTask) {
+            resetRunForJson()
+          } else {
             updateRun((current) => ({
               ...current,
-              status: 'failed',
-              summary: '无法启动 MCP 大脑任务'
+              currentTaskId: brainTask.id,
+              rounds: current.rounds.map((item) => ({
+                ...item,
+                brainTaskId: brainTask.id
+              }))
             }))
-            cancelledCoordinators.delete(runId)
-            return runId
+            const finalTask = await waitForTask(brainTask.id)
+            if (cancelledCoordinators.has(runId)) {
+              updateRun((current) => ({ ...current, status: 'cancelled' }))
+              cancelledCoordinators.delete(runId)
+              return runId
+            }
+            const dispatched = (await collectRunTasks()).filter(
+              (task) => task.id !== brainTask.id
+            )
+            if (cancelledCoordinators.has(runId)) {
+              updateRun((current) => ({ ...current, status: 'cancelled' }))
+              cancelledCoordinators.delete(runId)
+              return runId
+            }
+            if (dispatched.length === 0) {
+              // The brain ignored or could not reach the MCP bridge; fall back
+              // to the JSON round loop so the run still coordinates workers.
+              resetRunForJson()
+            } else {
+              const output = finalTask?.outputText || finalTask?.thoughtText || ''
+              const finalStatus =
+                finalTask?.status === 'completed'
+                  ? 'completed'
+                  : finalTask?.status === 'cancelled'
+                    ? 'cancelled'
+                    : 'failed'
+              updateRun((current) => ({
+                ...current,
+                status: finalStatus,
+                summary: output.slice(0, 6000) || finalTask?.error || 'MCP 大脑任务已结束',
+                rounds: current.rounds.map((item) => ({
+                  ...item,
+                  brainOutput: output,
+                  status: finalStatus,
+                  error: finalTask?.error || ''
+                }))
+              }))
+              if (finalStatus === 'completed') {
+                get().toast('success', 'MCP 大脑调度完成')
+              } else {
+                get().toast('error', 'MCP 大脑调度失败', finalTask?.error || output)
+              }
+              cancelledCoordinators.delete(runId)
+              return runId
+            }
           }
-          updateRun((current) => ({
-            ...current,
-            currentTaskId: brainTask.id,
-            rounds: current.rounds.map((item) => ({
-              ...item,
-              brainTaskId: brainTask.id
-            }))
-          }))
-          const finalTask = await waitForTask(brainTask.id)
+        } catch {
           if (cancelledCoordinators.has(runId)) {
             updateRun((current) => ({ ...current, status: 'cancelled' }))
             cancelledCoordinators.delete(runId)
             return runId
           }
-          const output = finalTask?.outputText || finalTask?.thoughtText || ''
-          const finalStatus =
-            finalTask?.status === 'completed'
-              ? 'completed'
-              : finalTask?.status === 'cancelled'
-                ? 'cancelled'
-                : 'failed'
-          updateRun((current) => ({
-            ...current,
-            status: finalStatus,
-            summary: output.slice(0, 3000) || finalTask?.error || 'MCP 大脑任务已结束',
-            rounds: current.rounds.map((item) => ({
-              ...item,
-              brainOutput: output,
-              status: finalStatus,
-              error: finalTask?.error || ''
-            }))
-          }))
-          if (finalStatus === 'completed') {
-            get().toast('success', 'MCP 大脑调度完成')
-          } else {
-            get().toast('error', 'MCP 大脑调度失败', finalTask?.error || output)
-          }
-          cancelledCoordinators.delete(runId)
-          return runId
-        } catch (error) {
-          updateRun((current) => ({
-            ...current,
-            status: 'failed',
-            summary: errorMessage(error)
-          }))
-          get().toast('error', 'MCP 工具桥调用失败', errorMessage(error))
-          cancelledCoordinators.delete(runId)
-          return runId
+          resetRunForJson()
         }
       }
 
@@ -1938,23 +2066,28 @@ export const useAppStore = create<AppState>()((set, get) => {
           }
           updateRun((current) => ({ ...current, rounds: [...current.rounds, round] }))
 
+          const level = run.fusion?.level ?? difficulty ?? 'standard'
           const brainPrompt = [
-            'You are the coordinator ("brain") for a multi-ACP workflow.',
-            `Worker ACPs available: ${workerAliases.map((alias) => `@${alias}`).join(', ')}.`,
+            'You are the coordinator ("brain") for a multi-ACP Fusion workflow.',
+            'Worker ACPs available:',
+            workerHints(),
             `Goal: ${run.goal}`,
             `Repository: ${repoPath || '(current workspace)'}`,
-            `Workload profile: ${difficulty ?? 'standard'}. ${
-              difficulty === 'light'
-                ? 'Keep the workflow short and cheap; one worker step is usually enough.'
-                : difficulty === 'heavy'
-                  ? 'Be thorough; split the work across multiple workers and verify before finishing.'
-                  : 'Balance speed and quality; split only when useful.'
+            `Workload profile: ${level}. ${
+              level === 'light'
+                ? 'Keep the workflow short and focused; one well-chosen worker is usually enough.'
+                : level === 'heavy'
+                  ? 'Be thorough; split the work across multiple workers where useful, verify, and iterate until the goal is complete.'
+                  : 'Balance speed and quality; split only when it clearly helps.'
             }`,
             `Round ${roundIndex} of ${run.maxRounds}.`,
             previousResults
               ? `Previous worker results:\n${previousResults}`
               : 'No worker tasks have run yet.',
             '',
+            'If the goal explicitly names particular workers (by @alias or name) or assigns roles, honor that intent: request only the requested allowed workers and follow the division of labor. If not specified, choose the best workers yourself.',
+            'Each worker keeps its own configured model and thinking settings. Use only the listed worker aliases.',
+            'You may request multiple independent worker tasks in one round; they run in parallel. If a worker fails, retry or reassign it in the next round when useful.',
             'Respond with ONLY one JSON object, no markdown and no extra text:',
             '{"done": false, "tasks": [{"alias": "opencode", "prompt": "..."}]}',
             'or when the goal is complete:',
@@ -1967,7 +2100,9 @@ export const useAppStore = create<AppState>()((set, get) => {
             prompt: brainPrompt,
             repoPath,
             attachments: roundIndex === 1 ? attachments : [],
-            configValues: brainConfigValues
+            configValues: brainConfigValues,
+            parentId: roundIndex > 1 ? previousBrainTaskId : '',
+            threadId: runId
           })
           if (!brainTask) {
             updateRun((current) => ({
@@ -1977,6 +2112,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             }))
             return runId
           }
+          previousBrainTaskId = brainTask.id
           updateRun((current) => ({
             ...current,
             currentTaskId: brainTask.id,
@@ -2059,14 +2195,9 @@ export const useAppStore = create<AppState>()((set, get) => {
             return runId
           }
 
-          const results: string[] = []
+          const results: string[] = new Array(requestedTasks.length).fill('')
           let roundFailed = false
-          for (let taskIndex = 0; taskIndex < requestedTasks.length; taskIndex++) {
-            if (cancelledCoordinators.has(runId)) {
-              updateRun((current) => ({ ...current, status: 'cancelled' }))
-              return runId
-            }
-            const requested = requestedTasks[taskIndex]
+          const runWorkerTask = async (requested: any, taskIndex: number) => {
             const alias = String(requested?.alias ?? '').toLowerCase()
             const prompt = String(requested?.prompt ?? '').trim()
             const workerId = `${runId}_r${roundIndex}_t${taskIndex}`
@@ -2088,11 +2219,8 @@ export const useAppStore = create<AppState>()((set, get) => {
               )
             }))
 
-            if (!workerAliases.includes(alias) || !prompt) {
+            const failWorker = (error: string) => {
               roundFailed = true
-              const error = !workerAliases.includes(alias)
-                ? `未授权或未选择的 worker：@${alias || '(empty)'}`
-                : 'worker 任务为空'
               updateRun((current) => ({
                 ...current,
                 rounds: current.rounds.map((item) =>
@@ -2108,35 +2236,28 @@ export const useAppStore = create<AppState>()((set, get) => {
                     : item
                 )
               }))
-              results.push(`@${alias || 'unknown'}: ${error}`)
-              continue
+              results[taskIndex] = `@${alias || 'unknown'}: ${error}`
+            }
+
+            if (!workerAliases.includes(alias) || !prompt) {
+              failWorker(
+                !workerAliases.includes(alias)
+                  ? `未授权或未选择的 worker：@${alias || '(empty)'}`
+                  : 'worker 任务为空'
+              )
+              return
             }
 
             const workerTask = await get().startAgentTask({
               aliasOrId: alias,
               prompt,
               repoPath,
-              configValues: workerConfigValues?.[alias] ?? {}
+              configValues: workerConfigValues?.[alias] ?? {},
+              threadId: runId
             })
             if (!workerTask) {
-              roundFailed = true
-              updateRun((current) => ({
-                ...current,
-                rounds: current.rounds.map((item) =>
-                  item.index === roundIndex
-                    ? {
-                        ...item,
-                        tasks: item.tasks.map((task) =>
-                          task.id === workerId
-                            ? { ...task, status: 'failed', error: '无法启动 worker 任务' }
-                            : task
-                        )
-                      }
-                    : item
-                )
-              }))
-              results.push(`@${alias}: 无法启动 worker 任务`)
-              continue
+              failWorker('无法启动 worker 任务')
+              return
             }
             updateRun((current) => ({
               ...current,
@@ -2155,10 +2276,7 @@ export const useAppStore = create<AppState>()((set, get) => {
               )
             }))
             const workerFinal = await waitForTask(workerTask.id)
-            if (cancelledCoordinators.has(runId)) {
-              updateRun((current) => ({ ...current, status: 'cancelled' }))
-              return runId
-            }
+            if (cancelledCoordinators.has(runId)) return
             const workerStatus =
               workerFinal?.status === 'completed'
                 ? 'completed'
@@ -2186,14 +2304,22 @@ export const useAppStore = create<AppState>()((set, get) => {
                   : item
               )
             }))
-            results.push(
-              `@${alias} (${workerStatus}):\n${
-                workerFinal?.outputText || workerFinal?.error || '(no output)'
-              }`
-            )
+            results[taskIndex] = `@${alias} (${workerStatus}):\n${
+              workerFinal?.outputText || workerFinal?.error || '(no output)'
+            }`
           }
 
-          previousResults = results.join('\n\n').slice(-16000)
+          await Promise.all(
+            requestedTasks.map((requested: any, taskIndex: number) =>
+              runWorkerTask(requested, taskIndex)
+            )
+          )
+          if (cancelledCoordinators.has(runId)) {
+            updateRun((current) => ({ ...current, status: 'cancelled' }))
+            return runId
+          }
+
+          previousResults = results.filter(Boolean).join('\n\n').slice(-32000)
           updateRun((current) => ({
             ...current,
             rounds: current.rounds.map((item) =>
@@ -2228,8 +2354,18 @@ export const useAppStore = create<AppState>()((set, get) => {
       const current = get().agentCoordinator
       if (!current || current.status !== 'running') return
       cancelledCoordinators.add(current.id)
-      if (current.currentTaskId) {
-        void get().cancelAgentTask(current.currentTaskId)
+      const liveIds = new Set<string>()
+      if (current.currentTaskId) liveIds.add(current.currentTaskId)
+      for (const task of get().agentTasks) {
+        if (task.threadId === current.id && isLiveTaskStatus(task.status)) {
+          liveIds.add(task.id)
+        }
+      }
+      for (const round of current.rounds ?? []) {
+        if (round.brainTaskId) liveIds.add(round.brainTaskId)
+        for (const task of round.tasks ?? []) {
+          if (task.taskId) liveIds.add(task.taskId)
+        }
       }
       set((state) => ({
         agentCoordinator:
@@ -2237,6 +2373,19 @@ export const useAppStore = create<AppState>()((set, get) => {
             ? { ...state.agentCoordinator, status: 'cancelled' }
             : state.agentCoordinator
       }))
+      void (async () => {
+        try {
+          const res = await call<{ tasks: AgentTask[] }>('agent.task.list')
+          for (const task of res.tasks ?? []) {
+            if (task.threadId === current.id && isLiveTaskStatus(task.status)) {
+              liveIds.add(task.id)
+            }
+          }
+        } catch {
+          // The in-memory id set above is still enough to cancel active tasks.
+        }
+        await Promise.all([...liveIds].map((id) => get().cancelAgentTask(id)))
+      })()
     },
 
     clearAgentSessionHistory: async (repoPath) => {

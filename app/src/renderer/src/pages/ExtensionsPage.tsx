@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   KeyRound,
+  LogIn,
   Play,
   Plus,
   RefreshCw,
@@ -17,7 +18,14 @@ import {
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { AgentExtension } from '@/types/api'
-import { AGENT_MODEL_STALE_MS, configOptionValue, flattenOptionValues } from '@/lib/agentConfig'
+import {
+  AGENT_MODEL_STALE_MS,
+  authMethodId,
+  configOptionValue,
+  flattenOptionValues,
+  isAgentAuthMethod,
+  terminalAuthCommand
+} from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import {
   Badge,
@@ -100,10 +108,12 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
   const loadingModels = useAppStore((state) => state.loadingModels)
   const detectingExtensions = useAppStore((state) => state.detectingExtensions)
   const probingExtensionId = useAppStore((state) => state.probingExtensionId)
+  const authenticatingExtensionId = useAppStore((state) => state.authenticatingExtensionId)
   const detectExtensions = useAppStore((state) => state.detectExtensions)
   const saveExtension = useAppStore((state) => state.saveExtension)
   const deleteExtension = useAppStore((state) => state.deleteExtension)
   const probeExtensionAcp = useAppStore((state) => state.probeExtensionAcp)
+  const authenticateExtensionAcp = useAppStore((state) => state.authenticateExtensionAcp)
   const loadExtensionModels = useAppStore((state) => state.loadExtensionModels)
   const runInTerminal = useAppStore((state) => state.runInTerminal)
   const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
@@ -252,9 +262,24 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
           const st = extensionStatuses[ext.id]
           const probe = extensionProbes[ext.id]
           const isProbing = probingExtensionId === ext.id
+          const isAuthenticating = authenticatingExtensionId === ext.id
           const installed = Boolean(st?.installed)
           const brokenShim = Boolean(st?.brokenShim)
           const configOptions = extensionModels[ext.id] ?? []
+          const authMethods = probe?.authMethods ?? []
+          const agentAuthMethods = authMethods.filter(isAgentAuthMethod)
+          const acpLoginCommand =
+            terminalAuthCommand(ext, authMethods) || ext.loginCommand || ''
+          const autoLoginHint = [
+            t('extAutoLoginHint'),
+            agentAuthMethods.length > 0
+              ? agentAuthMethods
+                  .map((method) => method.name || authMethodId(method))
+                  .join(' / ')
+              : ''
+          ]
+            .filter(Boolean)
+            .join(' · ')
           const authFailed = Boolean(probe?.authError)
           const modelsLoaded = Boolean(extensionModelsUpdatedAt[ext.id]) && configOptions.length > 0
           // Only trust verified probe/session results; otherwise show an
@@ -395,11 +420,16 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                       </span>
                     </div>
                   ) : null}
-                  {ext.loginCommand && installed && !loggedIn ? (
+                  {acpLoginCommand && installed && !loggedIn ? (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="shrink-0 text-[var(--faint)]">{t('extLoginCmdLabel')}</span>
-                      <span className="code-font truncate text-[var(--muted)]" title={ext.loginCommand}>
-                        {ext.loginCommand}
+                      <span
+                        className="shrink-0 text-[var(--faint)]"
+                        title={t('extLoginCmdAutoLabel')}
+                      >
+                        {t('extLoginCmdLabel')}
+                      </span>
+                      <span className="code-font truncate text-[var(--muted)]" title={acpLoginCommand}>
+                        {acpLoginCommand}
                       </span>
                     </div>
                   ) : null}
@@ -560,12 +590,26 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                   </Button>
                 ) : null}
 
-                {ext.loginCommand && installed ? (
+                {installed && agentAuthMethods.length > 0 ? (
                   <Button
                     size="sm"
                     variant={loggedIn ? 'ghost' : 'secondary'}
-                    title={ext.loginCommand}
-                    onClick={() => void runInTerminal(ext.loginCommand)}
+                    loading={isAuthenticating}
+                    disabled={!installed || isAuthenticating || isProbing}
+                    title={autoLoginHint}
+                    onClick={() => void authenticateExtensionAcp(ext.id)}
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    {t('extAutoLoginBtn')}
+                  </Button>
+                ) : null}
+
+                {acpLoginCommand && installed ? (
+                  <Button
+                    size="sm"
+                    variant={loggedIn ? 'ghost' : 'secondary'}
+                    title={acpLoginCommand}
+                    onClick={() => void runInTerminal(acpLoginCommand)}
                   >
                     <KeyRound className="h-3.5 w-3.5" />
                     {loggedIn ? t('extReloginBtn') : t('extLoginBtn')}

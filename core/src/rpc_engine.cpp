@@ -1551,6 +1551,19 @@ json Dispatch(const std::string& method, const json& params) {
         throw RpcError("extension_not_found",
                        UiText("未找到扩展：" + id, "Extension not found: " + id));
     }
+    if (method == "extensions.authenticate") {
+        Config snapshot = SnapshotConfig();
+        std::string id = Trim(S(params, "id"));
+        std::string cwd = S(params, "cwd", g_dataDir);
+        std::string methodId = Trim(S(params, "methodId"));
+        for (const auto& ext : snapshot.agentExtensions) {
+            if (ext.id == id || ext.alias == id) {
+                return ProbeAgentAcp(ext, cwd, false, methodId, true);
+            }
+        }
+        throw RpcError("extension_not_found",
+                       UiText("未找到扩展：" + id, "Extension not found: " + id));
+    }
     if (method == "extensions.models") {
         Config snapshot = SnapshotConfig();
         std::string id = Trim(S(params, "id"));
@@ -1564,7 +1577,14 @@ json Dispatch(const std::string& method, const json& params) {
                        UiText("未找到扩展：" + id, "Extension not found: " + id));
     }
     if (method == "mcp.info") {
-        return McpBridge::Instance().Info(S(params, "coordinatorId"), S(params, "repoPath"));
+        json workerAliases = params.contains("workerAliases") && params["workerAliases"].is_array()
+                                 ? params["workerAliases"]
+                                 : json::array();
+        json workerConfigs = params.contains("workerConfigs") && params["workerConfigs"].is_object()
+                                 ? params["workerConfigs"]
+                                 : json::object();
+        return McpBridge::Instance().Info(S(params, "coordinatorId"), S(params, "repoPath"),
+                                          workerAliases, workerConfigs, S(params, "autonomy"));
     }
     if (method == "agent.task.start") {
         Config snapshot = SnapshotConfig();

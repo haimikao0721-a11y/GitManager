@@ -42,6 +42,7 @@ export interface TerminalAgentCommandContext {
   printTerminalDocs: () => void
   printPendingAttachments: () => void
   writeThought: (task: AgentTask | null) => void
+  writeToolChain: (task: AgentTask | null) => void
 }
 
 const PERMISSION_COMMAND = /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i
@@ -334,6 +335,11 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
         ctx.reprintAgentPrompt()
         return
       }
+      if (text === '/tools' && followUpTask) {
+        ctx.writeToolChain(followUpTask)
+        ctx.reprintAgentPrompt()
+        return
+      }
       if (text.startsWith('/')) {
         // Unknown terminal command: let the ACP agent handle its own
         // slash commands (for example /compact) as a new prompt.
@@ -353,6 +359,11 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     const followUpTask = ctx.getFollowUpTask()
     if (text === '/think') {
       ctx.writeThought(followUpTask)
+      ctx.reprintAgentPrompt()
+      return
+    }
+    if (text === '/tools') {
+      ctx.writeToolChain(followUpTask)
       ctx.reprintAgentPrompt()
       return
     }

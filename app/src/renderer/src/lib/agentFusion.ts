@@ -1,16 +1,12 @@
-import type { AgentConfigOption, AgentExtension } from '@/types/api'
-import {
-  configOptionValue,
-  findConfigOption,
-  flattenOptionValues,
-  formatModelLabel
-} from '@/lib/agentConfig'
+﻿import type { AgentConfigOption, AgentExtension } from '@/types/api'
+import { configOptionValue, findConfigOption, formatModelLabel } from '@/lib/agentConfig'
 
 export type FusionLevel = 'light' | 'standard' | 'heavy'
 
 export interface FusionRouteRule {
   alias: string
   model: string
+  custom?: boolean
 }
 
 export interface FusionAssignment {
@@ -33,9 +29,9 @@ const ROUTE_STORAGE_KEY = 'gitmanager.agentRouter.v1'
 
 function loadRoutes(): Record<FusionLevel, FusionRouteRule> {
   const empty: Record<FusionLevel, FusionRouteRule> = {
-    light: { alias: '', model: '' },
-    standard: { alias: '', model: '' },
-    heavy: { alias: '', model: '' }
+    light: { alias: '', model: '', custom: false },
+    standard: { alias: '', model: '', custom: false },
+    heavy: { alias: '', model: '', custom: false }
   }
   try {
     const raw = window.localStorage.getItem(ROUTE_STORAGE_KEY)
@@ -46,7 +42,8 @@ function loadRoutes(): Record<FusionLevel, FusionRouteRule> {
     for (const level of ['light', 'standard', 'heavy'] as FusionLevel[]) {
       empty[level] = {
         alias: String(parsed.routes?.[level]?.alias ?? ''),
-        model: String(parsed.routes?.[level]?.model ?? '')
+        model: String(parsed.routes?.[level]?.model ?? ''),
+        custom: Boolean(parsed.routes?.[level]?.custom)
       }
     }
   } catch {
@@ -109,91 +106,116 @@ export function estimateFusionLevel(goal: string): FusionLevel {
   return score >= 3 ? 'heavy' : score >= 1 ? 'standard' : 'light'
 }
 
-function pickModel(
-  ext: AgentExtension,
-  options: AgentConfigOption[] | undefined,
-  level: FusionLevel,
-  routeModel: string
-): string {
-  if (routeModel) return routeModel
-  const modelOption = findConfigOption(options, 'model')
-  const values = flattenOptionValues(modelOption?.options)
-  if (values.length === 0) return configOptionValue(ext, modelOption)
-  const tokens =
-    level === 'light'
-      ? ['free', 'flash', 'haiku', 'mini', 'lite', 'nano', 'fast']
-      : level === 'heavy'
-        ? ['pro', 'opus', 'sonnet', 'max', 'ultra', 'thinking', 'reason']
-        : []
-  if (tokens.length > 0) {
-    const match = values.find((value) =>
-      tokens.some((token) =>
-        `${value.name} ${value.value}`.toLowerCase().includes(token)
-      )
-    )
-    if (match) return match.value
+function configuredStringValues(values: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(values ?? {})) {
+    if (typeof value === 'string' && value) out[key] = value
   }
-  return (
-    ext.configValues?.model ||
-    modelOption?.currentValue ||
-    values[0]?.value ||
-    ''
-  )
+  return out
 }
 
-function pickThinking(
-  options: AgentConfigOption[] | undefined,
-  level: FusionLevel
-): { id: string; value: string } {
-  const option = (options ?? []).find((item) => {
-    const signature = `${item.id} ${item.category ?? ''} ${item.name}`.toLowerCase()
-    return /think|reason|effort/.test(signature)
-  })
-  if (!option) return { id: '', value: '' }
-  const values = flattenOptionValues(option.options)
-  if (values.length === 0) return { id: '', value: '' }
-  const preferred =
-    level === 'light'
-      ? ['off', 'none', 'minimal', 'low', 'fast']
-      : level === 'heavy'
-        ? ['max', 'highest', 'extended', 'ultra', 'high']
-        : ['high', 'medium', 'default', 'standard', 'on']
-  for (const token of preferred) {
-    const match = values.find((item) =>
-      `${item.value} ${item.name}`.toLowerCase().includes(token)
-    )
-    if (match) return { id: option.id, value: match.value }
-  }
-  const fallback = level === 'heavy' ? values[values.length - 1] : values[0]
-  return { id: option.id, value: fallback?.value ?? '' }
-}
-
+/**
+ * Keep every ACP's own configured model / thinking / mode values. The Fusion
+ * level no longer rewrites them with keyword heuristics; only an explicit
+ * per-level route override (customised in Smart routing) may replace the
+ * brain's model.
+ */
 function assignmentFor(
   ext: AgentExtension,
   options: AgentConfigOption[] | undefined,
-  level: FusionLevel,
   routeModel: string
 ): FusionAssignment {
-  const model = pickModel(ext, options, level, routeModel)
-  const thinking = pickThinking(options, level)
-  const configValues: Record<string, string> = {}
+  const configValues = configuredStringValues(ext.configValues)
   const modelOption = findConfigOption(options, 'model')
-  if (model && modelOption) configValues[modelOption.id] = model
-  if (thinking.id && thinking.value) configValues[thinking.id] = thinking.value
+  const thinkingOption = (options ?? []).find((item) => {
+    const signature = `${item.id} ${item.category ?? ''} ${item.name}`.toLowerCase()
+    return /think|reason|effort/.test(signature)
+  })
+  const configuredModel =
+    (modelOption ? configOptionValue(ext, modelOption) : '') ||
+    configValues.model ||
+    ''
+  const model = routeModel || configuredModel
+  if (routeModel) {
+    const targetId = modelOption?.id || 'model'
+    configValues[targetId] = routeModel
+  }
+  const thinkingValue =
+    (thinkingOption ? configOptionValue(ext, thinkingOption) : '') ||
+    (thinkingOption ? configValues[thinkingOption.id] ?? '' : '')
   return {
     alias: ext.alias,
     extensionId: ext.id,
     model,
-    thinkingId: thinking.id,
-    thinkingValue: thinking.value,
+    thinkingId: thinkingOption?.id ?? '',
+    thinkingValue,
     configValues
   }
+}
+
+export interface FusionWorkerSelection {
+  workers: string[]
+  fromGoal: boolean
+}
+
+const NEGATION_PREFIX =
+  /(?:不要|别让|别用|不用|不需要|排除|除了|除去|去掉|不使用|勿用|无需|don't|do not|never|avoid|without|except|excluding|not use)[^，。,.!?！？;；\n]{0,8}$/i
+
+/**
+ * Resolve which worker ACPs the user allows for a Fusion run. Explicit
+ * `@alias` mentions in the goal narrow the worker set (with simple negation
+ * handling such as "不要用 @codex"); otherwise the fallback list or every
+ * other enabled ACP is used. The brain ACP itself is never a worker.
+ */
+export function resolveFusionWorkers(params: {
+  goal?: string
+  extensions: AgentExtension[]
+  brainAlias: string
+  fallbackAliases?: string[]
+}): FusionWorkerSelection {
+  const enabled = params.extensions.filter((ext) => ext.enabled)
+  const brainLower = params.brainAlias.toLowerCase()
+  const candidates = enabled.filter((ext) => ext.alias.toLowerCase() !== brainLower)
+  const byAlias = new Map(candidates.map((ext) => [ext.alias.toLowerCase(), ext.alias]))
+  const goal = params.goal ?? ''
+  const mentioned = new Set<string>()
+  const excluded = new Set<string>()
+  if (goal) {
+    const lowered = goal.toLowerCase()
+    for (const alias of byAlias.keys()) {
+      const pattern = new RegExp(`@${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9_-])`, 'gi')
+      let match: RegExpExecArray | null
+      while ((match = pattern.exec(lowered)) !== null) {
+        const prefix = lowered.slice(Math.max(0, match.index - 24), match.index)
+        if (NEGATION_PREFIX.test(prefix)) excluded.add(alias)
+        else mentioned.add(alias)
+      }
+    }
+  }
+  const requested = candidates
+    .filter((ext) => mentioned.has(ext.alias.toLowerCase()))
+    .map((ext) => ext.alias)
+  if (requested.length > 0) {
+    return { workers: requested, fromGoal: true }
+  }
+  let pool = candidates
+  if (params.fallbackAliases && params.fallbackAliases.length > 0) {
+    const allowed = new Set(params.fallbackAliases.map((alias) => alias.toLowerCase()))
+    const filtered = candidates.filter((ext) => allowed.has(ext.alias.toLowerCase()))
+    if (filtered.length > 0) pool = filtered
+  }
+  if (excluded.size > 0) {
+    const remaining = pool.filter((ext) => !excluded.has(ext.alias.toLowerCase()))
+    if (remaining.length > 0) return { workers: remaining.map((ext) => ext.alias), fromGoal: true }
+  }
+  return { workers: pool.map((ext) => ext.alias), fromGoal: false }
 }
 
 export function planFusion(params: {
   level: FusionLevel
   extensions: AgentExtension[]
   models: Record<string, AgentConfigOption[]>
+  goal?: string
 }): { plan: FusionPlan } | { error: string } {
   const enabled = params.extensions.filter((ext) => ext.enabled)
   if (enabled.length < 2) {
@@ -201,25 +223,27 @@ export function planFusion(params: {
   }
   const routes = loadRoutes()
   const route = routes[params.level]
+  const routeAlias = route.alias.toLowerCase()
   const brainExt =
-    enabled.find((ext) => ext.alias.toLowerCase() === route.alias.toLowerCase()) ??
-    enabled[0]
-  const brain = assignmentFor(
-    brainExt,
-    params.models[brainExt.id],
-    params.level,
-    route.alias.toLowerCase() === brainExt.alias.toLowerCase() ? route.model : ''
-  )
-  const workers = enabled
+    enabled.find((ext) => ext.alias.toLowerCase() === routeAlias) ?? enabled[0]
+  const routeModel =
+    route.custom && routeAlias === brainExt.alias.toLowerCase() ? route.model : ''
+  const brain = assignmentFor(brainExt, params.models[brainExt.id], routeModel)
+  const allWorkers = enabled
     .filter((ext) => ext.alias !== brainExt.alias)
-    .map((ext) =>
-      assignmentFor(ext, params.models[ext.id], params.level, '')
-    )
+    .map((ext) => assignmentFor(ext, params.models[ext.id], ''))
+  const selection = resolveFusionWorkers({
+    goal: params.goal,
+    extensions: params.extensions,
+    brainAlias: brainExt.alias
+  })
+  const selected = new Set(selection.workers.map((alias) => alias.toLowerCase()))
+  const workers = allWorkers.filter((worker) => selected.has(worker.alias.toLowerCase()))
   return {
     plan: {
       level: params.level,
       brain,
-      workers,
+      workers: workers.length > 0 ? workers : allWorkers,
       maxRounds: params.level === 'light' ? 1 : params.level === 'heavy' ? 3 : 2
     }
   }

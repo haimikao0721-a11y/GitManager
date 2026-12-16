@@ -23,6 +23,7 @@ const QUICK_COMMANDS = [
   '/attach',
   '/detach',
   '/think',
+  '/tools',
   '/pause',
   '/resume',
   '/rollback',
@@ -187,10 +188,7 @@ export function TerminalStatusBar({
     return () => window.clearInterval(timer)
   }, [running])
 
-  const metrics = useMemo(
-    () => computeTaskMetrics(task, modelInfo.modelLabel, Date.now()),
-    [modelInfo.modelLabel, task]
-  )
+  const metrics = computeTaskMetrics(task, modelInfo.modelLabel, Date.now())
 
   const statusLabel = (() => {
     if (meta?.mode === 'fusion') {
@@ -276,7 +274,7 @@ export function TerminalStatusBar({
               className="inline-flex shrink-0 items-center gap-1 tabular-nums"
               title={
                 metrics
-                  ? `${formatTokens(metrics.outputTokens)} tokens / ${formatDurationShort(metrics.durationMs)}`
+                  ? `${formatTokens(metrics.outputTokens)} ≈ tokens / ${formatDurationShort(metrics.generationMs)}`
                   : undefined
               }
             >

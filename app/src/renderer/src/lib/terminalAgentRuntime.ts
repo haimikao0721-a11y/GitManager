@@ -13,7 +13,11 @@ import type { MessageKey } from '@/lib/i18n'
 import { useAppStore } from '@/store/app'
 import { createTerminalAtRouter } from '@/lib/terminalAgentDispatch'
 import { createTerminalAgentCommands } from '@/lib/terminalAgentCommands'
-import { attachTerminalAgentStream, writeTerminalThought } from '@/lib/terminalAgentStream'
+import {
+  attachTerminalAgentStream,
+  writeTerminalThought,
+  writeTerminalToolChain
+} from '@/lib/terminalAgentStream'
 import { attachTerminalFusionStream } from '@/lib/terminalFusionStream'
 import {
   estimateFusionLevel,
@@ -69,7 +73,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     term,
     t,
     toast,
-    writeLocal,
+    writeLocal: writeLocalBase,
     writePty,
     flushPendingPtyResize,
     agentModeRef,
@@ -79,6 +83,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     setStagedMedia,
     setMediaTarget
   } = deps
+
+  let liveLineClear: (() => void) | null = null
+  const writeLocal = (data: string) => {
+    liveLineClear?.()
+    writeLocalBase(data)
+  }
 
   let followUpReady = false
   let followUpTask: AgentTask | null = null
@@ -225,13 +235,22 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
 
   const collectFusionTaskIds = (): Set<string> => {
     const ids = new Set<string>()
-    for (const run of useAppStore.getState().agentFusionHistory) {
+    const state = useAppStore.getState()
+    const runIds = new Set<string>()
+    for (const run of state.agentFusionHistory) {
+      runIds.add(run.id)
+      if (run.currentTaskId) ids.add(run.currentTaskId)
       for (const round of run.rounds ?? []) {
         if (round.brainTaskId) ids.add(round.brainTaskId)
         for (const task of round.tasks ?? []) {
           if (task.taskId) ids.add(task.taskId)
         }
       }
+    }
+    // MCP-bridge workers (and any other task grouped under a Fusion run)
+    // share the run id as their threadId.
+    for (const task of state.agentTasks) {
+      if (task.threadId && runIds.has(task.threadId)) ids.add(task.id)
     }
     return ids
   }
@@ -483,7 +502,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     const planned = planFusion({
       level,
       extensions: state.config?.agentExtensions ?? [],
-      models: state.extensionModels
+      models: state.extensionModels,
+      goal: goalText
     })
     if ('error' in planned) {
       restoreStaged()
@@ -509,6 +529,13 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
         .join(' · ')}\x1b[0m\r\n`
     )
     writeLocal(`\x1b[2m  goal: ${goalPreview}\x1b[0m\r\n`)
+    const enabledWorkerCount = (state.config?.agentExtensions ?? []).filter(
+      (ext) => ext.enabled && ext.alias.toLowerCase() !== plan.brain.alias.toLowerCase()
+    ).length
+    if (plan.workers.length < enabledWorkerCount) {
+      writeLocal(`\x1b[2m  ${t('terminalFusionIntentWorkers')}\x1b[0m\r\n`)
+    }
+    writeLocal(`\x1b[2m  ${t('terminalFusionModeMcp')}\x1b[0m\r\n`)
 
     const request = state.runAgentCoordinator({
       brainAlias: plan.brain.alias,
@@ -516,7 +543,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       goal: goalText,
       repoPath: tab.repoPath || state.selectedRepoPath,
       maxRounds: plan.maxRounds,
-      useMcp: false,
+      useMcp: true,
       difficulty: level,
       brainConfigValues: plan.brain.configValues,
       workerConfigValues,
@@ -616,9 +643,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     )
   }
 
-  const configValueLabel = (value: { value: string; name: string }): string => {
+  const configValueLabel = (value: { value: string; name: string; tag?: string }): string => {
     const formatted = formatModelLabel(value.value) || value.value
-    return value.name && value.name !== value.value ? `${value.name} (${formatted})` : formatted
+    const base =
+      value.name && value.name !== value.value ? `${value.name} (${formatted})` : formatted
+    return value.tag ? `${base} [${value.tag}]` : base
   }
 
   const displayCurrentConfig = (
@@ -733,7 +762,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
           alias: ext.alias
         })} ──\x1b[0m\r\n`
       )
+      let lastGroup = ''
       values.forEach((value, index) => {
+        if (value.group && value.group !== lastGroup) {
+          lastGroup = value.group
+          writeLocal(`\x1b[36m  ── ${value.group} ──\x1b[0m\r\n`)
+        }
         const marker = value.value === current ? '\x1b[32m●\x1b[0m' : ' '
         writeLocal(`\x1b[2m  ${index + 1}. ${marker} ${configValueLabel(value)}\x1b[0m\r\n`)
       })
@@ -1128,7 +1162,14 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     setMeta({ alias: task.alias, mode: 'running', taskId: task.id })
     let finishedSync = false
     let detach: (() => void) | null = null
-    detach = attachTerminalAgentStream(task, writeLocal, {
+    detach = attachTerminalAgentStream(task, writeLocalBase, {
+      isLineIdle: () => atRouter?.isLineIdle() ?? true,
+      registerLiveLineClear: (handler) => {
+        liveLineClear = handler
+        return () => {
+          if (liveLineClear === handler) liveLineClear = null
+        }
+      },
       onFinished: (finishedTask) => {
         finishedSync = true
         if (taskStreamCleanup === detach) taskStreamCleanup = null
@@ -1308,9 +1349,22 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
 
   const cancelActiveTask = (): boolean => {
     const running = currentRunningTask()
-    if (!running) return false
-    void useAppStore.getState().cancelAgentTask(running.id)
-    return true
+    if (running) {
+      void useAppStore.getState().cancelAgentTask(running.id)
+      return true
+    }
+    const state = useAppStore.getState()
+    const coordinator = state.agentCoordinator
+    if (
+      fusionLevel &&
+      fusionRunId &&
+      coordinator?.id === fusionRunId &&
+      coordinator.status === 'running'
+    ) {
+      state.cancelAgentCoordinator()
+      return true
+    }
+    return false
   }
 
   const resumePausedTask = (): boolean => {
@@ -1424,7 +1478,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleAttachCommand,
     printTerminalDocs,
     printPendingAttachments,
-    writeThought: (task) => writeTerminalThought(task, writeLocal)
+    writeThought: (task) => writeTerminalThought(task, writeLocal),
+    writeToolChain: (task) => writeTerminalToolChain(task, writeLocal)
   })
 
   const router = createTerminalAtRouter({

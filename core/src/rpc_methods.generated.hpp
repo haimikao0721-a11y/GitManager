@@ -32,6 +32,7 @@ inline constexpr const char* kRpcMethodNames[] = {
     "env.quickSetupAccount",
     "env.setupGit",
     "env.status",
+    "extensions.authenticate",
     "extensions.delete",
     "extensions.detect",
     "extensions.list",

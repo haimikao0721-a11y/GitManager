@@ -177,8 +177,10 @@ export interface TerminalTaskMetrics {
   contextWindow: number
   windowSource: 'reported' | 'model' | 'fallback'
   contextRatio: number
-  /** Output + reasoning tokens used for the average throughput calculation. */
+  /** Estimated output + reasoning tokens used for the average throughput calculation. */
   outputTokens: number
+  /** Time spent across model generation phase(s); falls back to wall time for legacy tasks. */
+  generationMs: number
   speedTokensPerSec: number
   durationMs: number
   running: boolean
@@ -243,10 +245,16 @@ export function computeTaskMetrics(
   if (running && createdMs > 0) {
     durationMs = Math.max(durationMs, Math.max(0, now - createdMs))
   }
-  const speedTokens =
-    outputTokens > 0 ? outputTokens : reportedUsed > 0 ? reportedUsed : contextUsed
+  // ACP only reports context usage (input window), not output token counts or
+  // decode time. Use streaming generation time when the core measured it so
+  // tool execution, permission waits and startup no longer drag the average
+  // down; never fall back to usage.used (whole context) as a token count.
+  const reportedGenerationMs = Math.max(0, Number(task.generationMs ?? 0))
+  const generationMs = reportedGenerationMs > 0 ? reportedGenerationMs : durationMs
   const speedTokensPerSec =
-    durationMs >= 100 && speedTokens > 0 ? speedTokens / (durationMs / 1000) : 0
+    outputTokens > 0 && generationMs >= 100
+      ? outputTokens / (generationMs / 1000)
+      : 0
 
   return {
     contextUsed,
@@ -254,7 +262,8 @@ export function computeTaskMetrics(
     contextWindow,
     windowSource,
     contextRatio,
-    outputTokens: speedTokens,
+    outputTokens,
+    generationMs,
     speedTokensPerSec,
     durationMs,
     running,

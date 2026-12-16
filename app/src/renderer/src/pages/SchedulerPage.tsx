@@ -27,6 +27,7 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import { estimateFusionLevel, resolveFusionWorkers } from '@/lib/agentFusion'
 import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Switch, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -35,6 +36,7 @@ type RouteDifficulty = 'light' | 'standard' | 'heavy'
 interface AgentRouteRule {
   alias: string
   model: string
+  custom?: boolean
 }
 
 interface AgentRouteConfig {
@@ -48,9 +50,9 @@ const DEFAULT_ROUTE_CONFIG: AgentRouteConfig = {
   weeklyCostBudget: 0,
   weeklyTaskBudget: 0,
   routes: {
-    light: { alias: '', model: '' },
-    standard: { alias: '', model: '' },
-    heavy: { alias: '', model: '' }
+    light: { alias: '', model: '', custom: false },
+    standard: { alias: '', model: '', custom: false },
+    heavy: { alias: '', model: '', custom: false }
   }
 }
 
@@ -659,7 +661,7 @@ export function SchedulerPage({
   const [workerAliases, setWorkerAliases] = useState<string[]>([])
   const [brainGoal, setBrainGoal] = useState('')
   const [maxRounds, setMaxRounds] = useState(3)
-  const [useMcp, setUseMcp] = useState(false)
+  const [useMcp, setUseMcp] = useState(true)
   const [brainError, setBrainError] = useState('')
   const [routeConfig, setRouteConfig] = useState<AgentRouteConfig>(loadRouteConfig)
   const [routePrompt, setRoutePrompt] = useState('')
@@ -749,13 +751,18 @@ export function SchedulerPage({
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length
-  const mcpTasks = useMemo(
-    () =>
-      agentCoordinator?.mode === 'mcp'
-        ? agentTasks.filter((task) => task.threadId === agentCoordinator.id)
-        : [],
-    [agentCoordinator, agentTasks]
-  )
+  const mcpTasks = useMemo(() => {
+    if (agentCoordinator?.mode !== 'mcp') return []
+    const brainIds = new Set(
+      (agentCoordinator.rounds ?? []).map((round) => round.brainTaskId).filter(Boolean)
+    )
+    return agentTasks.filter(
+      (task) =>
+        task.threadId === agentCoordinator.id &&
+        !brainIds.has(task.id) &&
+        task.alias.toLowerCase() !== agentCoordinator.brainAlias.toLowerCase()
+    )
+  }, [agentCoordinator, agentTasks])
   const completedCount = agentTasks.filter((task) => task.status === 'completed').length
   const failedCount = agentTasks.filter(
     (task) => task.status === 'failed' || task.status === 'cancelled'
@@ -849,21 +856,38 @@ export function SchedulerPage({
       setBrainError(en ? 'Pick a brain ACP first.' : '请先选择大脑 ACP')
       return
     }
-    if (workerAliases.length === 0) {
-      setBrainError(en ? 'Pick at least one worker ACP.' : '请至少选择一个 worker ACP')
-      return
-    }
     if (!brainGoal.trim()) {
       setBrainError(en ? 'Describe the goal first.' : '请先写目标')
       return
     }
+    const selection = resolveFusionWorkers({
+      goal: brainGoal,
+      extensions,
+      brainAlias,
+      fallbackAliases: workerAliases
+    })
+    const effectiveWorkers = selection.workers
+    if (effectiveWorkers.length === 0) {
+      setBrainError(en ? 'Pick at least one worker ACP.' : '请至少选择一个 worker ACP')
+      return
+    }
+    if (selection.fromGoal) setWorkerAliases(effectiveWorkers)
+    const brainExt = extensions.find((ext) => ext.alias === brainAlias)
+    const workerConfigValues: Record<string, Record<string, string>> = {}
+    for (const workerAlias of effectiveWorkers) {
+      const workerExt = extensions.find((ext) => ext.alias === workerAlias)
+      workerConfigValues[workerAlias.toLowerCase()] = { ...(workerExt?.configValues ?? {}) }
+    }
     await runAgentCoordinator({
       brainAlias,
-      workerAliases: workerAliases.filter((alias) => alias !== brainAlias),
+      workerAliases: effectiveWorkers,
       goal: brainGoal,
       repoPath: selectedRepoPath,
       maxRounds,
-      useMcp
+      useMcp,
+      difficulty: estimateFusionLevel(brainGoal),
+      brainConfigValues: { ...(brainExt?.configValues ?? {}) },
+      workerConfigValues
     })
   }
 
@@ -892,10 +916,11 @@ export function SchedulerPage({
         if (!rule.alias || !extensions.some((entry) => entry.alias === rule.alias)) {
           routes[level] = {
             alias: ext.alias,
-            model: pickModelForDifficulty(ext, modelValuesForAlias(ext.alias), level)
+            model: pickModelForDifficulty(ext, modelValuesForAlias(ext.alias), level),
+            custom: false
           }
           changed = true
-        } else {
+        } else if (!rule.custom) {
           const currentModel = ext.configValues?.model ?? ''
           const shouldAutoPick = !rule.model || (currentModel && rule.model === currentModel)
           if (shouldAutoPick) {
@@ -954,7 +979,7 @@ export function SchedulerPage({
       ...current,
       routes: {
         ...current.routes,
-        [level]: { ...current.routes[level], ...patch }
+        [level]: { ...current.routes[level], ...patch, custom: true }
       }
     }))
   }
@@ -1509,8 +1534,8 @@ export function SchedulerPage({
                   onChange={(event) => setBrainGoal(event.target.value)}
                   placeholder={
                     en
-                      ? 'Describe the overall goal. The brain will decide which workers to use and in what order.'
-                      : '描述整体目标。大脑会决定用哪些 worker、按什么顺序执行。'
+                      ? 'Describe the overall goal. Mention @alias to pick workers, or let the brain decide which workers to use and in what order.'
+                      : '描述整体目标。可在目标中用 @别名 指定参与 worker，未指定时由大脑决定用谁、按什么顺序执行。'
                   }
                   className="text-xs"
                 />
@@ -1555,8 +1580,8 @@ export function SchedulerPage({
                 {useMcp ? (
                   <div className="rounded border border-[var(--accent-border)] bg-[var(--accent-soft)]/40 p-2 text-[10px] leading-4 text-[var(--accent)]">
                     {en
-                      ? 'MCP mode: the brain can call acp_list_agents / acp_dispatch / acp_wait directly. It does not need the JSON loop.'
-                      : 'MCP 模式：大脑可以直接调用 acp_list_agents / acp_dispatch / acp_wait，不再依赖 JSON 文本循环。'}
+                      ? 'MCP mode (recommended): the brain calls acp_list_agents / acp_dispatch / acp_wait natively while keeping every ACP on its own configured model. Falls back to the JSON loop if the brain does not use the bridge.'
+                      : 'MCP 模式（推荐）：大脑原生调用 acp_list_agents / acp_dispatch / acp_wait，保留各 ACP 原有的模型/思考配置；若大脑未使用工具桥会自动回退到 JSON 回合制。'}
                   </div>
                 ) : null}
                 {brainError ? (
@@ -1567,8 +1592,8 @@ export function SchedulerPage({
                 {!useMcp ? (
                   <div className="text-[10px] leading-4 text-[var(--faint)]">
                     {en
-                      ? 'The brain emits JSON dispatch instructions only; the app executes workers and feeds results back. No ACP can call another ACP without this coordinator layer.'
-                      : '大脑只输出 JSON 调度指令，主程序负责执行 worker 并回传结果。没有这层 Coordinator，单个 ACP 无法直接调用另一个 ACP。'}
+                      ? 'JSON mode: the brain emits dispatch instructions only; the app executes workers in parallel and feeds results back. Every ACP keeps its own configured model/thinking.'
+                      : 'JSON 回合制：大脑只输出调度指令，主程序并行执行 worker 并回传结果；所有 ACP 都保留自己原有的模型与思考配置。'}
                   </div>
                 ) : null}
               </Card>

@@ -150,13 +150,33 @@ export interface AgentConfigOption {
   options?: AgentConfigOptionValue[]
 }
 
+export interface AgentAuthMethodMeta {
+  'terminal-auth'?: {
+    command?: string
+    args?: string[]
+    label?: string
+  }
+  [key: string]: unknown
+}
+
+export interface AgentAuthMethod {
+  id?: string
+  methodId?: string
+  name?: string
+  description?: string
+  type?: string
+  args?: string[]
+  env?: Record<string, string> | Array<{ name?: string; value?: string }>
+  _meta?: AgentAuthMethodMeta
+}
+
 export interface AgentAcpProbeResult {
   ok: boolean
   resolvedPath?: string
   protocolVersion?: number
   agentInfo?: { name?: string; title?: string; version?: string }
   agentCapabilities?: Record<string, unknown>
-  authMethods?: Array<{ id?: string; name?: string; description?: string }>
+  authMethods?: AgentAuthMethod[]
   selectedAuthMethod?: string
   authenticated?: boolean
   authError?: string
@@ -212,6 +232,7 @@ export interface AgentTask {
   createdAt: string
   updatedAt: string
   durationMs: number
+  generationMs?: number
   outputText: string
   thoughtText: string
   stopReason: string

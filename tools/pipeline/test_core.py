@@ -45,7 +45,14 @@ def free_port() -> int:
 
 
 class Core:
-    def __init__(self, core: Path, web: Path, work: Path, instance: str):
+    def __init__(
+        self,
+        core: Path,
+        web: Path,
+        work: Path,
+        instance: str,
+        extra_env: dict[str, str] | None = None,
+    ):
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.token = ""
@@ -57,6 +64,7 @@ class Core:
             **os.environ,
             "GIT_SWITCHER_V2_DATA": str(self.data),
             "GIT_SWITCHER_V2_INSTANCE": instance,
+            **(extra_env or {}),
         }
         self.process = subprocess.Popen(
             [
@@ -1482,7 +1490,278 @@ def main() -> int:
                     "configValues": {},
                 }
             )
+            terminal_log = work / "mock-terminal.log"
+            agent_log = work / "mock-agent.log"
+            fallback_log = work / "mock-fallback.log"
+            steps_log = work / "mock-steps.log"
+
+            def mock_extension(ext_id: str, alias: str, log: Path, mode: str) -> dict:
+                return {
+                    "id": ext_id,
+                    "alias": alias,
+                    "name": f"Mock ACP ({mode})",
+                    "protocol": "acp",
+                    "command": sys.executable,
+                    "acpArgs": [str(mock_script), str(log), mode] if mode else [str(mock_script), str(log)],
+                    "installCommand": "",
+                    "loginCommand": "",
+                    "versionArgs": "--version",
+                    "description": "integration test agent",
+                    "enabled": True,
+                    "acpConfigured": True,
+                    "autoListen": False,
+                    "permissionMode": "ask",
+                    "builtin": False,
+                    "allowAutoTest": True,
+                    "configValues": {},
+                }
+
+            for ext in (
+                mock_extension("mock-terminal", "mockterm", terminal_log, "terminal"),
+                mock_extension("mock-agent", "mockagent", agent_log, "agent"),
+                mock_extension("mock-fallback", "mockfallback", fallback_log, "fallback"),
+                mock_extension("mock-steps", "mocksteps", steps_log, "steps"),
+            ):
+                agent_cfg["agentExtensions"].append(ext)
             core.rpc("config.save", {"config": agent_cfg})
+
+            # ACP probe / auto-login: terminal-only methods stay interactive,
+            # agent-handled methods go through extensions.authenticate, and a
+            # stale cached token falls back to the next advertised method.
+            terminal_probe = core.rpc("extensions.probeAcp", {"id": "mock-terminal", "cwd": str(repo)})
+            check(
+                terminal_probe.get("ok") is True
+                and terminal_probe.get("authenticated") is True
+                and not terminal_probe.get("authError"),
+                "probe accepts terminal-auth ACP with usable credentials",
+            )
+            terminal_methods = terminal_probe.get("authMethods") or []
+            check(
+                bool(terminal_methods)
+                and ((terminal_methods[0].get("_meta") or {}).get("terminal-auth") or {}).get("command")
+                == "opencode",
+                "probe preserves ACP terminal-auth command metadata",
+            )
+            terminal_auth = core.rpc("extensions.authenticate", {"id": "mock-terminal", "cwd": str(repo)})
+            check(
+                bool(terminal_auth.get("authError")),
+                "auto login rejects terminal-only ACP",
+            )
+            terminal_auth_explicit = core.rpc(
+                "extensions.authenticate",
+                {"id": "mock-terminal", "cwd": str(repo), "methodId": "opencode-login"},
+            )
+            check(
+                bool(terminal_auth_explicit.get("authError")),
+                "auto login never sends terminal auth method to authenticate",
+            )
+            terminal_entries = [
+                json.loads(line)
+                for line in terminal_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if terminal_log.exists() else []
+            check(
+                not any(entry.get("method") == "authenticate" for entry in terminal_entries),
+                "terminal-only ACP receives no authenticate request",
+            )
+
+            agent_auth = core.rpc("extensions.authenticate", {"id": "mock-agent", "cwd": str(repo)})
+            check(
+                agent_auth.get("ok") is True
+                and agent_auth.get("authenticated") is True
+                and agent_auth.get("selectedAuthMethod") == "agent-login"
+                and not agent_auth.get("authError"),
+                "auto login authenticates via advertised agent method",
+            )
+            agent_entries = [
+                json.loads(line)
+                for line in agent_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if agent_log.exists() else []
+            check(
+                any(
+                    entry.get("method") == "authenticate"
+                    and (entry.get("params") or {}).get("methodId") == "agent-login"
+                    for entry in agent_entries
+                )
+                and not any(entry.get("method") == "session/new" for entry in agent_entries),
+                "auto login sends authenticate and returns before session/new",
+            )
+
+            fallback_auth = core.rpc("extensions.authenticate", {"id": "mock-fallback", "cwd": str(repo)})
+            check(
+                fallback_auth.get("ok") is True
+                and fallback_auth.get("authenticated") is True
+                and fallback_auth.get("selectedAuthMethod") == "agent-login"
+                and not fallback_auth.get("authError"),
+                "auto login falls back when cached token method fails",
+            )
+            fallback_entries = [
+                json.loads(line)
+                for line in fallback_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if fallback_log.exists() else []
+            check(
+                [
+                    (entry.get("params") or {}).get("methodId")
+                    for entry in fallback_entries
+                    if entry.get("method") == "authenticate"
+                ]
+                == ["cached_token", "agent-login"],
+                "auto login tries cached token before agent login",
+            )
+            fallback_explicit = core.rpc(
+                "extensions.authenticate",
+                {"id": "mock-fallback", "cwd": str(repo), "methodId": "agent-login"},
+            )
+            check(
+                fallback_explicit.get("authenticated") is True
+                and fallback_explicit.get("selectedAuthMethod") == "agent-login",
+                "auto login accepts an explicit methodId",
+            )
+            fallback_unknown = core.rpc(
+                "extensions.authenticate",
+                {"id": "mock-fallback", "cwd": str(repo), "methodId": "unknown-method"},
+            )
+            check(
+                bool(fallback_unknown.get("authError")),
+                "auto login rejects an unknown methodId",
+            )
+
+            steps_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mocksteps",
+                    "prompt": "Emit sequential tool updates.",
+                    "repoPath": str(repo),
+                    "autonomy": "collaborate",
+                },
+            )["task"]
+            for _ in range(120):
+                steps_task = core.rpc("agent.task.get", {"id": steps_task["id"]})["task"]
+                if steps_task.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            tool_steps = [
+                step for step in steps_task.get("steps", [])
+                if step.get("toolCallId") == "call-seq-1"
+            ]
+            check(
+                steps_task.get("status") == "completed"
+                and len(tool_steps) == 1
+                and tool_steps[0].get("title") == "echo hello"
+                and tool_steps[0].get("status") == "completed",
+                "tool_call updates collapse into one step and keep the detailed title",
+            )
+            generation_ms = steps_task.get("generationMs", 0)
+            check(
+                isinstance(generation_ms, int)
+                and generation_ms >= 150
+                and generation_ms <= steps_task.get("durationMs", 0),
+                f"generationMs measures streaming time ({generation_ms}ms of {steps_task.get('durationMs')}ms)",
+            )
+
+            # OpenCode v2 stores newer providers (opencode-go) in SQLite while
+            # the ACP child still reads auth.json. Verify the core merges the
+            # active DB credential into OPENCODE_AUTH_CONTENT without touching
+            # the real user profile.
+            import sqlite3
+
+            xdg_home = work / "xdg"
+            opencode_data = xdg_home / "opencode"
+            opencode_data.mkdir(parents=True, exist_ok=True)
+            (opencode_data / "auth.json").write_text(
+                json.dumps({"deepseek": {"type": "api", "key": "from-auth-json"}}),
+                encoding="utf-8",
+            )
+            db = sqlite3.connect(opencode_data / "opencode.db")
+            db.execute(
+                "CREATE TABLE credential ("
+                "id TEXT PRIMARY KEY, integration_id TEXT, label TEXT NOT NULL, "
+                "value TEXT NOT NULL, connector_id TEXT, method_id TEXT, "
+                "active INTEGER, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL)"
+            )
+            db.execute(
+                "INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "cred-1",
+                    "opencode-go",
+                    "Go",
+                    json.dumps({"type": "key", "key": "active-key"}),
+                    None,
+                    None,
+                    1,
+                    1,
+                    100,
+                ),
+            )
+            db.execute(
+                "INSERT INTO credential VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "cred-2",
+                    "opencode-go",
+                    "Go old",
+                    json.dumps({"type": "key", "key": "inactive-key"}),
+                    None,
+                    None,
+                    0,
+                    1,
+                    999,
+                ),
+            )
+            db.commit()
+            db.close()
+
+            env_work = work / "opencode-env-core"
+            env_work.mkdir(parents=True, exist_ok=True)
+            log_env = work / "mock-opencode-env.log"
+            env_core = Core(
+                args.core,
+                args.web,
+                env_work,
+                instance=env_work.name,
+                extra_env={
+                    "XDG_DATA_HOME": str(xdg_home),
+                    "OPENCODE_AUTH_CONTENT": "",
+                    "OPENCODE_API_KEY": "",
+                },
+            )
+            try:
+                env_core.wait()
+                env_cfg = env_core.rpc("config.get")["config"]
+                env_ext = mock_extension("mock-opencode-env", "opencode", log_env, "env")
+                env_cfg["agentExtensions"].append(env_ext)
+                env_core.rpc("config.save", {"config": env_cfg})
+                env_core.rpc("extensions.probeAcp", {"id": "mock-opencode-env", "cwd": str(env_work)})
+            finally:
+                env_core.stop()
+            env_entries = [
+                json.loads(line)
+                for line in log_env.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if log_env.exists() else []
+            env_auth_entry = next(
+                (entry for entry in env_entries if entry.get("method") == "acp-env"), None
+            )
+            merged_auth = (
+                json.loads(env_auth_entry.get("authContent") or "{}")
+                if env_auth_entry
+                else {}
+            )
+            check(
+                (merged_auth.get("opencode-go") or {}).get("key") == "active-key",
+                "OpenCode v2 SQLite credential merged into ACP environment",
+            )
+            check(
+                (merged_auth.get("deepseek") or {}).get("key") == "from-auth-json",
+                "OpenCode auth.json entries preserved in merged environment",
+            )
+            check(
+                (merged_auth.get("opencode-go") or {}).get("type") == "api",
+                "OpenCode v2 key credential uses legacy api shape",
+            )
+            shutil.rmtree(env_work, ignore_errors=True)
+
             invalid = core.post_json(
                 "/rpc",
                 {
@@ -1590,6 +1869,132 @@ def main() -> int:
                 sum(1 for entry in resumed_entries if entry.get("method") == "session/new") == 1,
                 "agent follow-up does not create a second ACP session",
             )
+
+            # MCP bridge policy: allowed worker list, per-worker config and
+            # autonomy flow through the loopback bridge, and disallowed
+            # workers are rejected server-side.
+            coordinator_run = "coord_policy_test"
+            mcp_server = core.rpc(
+                "mcp.info",
+                {
+                    "coordinatorId": coordinator_run,
+                    "repoPath": str(repo),
+                    "workerAliases": ["mocksteps"],
+                    "workerConfigs": {
+                        "mocksteps": {
+                            "model": "mock-model",
+                            "effort": "high",
+                        }
+                    },
+                    "autonomy": "auto",
+                },
+            )
+            mcp_client = subprocess.Popen(
+                [mcp_server["command"], *mcp_server["args"]],
+                cwd=str(Path(mcp_server["command"]).parent),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
+            mcp_request_id = 0
+
+            def mcp_request(method: str, params: dict) -> dict:
+                nonlocal mcp_request_id
+                mcp_request_id += 1
+                request_id = mcp_request_id
+                mcp_client.stdin.write(
+                    json.dumps({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+                    + "\n"
+                )
+                mcp_client.stdin.flush()
+                line = mcp_client.stdout.readline()
+                if not line:
+                    raise RuntimeError("MCP bridge client closed unexpectedly")
+                return json.loads(line)
+
+            def mcp_tool(name: str, arguments: dict) -> tuple[bool, str]:
+                response = mcp_request("tools/call", {"name": name, "arguments": arguments})
+                result = response.get("result") or {}
+                content = result.get("content") or []
+                text = content[0].get("text", "") if content else ""
+                return bool(result.get("isError")), text
+
+            try:
+                init_response = mcp_request(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "integration-test", "version": "1"},
+                    },
+                )
+                check(
+                    (init_response.get("result") or {}).get("serverInfo", {}).get("name")
+                    == "gitmanager-acp-bridge",
+                    "MCP bridge client initializes over stdio",
+                )
+                tools_response = mcp_request("tools/list", {})
+                tool_names = {
+                    tool.get("name") for tool in (tools_response.get("result") or {}).get("tools", [])
+                }
+                check(
+                    {"acp_list_agents", "acp_dispatch", "acp_status", "acp_wait", "acp_cancel"}
+                    <= tool_names,
+                    "MCP bridge exposes ACP worker tools",
+                )
+                list_error, list_text = mcp_tool("acp_list_agents", {})
+                listed_agents = json.loads(list_text).get("agents", [])
+                check(
+                    not list_error
+                    and [agent.get("alias") for agent in listed_agents] == ["mocksteps"]
+                    and listed_agents[0].get("model") == "mock-model",
+                    "MCP list_agents honors worker allowlist and effective model",
+                )
+                reject_error, reject_text = mcp_tool(
+                    "acp_dispatch", {"alias": "mock", "prompt": "should be rejected"}
+                )
+                check(
+                    reject_error and "mock" in reject_text,
+                    "MCP dispatch rejects workers outside the allowlist",
+                )
+                dispatch_error, dispatch_text = mcp_tool(
+                    "acp_dispatch", {"alias": "mocksteps", "prompt": "MCP bridge worker test."}
+                )
+                dispatched_payload = json.loads(dispatch_text) if not dispatch_error else {}
+                dispatched_task = dispatched_payload.get("task") or {}
+                check(
+                    not dispatch_error
+                    and dispatched_task.get("alias") == "mocksteps"
+                    and (dispatched_task.get("configValues") or {}).get("model") == "mock-model"
+                    and (dispatched_task.get("configValues") or {}).get("effort") == "high"
+                    and dispatched_task.get("autonomy") == "auto"
+                    and dispatched_task.get("autoApprove") is True
+                    and dispatched_task.get("threadId") == coordinator_run
+                    and dispatched_task.get("repoPath") == str(repo),
+                    "MCP dispatch forwards worker config, autonomy, repo and run thread",
+                )
+                mcp_final = dispatched_task
+                for _ in range(120):
+                    mcp_final = core.rpc("agent.task.get", {"id": dispatched_task["id"]})["task"]
+                    if mcp_final.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.1)
+                check(
+                    mcp_final.get("status") == "completed",
+                    "MCP dispatched worker completes",
+                )
+            finally:
+                try:
+                    mcp_client.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    mcp_client.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    mcp_client.kill()
 
             audit_log = core.config.parent / "logs" / "agent-audit.log"
             audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""

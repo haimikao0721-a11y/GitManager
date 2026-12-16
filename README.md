@@ -15,7 +15,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - **统一 Agent Center 与 ACP 多智能体编排**：扩展页支持探测、安装、登录 Cursor / Grok / Codex / OpenCode / Claude 等 ACP；Agent 工作台整合任务看板、按任务选择模型与思考等级、用量/模型统计、历史记录和方案串行编排，并支持 MCP 环回桥与 Cursor / Codex 认证握手。
 - **终端 Agent 会话**：行首 `@别名` 自动拦截为 ACP 任务，流式输出、工具步骤、权限请求、Markdown 渲染、思考链折叠与 Token 用量全部写入终端；任务结束后保留 `@别名 ›` 提示符，可直接继续追问。
 - **`/session` 会话管理**：按仓库列出、切换、跨 ACP 交接、新建与清理历史会话；Fusion 运行作为独立会话展示，运行中的任务不会被误删。
-- **`/fusion` 融合编排**：`/fusion [lite|standard|heavy] <目标>` 自动选择 brain / worker、模型和思考等级，按 1 / 2 / 3 轮协调，并在终端实时展示进度与总结。
+- **`/fusion` 融合编排**：`/fusion [lite|standard|heavy] <目标>` 自动选择 brain / worker（可在目标中用 `@别名` 指定参与的 worker），保留各 ACP 原有的模型、思考与模式配置；优先通过 MCP 原生工具桥让大脑并行调度 worker，不可用时自动回退 JSON 回合制，并在终端实时展示进度与总结。
 - **全屏/切换不丢输出**：Agent / Fusion 模式冻结 PTY resize，F11、Ctrl+Shift+F、切页面、切仓库不再触发 ConPTY 重绘清屏；终端页签跨页面与仓库保持挂载。
 - **工作区增强与修复**：新增身份 Worktree、Diff 分块暂存/提取、同步滚动与全屏 Diff；修复终端复制粘贴、焦点后 `@` 失效、Shell 下 `/fusion` 被 PowerShell 执行、会话跨仓库混入等问题。
 

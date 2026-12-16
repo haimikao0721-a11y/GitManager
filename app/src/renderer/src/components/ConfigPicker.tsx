@@ -60,7 +60,7 @@ export function ConfigPicker({
     const q = query.trim().toLowerCase()
     if (!q) return values
     return values.filter((item) =>
-      `${item.name} ${item.value} ${item.group ?? ''} ${item.description ?? ''}`
+      `${item.name} ${item.value} ${item.group ?? ''} ${item.description ?? ''} ${item.tag ?? ''}`
         .toLowerCase()
         .includes(q)
     )
@@ -245,6 +245,11 @@ export function ConfigPicker({
                     )}
                   >
                     <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                    {item.tag ? (
+                      <span className="shrink-0 rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--muted)]">
+                        {item.tag}
+                      </span>
+                    ) : null}
                     {isSelected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
                   </button>
                 )
@@ -269,9 +274,14 @@ export function ConfigPicker({
           sizeClass[size]
         )}
       >
-        <span className={cn('truncate', !selected && !value && 'text-[var(--faint)]')}>
+        <span className={cn('min-w-0 flex-1 truncate', !selected && !value && 'text-[var(--faint)]')}>
           {selected?.name || value || placeholder}
         </span>
+        {selected?.tag ? (
+          <span className="shrink-0 rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--muted)]">
+            {selected.tag}
+          </span>
+        ) : null}
         {loading ? (
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--faint)]" />
         ) : (
