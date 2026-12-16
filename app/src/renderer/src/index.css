@@ -249,7 +249,13 @@ pre,
  * display:none -> visible tab/pane switches) without turning on WebGL, whose
  * text atlas is not reliable with transparent backgrounds.
  */
+.terminal-transparent .xterm-selection {
+  z-index: 0 !important;
+}
+
 .terminal-transparent .xterm-rows {
+  position: relative;
+  z-index: 1;
   transform: translateZ(0);
   will-change: transform;
   -webkit-font-smoothing: antialiased;

@@ -12,6 +12,7 @@ import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { TerminalLayoutRect } from '@/lib/terminalLayout'
 import {
+  colorWithAlpha,
   normalizeTerminalAppearance,
   resolveTerminalTheme,
   transparentColorHex
@@ -121,7 +122,15 @@ export function TerminalPane({
   const xtermTheme = useMemo(
     () => ({
       ...resolvedTheme,
-      background: transparentColorHex(resolvedTheme.background || '#0f1013')
+      background: transparentColorHex(resolvedTheme.background || '#0f1013'),
+      selectionBackground: colorWithAlpha(
+        resolvedTheme.selectionBackground || '#3e424d',
+        0.42
+      ),
+      selectionInactiveBackground: colorWithAlpha(
+        resolvedTheme.selectionBackground || '#3e424d',
+        0.24
+      )
     }),
     [resolvedTheme]
   )
