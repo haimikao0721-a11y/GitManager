@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import {
   AlertTriangle,
@@ -7,15 +7,27 @@ import {
   ChevronDown,
   ChevronUp,
   Columns2,
+  Eye,
+  EyeOff,
   FileWarning,
   GitMerge,
   RotateCcw,
   Save,
+  Sparkles,
   Undo2,
   X
 } from 'lucide-react'
 import type { RepoConflictInspectResult, RepoOperation, StatusFile } from '@/types/api'
+import { useAppStore } from '@/store/app'
 import { useI18n, type MessageKey } from '@/lib/i18n'
+import {
+  buildConflictResolvePrompt,
+  getEnabledAcpExtensions,
+  isAbortError,
+  parseConflictResolveOutput,
+  pickPreferredAcpExtension,
+  runOneShotAcpTask
+} from '@/lib/agentGitHelpers'
 import { Badge, Button, Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
 
@@ -201,6 +213,9 @@ export function ConflictCompareDialog({
   onUndoResolve?: (file: string) => Promise<boolean>
 }) {
   const { t } = useI18n()
+  const config = useAppStore((state) => state.config)
+  const toast = useAppStore((state) => state.toast)
+  const enabledAcpExtensions = useMemo(() => getEnabledAcpExtensions(config), [config])
   const conflictedFiles = useMemo(
     () => statusFiles.filter((file) => file.conflicted).map((file) => file.path),
     [statusFiles]
@@ -214,6 +229,52 @@ export function ConflictCompareDialog({
   const [draft, setDraft] = useState('')
   const [manualEdited, setManualEdited] = useState(false)
   const [editorExpanded, setEditorExpanded] = useState(false)
+  const [aiAlias, setAiAlias] = useState('')
+  const [aiResolving, setAiResolving] = useState(false)
+  const [aiSuggestion, setAiSuggestion] = useState<{
+    content: string
+    alias: string
+    hasMarkers: boolean
+  } | null>(null)
+  const [aiPreviewOpen, setAiPreviewOpen] = useState(false)
+  const aiAbortRef = useRef<AbortController | null>(null)
+
+  const selectedAiExt = useMemo(
+    () => pickPreferredAcpExtension(enabledAcpExtensions, aiAlias),
+    [enabledAcpExtensions, aiAlias]
+  )
+
+  useEffect(() => {
+    if (!selectedAiExt) {
+      if (aiAlias) setAiAlias('')
+      return
+    }
+    if (aiAlias.toLowerCase() !== selectedAiExt.alias.toLowerCase()) {
+      setAiAlias(selectedAiExt.alias)
+    }
+  }, [aiAlias, selectedAiExt])
+
+  const resetAiState = useCallback(() => {
+    aiAbortRef.current?.abort()
+    aiAbortRef.current = null
+    setAiResolving(false)
+    setAiSuggestion(null)
+    setAiPreviewOpen(false)
+  }, [])
+
+  useEffect(() => {
+    if (!open) resetAiState()
+  }, [open, resetAiState])
+
+  useEffect(() => {
+    resetAiState()
+  }, [selectedFile, resetAiState])
+
+  useEffect(() => {
+    return () => {
+      aiAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (!open) {
@@ -340,6 +401,77 @@ export function ConflictCompareDialog({
     if (!selectedFile || !onUndoResolve || busy) return
     const ok = await onUndoResolve(selectedFile)
     if (ok) await loadFile(selectedFile)
+  }
+
+  const handleAiResolve = async () => {
+    if (aiResolving || !selectedFile || !inspectData || inspectData.binary) return
+    if (!selectedAiExt) {
+      toast('error', t('aiConflictNoAgentToast'))
+      return
+    }
+    const controller = new AbortController()
+    aiAbortRef.current = controller
+    setAiResolving(true)
+    setAiSuggestion(null)
+    setAiPreviewOpen(false)
+    try {
+      const prompt = buildConflictResolvePrompt({
+        filePath: selectedFile,
+        branchName,
+        worktreeContent: inspectData.worktree || draft,
+        oursContent: inspectData.hasOurs ? inspectData.ours : '',
+        theirsContent: inspectData.hasTheirs ? inspectData.theirs : ''
+      })
+      const task = await runOneShotAcpTask({
+        alias: selectedAiExt.alias,
+        prompt,
+        repoPath,
+        filePath: selectedFile,
+        displayPrompt: `${t('aiConflictResolveBtn')}: ${selectedFile}`,
+        configValues: selectedAiExt.configValues,
+        signal: controller.signal
+      })
+      if (controller.signal.aborted) return
+      if (task.status !== 'completed') {
+        if (task.status !== 'cancelled') {
+          toast('error', t('aiConflictFailedToast'), task.error || task.status)
+        }
+        return
+      }
+      const parsedOut = parseConflictResolveOutput(task.outputText || '')
+      if (!parsedOut.content) {
+        toast('error', t('aiConflictEmptyToast'))
+        return
+      }
+      setAiSuggestion({
+        content: parsedOut.content,
+        alias: selectedAiExt.alias,
+        hasMarkers: parsedOut.hasMarkers
+      })
+    } catch (error) {
+      if (!isAbortError(error)) {
+        toast(
+          'error',
+          t('aiConflictFailedToast'),
+          error instanceof Error ? error.message : String(error)
+        )
+      }
+    } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null
+      }
+      setAiResolving(false)
+    }
+  }
+
+  const applyAiSuggestion = () => {
+    if (!aiSuggestion) return
+    setDraft(aiSuggestion.content)
+    setManualEdited(true)
+    setEditorExpanded(true)
+    setAiSuggestion(null)
+    setAiPreviewOpen(false)
+    toast('success', t('aiConflictAppliedToast'))
   }
 
   useEffect(() => {
@@ -572,20 +704,126 @@ export function ConflictCompareDialog({
                         </Button>
                       ) : null}
                       {isCurrentFileConflicted && inspectData && !inspectData.binary ? (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          loading={busy}
-                          disabled={draftHasMarkers || busy}
-                          title={draftHasMarkers ? t('saveConflictDisabledTooltip') : t('saveConflictReadyTooltip')}
-                          onClick={() => void handleSave()}
-                        >
-                          <Save className="h-3.5 w-3.5" />
-                          {t('saveAndMarkResolvedBtn')}
-                        </Button>
+                        <>
+                          {enabledAcpExtensions.length > 1 ? (
+                            <select
+                              aria-label={t('aiConflictAgentSelectAria')}
+                              disabled={aiResolving || busy}
+                              value={selectedAiExt?.alias ?? ''}
+                              onChange={(event) => setAiAlias(event.target.value)}
+                              className="code-font focus-ring h-7 max-w-[104px] cursor-pointer truncate rounded-md border border-[var(--border)] bg-[var(--panel-solid)] px-1.5 text-[11px] text-[var(--muted)] outline-none hover:border-[var(--border-strong)] disabled:opacity-50"
+                            >
+                              {enabledAcpExtensions.map((ext) => (
+                                <option key={ext.id} value={ext.alias}>
+                                  @{ext.alias}
+                                </option>
+                              ))}
+                            </select>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={aiResolving}
+                            disabled={busy}
+                            title={t('aiConflictTooltip')}
+                            onClick={() => void handleAiResolve()}
+                          >
+                            {!aiResolving ? (
+                              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            ) : null}
+                            {aiResolving ? t('aiConflictResolving') : t('aiConflictResolveBtn')}
+                          </Button>
+                          {aiResolving ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={resetAiState}
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              {t('aiConflictCancelBtn')}
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={busy}
+                            disabled={draftHasMarkers || busy}
+                            title={draftHasMarkers ? t('saveConflictDisabledTooltip') : t('saveConflictReadyTooltip')}
+                            onClick={() => void handleSave()}
+                          >
+                            <Save className="h-3.5 w-3.5" />
+                            {t('saveAndMarkResolvedBtn')}
+                          </Button>
+                        </>
                       ) : null}
                     </div>
                   </div>
+
+                  {aiSuggestion && isCurrentFileConflicted ? (
+                    <div
+                      className={cn(
+                        'shrink-0 border-b px-3.5 py-2 text-xs',
+                        aiSuggestion.hasMarkers
+                          ? 'border-[var(--warning-border)] bg-[var(--warning-soft)]/35'
+                          : 'border-[var(--accent-border)] bg-[var(--accent-soft)]/35'
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Sparkles
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              aiSuggestion.hasMarkers ? 'text-[var(--warning)]' : 'text-[var(--accent)]'
+                            )}
+                          />
+                          <span className="truncate font-medium text-[var(--text-strong)]">
+                            {aiSuggestion.hasMarkers
+                              ? t('aiConflictBannerHasMarkers', { alias: aiSuggestion.alias })
+                              : t('aiConflictBannerReady', { alias: aiSuggestion.alias })}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setAiPreviewOpen((prev) => !prev)}
+                          >
+                            {aiPreviewOpen ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                            {aiPreviewOpen
+                              ? t('aiConflictHidePreviewBtn')
+                              : t('aiConflictPreviewBtn')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={applyAiSuggestion}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            {t('aiConflictApplyBtn')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setAiSuggestion(null)
+                              setAiPreviewOpen(false)
+                            }}
+                          >
+                            {t('aiConflictDismissBtn')}
+                          </Button>
+                        </div>
+                      </div>
+                      {aiPreviewOpen ? (
+                        <pre className="code-font mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border border-[var(--border)] bg-[var(--input-bg)] p-2.5 text-[11px] leading-5 text-[var(--text)]">
+                          {aiSuggestion.content}
+                        </pre>
+                      ) : null}
+                    </div>
+                  ) : null}
 
                   {loadingInspect ? (
                     <div className="flex flex-1 items-center justify-center">
@@ -840,7 +1078,7 @@ export function ConflictCompareDialog({
                     </>
                   )}
 
-                  {inspectData && !inspectData.binary && conflictSegments.length > 0 ? (
+                  {inspectData && !inspectData.binary && (conflictSegments.length > 0 || manualEdited) ? (
                     <div className="shrink-0 border-t border-[var(--border-strong)] bg-[var(--bg-elevated)]">
                       <button
                         type="button"

@@ -29,6 +29,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Terminal,
   Trash2,
   Undo2,
@@ -62,6 +63,15 @@ import { FileRow } from '@/components/WorkspaceFileRow'
 import { RepoBar } from '@/components/RepoBar'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
 import { cn, copyText, isImeComposing, parseDecorations, shortPath } from '@/lib/utils'
+import {
+  buildCommitMessagePrompt,
+  collectCommitContext,
+  getEnabledAcpExtensions,
+  isAbortError,
+  parseCommitMessageOutput,
+  pickPreferredAcpExtension,
+  runOneShotAcpTask
+} from '@/lib/agentGitHelpers'
 
 const DiffView = lazy(() => import('@/components/DiffView').then((m) => ({ default: m.DiffView })))
 const ConflictCompareDialog = lazy(() =>
@@ -97,6 +107,7 @@ export function WorkspacePage() {
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const config = useAppStore((state) => state.config)
   const status = useAppStore((state) => state.status)
+  const history = useAppStore((state) => state.history)
   const branches = useAppStore((state) => state.branches)
   const stashes = useAppStore((state) => state.stashes)
   const worktrees = useAppStore((state) => state.worktrees)
@@ -163,6 +174,9 @@ export function WorkspacePage() {
   const [newBranchSwitch, setNewBranchSwitch] = useState(true)
   const [commitMessage, setCommitMessage] = useState('')
   const [commitAndPush, setCommitAndPush] = useState(false)
+  const [aiCommitAlias, setAiCommitAlias] = useState('')
+  const [aiCommitLoading, setAiCommitLoading] = useState(false)
+  const aiCommitAbortRef = useRef<AbortController | null>(null)
   const [stashMessage, setStashMessage] = useState('')
   const [stashUntracked, setStashUntracked] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
@@ -207,6 +221,9 @@ export function WorkspacePage() {
   } | null>(null)
 
   useEffect(() => {
+    aiCommitAbortRef.current?.abort()
+    aiCommitAbortRef.current = null
+    setAiCommitLoading(false)
     setInspectedBranch(null)
     setBranchNodes([])
     setDiffTarget(null)
@@ -220,6 +237,12 @@ export function WorkspacePage() {
     setSelectedStaged(new Set())
     setRemoveWtTarget(null)
   }, [selectedRepoPath])
+
+  useEffect(() => {
+    return () => {
+      aiCommitAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (!resizingChanges) return
@@ -395,6 +418,23 @@ export function WorkspacePage() {
     setSplitRemoveSource(true)
     setSplitOpenAfter(true)
   }, [splitChunkDraft, repo?.accountId, accountId, accounts, accountMapById])
+
+  const enabledAcpExtensions = useMemo(() => getEnabledAcpExtensions(config), [config])
+  const selectedAiCommitExt = useMemo(
+    () => pickPreferredAcpExtension(enabledAcpExtensions, aiCommitAlias),
+    [enabledAcpExtensions, aiCommitAlias]
+  )
+
+  useEffect(() => {
+    if (!selectedAiCommitExt) {
+      if (aiCommitAlias) setAiCommitAlias('')
+      return
+    }
+    if (aiCommitAlias.toLowerCase() !== selectedAiCommitExt.alias.toLowerCase()) {
+      setAiCommitAlias(selectedAiCommitExt.alias)
+    }
+  }, [aiCommitAlias, selectedAiCommitExt])
+
   const previewAccount = accounts.find((account) => account.id === accountId)
   const previewOwner = repo?.owner ?? ''
   const previewRepo = repo?.repo ?? ''
@@ -498,6 +538,73 @@ export function WorkspacePage() {
     setCommitMessage('')
     await pushRepo()
     if (inspectedBranch) loadBranchNodes(inspectedBranch)
+  }
+
+  const cancelAiCommitMessage = () => {
+    aiCommitAbortRef.current?.abort()
+    aiCommitAbortRef.current = null
+    setAiCommitLoading(false)
+  }
+
+  const generateAiCommitMessage = async () => {
+    if (aiCommitLoading) return
+    if (!selectedAiCommitExt) {
+      useAppStore.getState().toast('error', t('aiCommitNoAgentToast'))
+      return
+    }
+    if (files.length === 0) {
+      useAppStore.getState().toast('info', t('aiCommitNoChangesHint'))
+      return
+    }
+    const controller = new AbortController()
+    aiCommitAbortRef.current = controller
+    setAiCommitLoading(true)
+    try {
+      const ctx = await collectCommitContext(repo.path, status, history?.rows)
+      if (controller.signal.aborted) return
+      const prompt = buildCommitMessagePrompt(ctx, language)
+      const task = await runOneShotAcpTask({
+        alias: selectedAiCommitExt.alias,
+        prompt,
+        repoPath: repo.path,
+        displayPrompt: t('aiCommitBtn'),
+        configValues: selectedAiCommitExt.configValues,
+        signal: controller.signal
+      })
+      if (controller.signal.aborted) return
+      if (task.status !== 'completed') {
+        if (task.status !== 'cancelled') {
+          useAppStore
+            .getState()
+            .toast('error', t('aiCommitFailedToast'), task.error || task.status)
+        }
+        return
+      }
+      const cleaned = parseCommitMessageOutput(task.outputText || '')
+      if (!cleaned) {
+        useAppStore.getState().toast('error', t('aiCommitEmptyToast'))
+        return
+      }
+      setCommitMessage(cleaned)
+      useAppStore
+        .getState()
+        .toast('success', t('aiCommitGeneratedToast', { alias: selectedAiCommitExt.alias }))
+    } catch (error) {
+      if (!isAbortError(error)) {
+        useAppStore
+          .getState()
+          .toast(
+            'error',
+            t('aiCommitFailedToast'),
+            error instanceof Error ? error.message : String(error)
+          )
+      }
+    } finally {
+      if (aiCommitAbortRef.current === controller) {
+        aiCommitAbortRef.current = null
+      }
+      setAiCommitLoading(false)
+    }
   }
 
   const submitCommit = async () => {
@@ -1685,11 +1792,62 @@ export function WorkspacePage() {
                         </div>
 
                         <div className="flex min-h-0 flex-col justify-between gap-2 p-3">
+                          <div className="flex shrink-0 items-center justify-between gap-1.5">
+                            <div className="flex min-w-0 items-center gap-1">
+                              <Tooltip
+                                content={
+                                  files.length === 0
+                                    ? t('aiCommitNoChangesHint')
+                                    : t('aiCommitTooltip')
+                                }
+                              >
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  className="h-6 gap-1 px-2 text-[11px]"
+                                  loading={aiCommitLoading}
+                                  disabled={files.length === 0 || loading.mutation}
+                                  onClick={() => void generateAiCommitMessage()}
+                                >
+                                  {!aiCommitLoading ? (
+                                    <Sparkles className="h-3 w-3 text-[var(--accent)]" />
+                                  ) : null}
+                                  {aiCommitLoading ? t('aiCommitGenerating') : t('aiCommitBtn')}
+                                </Button>
+                              </Tooltip>
+                              {aiCommitLoading ? (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-6 px-1.5 text-[11px]"
+                                  onClick={cancelAiCommitMessage}
+                                >
+                                  <X className="h-3 w-3" />
+                                  {t('aiCommitCancelBtn')}
+                                </Button>
+                              ) : null}
+                            </div>
+                            {enabledAcpExtensions.length > 1 ? (
+                              <select
+                                aria-label={t('aiCommitAgentSelectAria')}
+                                disabled={aiCommitLoading}
+                                value={selectedAiCommitExt?.alias ?? ''}
+                                onChange={(event) => setAiCommitAlias(event.target.value)}
+                                className="code-font focus-ring h-6 max-w-[104px] cursor-pointer truncate rounded border border-[var(--border)] bg-[var(--panel-soft)] px-1.5 text-[10px] text-[var(--muted)] outline-none hover:border-[var(--border-strong)] disabled:opacity-50"
+                              >
+                                {enabledAcpExtensions.map((ext) => (
+                                  <option key={ext.id} value={ext.alias}>
+                                    @{ext.alias}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                          </div>
                           <Textarea
                             value={commitMessage}
                             onChange={(event) => setCommitMessage(event.target.value)}
                             placeholder={t('commitPlaceholder')}
-                            className="min-h-[68px] flex-1 resize-none"
+                            className="min-h-[60px] flex-1 resize-none"
                             onKeyDown={(event) => {
                               if (
                                 (event.ctrlKey || event.metaKey) &&

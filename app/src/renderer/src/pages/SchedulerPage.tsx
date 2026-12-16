@@ -27,6 +27,7 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import { AgentTaskCheckpointBar } from '@/components/AgentTaskCheckpointBar'
 import { estimateFusionLevel, resolveFusionWorkers } from '@/lib/agentFusion'
 import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Switch, Textarea } from '@/components/ui'
 import { cn } from '@/lib/utils'
@@ -558,6 +559,8 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
           </div>
         </details>
       ) : null}
+
+      {task.gitCheckpoint ? <AgentTaskCheckpointBar task={task} /> : null}
 
       {task.error ? (
         <div className="whitespace-pre-wrap break-words rounded border border-[var(--danger-border)] bg-[var(--danger-soft)] p-2 text-[11px] text-[var(--danger)]">

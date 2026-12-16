@@ -220,6 +220,28 @@ export interface AgentAttachment {
   size?: number
 }
 
+export interface AgentTaskChangedFile {
+  path: string
+  status: 'added' | 'modified' | 'deleted' | 'renamed' | 'conflicted'
+  staged: boolean
+  unstaged: boolean
+  untracked: boolean
+  xy: string
+}
+
+export interface AgentTaskGitCheckpoint {
+  repoPath: string
+  capturedAt: number
+  baseHeadOid: string
+  baseBranch: string
+  baseDirtyPaths: string[]
+  baseFileSnapshots?: Record<string, string>
+  completedAt?: number
+  afterHeadOid?: string
+  headMoved?: boolean
+  changedFiles: AgentTaskChangedFile[]
+}
+
 export interface AgentTask {
   id: string
   alias: string
@@ -255,6 +277,7 @@ export interface AgentTask {
     size?: number
     cost?: { amount?: number; currency?: string }
   } | null
+  gitCheckpoint?: AgentTaskGitCheckpoint | null
 }
 
 export interface AgentUsageRecord {

@@ -2468,7 +2468,13 @@ export const useAppStore = create<AppState>()((set, get) => {
         if (!res?.task) return null
         set((state) => ({
           agentTasks: state.agentTasks.some((task) => task.id === res.task.id)
-            ? state.agentTasks.map((task) => (task.id === res.task.id ? res.task : task))
+            ? state.agentTasks.map((task) =>
+                task.id === res.task.id
+                  ? task.gitCheckpoint && !res.task.gitCheckpoint
+                    ? { ...res.task, gitCheckpoint: task.gitCheckpoint }
+                    : res.task
+                  : task
+              )
             : [res.task, ...state.agentTasks]
         }))
         return res.task

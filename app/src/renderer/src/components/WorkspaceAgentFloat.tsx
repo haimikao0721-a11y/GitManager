@@ -19,6 +19,7 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import { AgentTaskCheckpointBar } from '@/components/AgentTaskCheckpointBar'
 import type { AgentAttachment } from '@/types/api'
 import { Badge, Button, Kbd, Spinner, Switch, Textarea } from '@/components/ui'
 import { cn, isImeComposing } from '@/lib/utils'
@@ -130,6 +131,17 @@ export function WorkspaceAgentFloat() {
       task.status === 'running' ||
       task.status === 'waiting_permission'
   ).length
+
+  const latestChangedTask = useMemo(
+    () =>
+      agentTasks.find(
+        (task) =>
+          task.repoPath === selectedRepoPath &&
+          Boolean(task.gitCheckpoint?.completedAt) &&
+          (task.gitCheckpoint?.changedFiles.length ?? 0) > 0
+      ) ?? null,
+    [agentTasks, selectedRepoPath]
+  )
 
   const buildPrompt = () => {
     const body = prompt.trim()
@@ -358,6 +370,16 @@ export function WorkspaceAgentFloat() {
               onChange={setAttachments}
               disabled={submitting}
             />
+
+            {latestChangedTask ? (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px] text-[var(--faint)]">
+                  <span>{t('agentCheckpointRecentTitle')}</span>
+                  <span className="code-font">@{latestChangedTask.alias}</span>
+                </div>
+                <AgentTaskCheckpointBar task={latestChangedTask} compact />
+              </div>
+            ) : null}
 
             <div className="flex items-center justify-between gap-2">
               <button

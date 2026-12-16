@@ -3,6 +3,11 @@ import type { RpcMethod } from '@/types/rpc-methods.generated'
 import { tStatic } from '@/lib/i18n'
 import { prepareFollowUpContext } from '@/lib/agentContext'
 import {
+  captureRepoGitBaseline,
+  computeTaskGitDelta,
+  isTerminalTaskStatus
+} from '@/lib/agentGitHelpers'
+import {
   AGENT_TASK_HISTORY_LIMIT,
   loadAgentAutonomy,
   loadAgentTaskHistory,
@@ -59,6 +64,33 @@ export interface AgentTaskSliceDeps {
 
 export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
   const { set, get, fail, notifyDesktop } = deps
+  const pendingCheckpointFinalizations = new Set<string>()
+
+  const mergeTaskWithCheckpoint = (incoming: AgentTask, existing?: AgentTask): AgentTask => {
+    const gitCheckpoint = incoming.gitCheckpoint ?? existing?.gitCheckpoint
+    return gitCheckpoint ? { ...incoming, gitCheckpoint } : incoming
+  }
+
+  const finalizeTaskCheckpoint = (task: AgentTask) => {
+    const checkpoint = task.gitCheckpoint
+    if (!checkpoint || checkpoint.completedAt || pendingCheckpointFinalizations.has(task.id)) {
+      return
+    }
+    pendingCheckpointFinalizations.add(task.id)
+    void computeTaskGitDelta(checkpoint, task.steps)
+      .then((updatedCheckpoint) => {
+        set((state: any) => ({
+          agentTasks: state.agentTasks.map((item: AgentTask) =>
+            item.id === task.id ? { ...item, gitCheckpoint: updatedCheckpoint } : item
+          )
+        }))
+        persistAgentTaskHistory(get().agentTasks)
+      })
+      .finally(() => {
+        pendingCheckpointFinalizations.delete(task.id)
+      })
+  }
+
   return {
     agentTasks: loadAgentTaskHistory(),
     agentUsageHistory: loadAgentUsage(),
@@ -87,10 +119,14 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
     }) => {
       try {
         const mode = autonomy ?? get().agentAutonomy
+        const effectiveRepoPath = repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? ''
+        const baseline = effectiveRepoPath
+          ? await captureRepoGitBaseline(effectiveRepoPath)
+          : null
         const res = await call<{ task: AgentTask }>('agent.task.start', {
           alias: aliasOrId,
           prompt,
-          repoPath: repoPath ?? get().selectedRepoPath ?? get().system?.cwd ?? '',
+          repoPath: effectiveRepoPath,
           filePath: filePath ?? '',
           selectedText: selectedText ?? '',
           attachments: attachments ?? [],
@@ -102,15 +138,21 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           autoApprove: autoApprove ?? mode !== 'collaborate',
           autonomy: mode
         })
+        const startedTask: AgentTask = baseline
+          ? { ...res.task, gitCheckpoint: baseline }
+          : res.task
         set((state: any) => ({
-          agentTasks: [res.task, ...state.agentTasks.filter((t: AgentTask) => t.id !== res.task.id)],
+          agentTasks: [
+            startedTask,
+            ...state.agentTasks.filter((t: AgentTask) => t.id !== startedTask.id)
+          ],
           agentDispatchOpen: false
         }))
         persistAgentTaskHistory(get().agentTasks)
         if (!silent) {
-          get().toast('info', tStatic('agentTaskStartedToast', { alias: res.task.alias }))
+          get().toast('info', tStatic('agentTaskStartedToast', { alias: startedTask.alias }))
         }
-        return res.task
+        return startedTask
       } catch (error) {
         fail(error)
         return null
@@ -190,7 +232,11 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
             if (isTerminal(existing.status) && !isTerminal(task.status)) continue
             if (incomingTime < existingTime) continue
           }
-          merged.set(task.id, task)
+          const combined = mergeTaskWithCheckpoint(task, existing)
+          merged.set(task.id, combined)
+          if (isTerminal(combined.status) && combined.gitCheckpoint && !combined.gitCheckpoint.completedAt) {
+            finalizeTaskCheckpoint(combined)
+          }
         }
         const next = Array.from(merged.values())
           .sort(
@@ -255,25 +301,25 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
     },
 
     handleAgentTaskEvent: ({ event, task }) => {
+      let mergedTask: AgentTask = task
       set((state: any) => {
         const existing = state.agentTasks.find((t: AgentTask) => t.id === task.id)
         if (existing) {
-          const isTerminal = (status: AgentTask['status']) =>
-            status === 'completed' ||
-            status === 'failed' ||
-            status === 'cancelled' ||
-            status === 'paused'
           const existingTime = Date.parse(existing.updatedAt) || 0
           const incomingTime = Date.parse(task.updatedAt) || 0
           if (incomingTime < existingTime) return {}
-          if (isTerminal(existing.status) && !isTerminal(task.status)) return {}
+          if (isTerminalTaskStatus(existing.status) && !isTerminalTaskStatus(task.status)) return {}
         }
+        mergedTask = mergeTaskWithCheckpoint(task, existing)
         const nextTasks = existing
-          ? state.agentTasks.map((t: AgentTask) => (t.id === task.id ? task : t))
-          : [task, ...state.agentTasks]
+          ? state.agentTasks.map((t: AgentTask) => (t.id === mergedTask.id ? mergedTask : t))
+          : [mergedTask, ...state.agentTasks]
         return { agentTasks: nextTasks }
       })
       persistAgentTaskHistory(get().agentTasks)
+      if (isTerminalTaskStatus(mergedTask.status)) {
+        finalizeTaskCheckpoint(mergedTask)
+      }
       if (
         task.status === 'completed' ||
         task.status === 'failed' ||

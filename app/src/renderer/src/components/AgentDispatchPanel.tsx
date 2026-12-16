@@ -23,6 +23,7 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
+import { AgentTaskCheckpointBar } from '@/components/AgentTaskCheckpointBar'
 import type { AgentAttachment, AgentAutonomy } from '@/types/api'
 import { Badge, Button, Card, Dialog, Kbd, Select, Spinner, Textarea } from '@/components/ui'
 import { cn, isImeComposing } from '@/lib/utils'
@@ -590,6 +591,10 @@ export function AgentDispatchPanel() {
                               {task.thoughtText}
                             </div>
                           </details>
+                        ) : null}
+
+                        {task.gitCheckpoint ? (
+                          <AgentTaskCheckpointBar task={task} compact />
                         ) : null}
 
                         {task.error ? (
