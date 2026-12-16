@@ -3,16 +3,19 @@ import {
   CheckCircle2,
   ChevronUp,
   Copy,
+  Folder,
   Gauge,
+  GitBranch,
   Loader2,
   LocateFixed,
-  Paperclip,
   Sparkles,
+  Terminal as TerminalIcon,
   XCircle
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import type { AgentTask } from '@/types/api'
+import type { AgentTask, TerminalTab } from '@/types/api'
+import { colorWithAlpha } from '@/lib/terminalAppearance'
 import {
   TERMINAL_BLOCK_ACTION_EVENT,
   type TerminalBlockActionDetail,
@@ -54,13 +57,50 @@ function formatDurationShort(ms: number): string {
   return `${(ms / 60000).toFixed(1)}m`
 }
 
+function isDarkHexColor(hex: string | undefined): boolean {
+  if (!hex) return true
+  const raw = hex.trim().replace(/^#/, '')
+  const normalized =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : raw.slice(0, 6)
+  if (normalized.length !== 6) return true
+  const r = Number.parseInt(normalized.slice(0, 2), 16)
+  const g = Number.parseInt(normalized.slice(2, 4), 16)
+  const b = Number.parseInt(normalized.slice(4, 6), 16)
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return true
+  // Perceived luminance (ITU-R BT.709)
+  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
+  return luminance < 0.55
+}
+
+function folderBaseName(pathValue: string): string {
+  const cleaned = pathValue.replace(/[\\/]+$/, '')
+  if (!cleaned) return ''
+  const parts = cleaned.split(/[\\/]/)
+  return parts[parts.length - 1] || cleaned
+}
+
 export function TerminalStatusBar({
   activeTabId,
+  activeTab,
   workspacePath,
+  repoBranch,
+  terminalBackground,
+  terminalForeground,
+  terminalOpacity = 88,
   onRunCommand
 }: {
   activeTabId?: string
+  activeTab?: TerminalTab
   workspacePath: string
+  repoBranch?: string
+  terminalBackground?: string
+  terminalForeground?: string
+  terminalOpacity?: number
   onRunCommand: (command: string) => void
 }) {
   const { t } = useI18n()
@@ -71,7 +111,9 @@ export function TerminalStatusBar({
     activeTabId ? state.terminalBlocksByTab?.[activeTabId] ?? EMPTY_BLOCKS : EMPTY_BLOCKS
   )
   const [blocksOpen, setBlocksOpen] = useState(false)
+  const [commandsOpen, setCommandsOpen] = useState(false)
   const blocksPopoverRef = useRef<HTMLDivElement>(null)
+  const commandsPopoverRef = useRef<HTMLDivElement>(null)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const agentCoordinator = useAppStore((state) => state.agentCoordinator)
   const agentFusionHistory = useAppStore((state) => state.agentFusionHistory)
@@ -212,21 +254,29 @@ export function TerminalStatusBar({
 
   useEffect(() => {
     setBlocksOpen(false)
+    setCommandsOpen(false)
   }, [activeTabId])
 
   useEffect(() => {
-    if (!blocksOpen) return
+    if (!blocksOpen && !commandsOpen) return
     const onPointerDown = (event: MouseEvent) => {
-      if (
-        blocksPopoverRef.current &&
-        event.target instanceof Node &&
-        !blocksPopoverRef.current.contains(event.target)
-      ) {
+      if (!(event.target instanceof Node)) return
+      if (blocksOpen && blocksPopoverRef.current && !blocksPopoverRef.current.contains(event.target)) {
         setBlocksOpen(false)
+      }
+      if (
+        commandsOpen &&
+        commandsPopoverRef.current &&
+        !commandsPopoverRef.current.contains(event.target)
+      ) {
+        setCommandsOpen(false)
       }
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setBlocksOpen(false)
+      if (event.key === 'Escape') {
+        setBlocksOpen(false)
+        setCommandsOpen(false)
+      }
     }
     window.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
@@ -234,7 +284,7 @@ export function TerminalStatusBar({
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [blocksOpen])
+  }, [blocksOpen, commandsOpen])
 
   const latestBlock = blocks.length > 0 ? blocks[blocks.length - 1] : null
   const recentBlocks = useMemo(() => blocks.slice().reverse(), [blocks])
@@ -263,7 +313,7 @@ export function TerminalStatusBar({
     }
     if (meta?.mode === 'running') return t('terminalStatusRunning')
     if (meta?.mode === 'prompt') return t('terminalStatusPrompt')
-    return t('terminalStatusShell')
+    return ''
   })()
 
   const probe = extensionId ? extensionProbes[extensionId] : undefined
@@ -293,60 +343,141 @@ export function TerminalStatusBar({
     .filter(Boolean)
     .join(' · ')
 
+  // Harmonize the bar with the terminal's own background instead of using a
+  // bright opaque light-theme strip underneath a dark/wallpaper terminal.
+  const baseBg = terminalBackground || '#0f1013'
+  const isDarkSurface = isDarkHexColor(baseBg)
+  const barAlpha = Math.min(0.92, Math.max(0.76, terminalOpacity / 100))
+  const barBg = colorWithAlpha(baseBg, barAlpha)
+  const popoverBg = colorWithAlpha(baseBg, 0.96)
+
+  const primaryText = isDarkSurface
+    ? terminalForeground || '#e6edf3'
+    : terminalForeground || '#1f2328'
+  const secondaryText = isDarkSurface ? 'rgba(226, 232, 240, 0.72)' : 'rgba(31, 35, 40, 0.72)'
+  const subtleText = isDarkSurface ? 'rgba(226, 232, 240, 0.52)' : 'rgba(31, 35, 40, 0.54)'
+  const hairlineBorder = isDarkSurface ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.14)'
+  const pillBg = isDarkSurface ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.07)'
+  const pillHoverClass = isDarkSurface
+    ? 'hover:bg-white/15 hover:text-white'
+    : 'hover:bg-black/10 hover:text-black'
+
+  const effectiveCwd = activeTab?.cwd || workspacePath
+  const folderLabel = folderBaseName(effectiveCwd)
+  const shellLabel = activeTab?.shell || ''
+
   return (
-    <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg-elevated)] text-[10px] text-[var(--muted)]">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span
-            className={cn(
-              'h-1.5 w-1.5 shrink-0 rounded-full',
-              running
-                ? 'animate-pulse bg-[var(--accent)]'
-                : meta
-                  ? 'bg-[var(--success)]'
-                  : 'bg-[var(--faint)]'
-            )}
-          />
-          <span className="max-w-[260px] truncate font-medium text-[var(--text)]" title={tag}>
-            {tag}
-          </span>
-          {meta?.mode === 'running' ? (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+    <div
+      className="shrink-0 backdrop-blur-md text-[11px] select-none"
+      style={{
+        backgroundColor: barBg,
+        borderTop: `1px solid ${hairlineBorder}`,
+        color: secondaryText
+      }}
+    >
+      <div className="flex min-h-[34px] min-w-0 items-center gap-x-2.5 gap-y-1 px-3 py-1">
+        {/* Left: Mode / Agent Identity + Shell / Repo Context */}
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span
+              className={cn(
+                'h-2 w-2 shrink-0 rounded-full',
+                running
+                  ? 'animate-pulse bg-[var(--accent)]'
+                  : meta
+                    ? 'bg-emerald-400'
+                    : activeTab?.running === false
+                      ? 'bg-zinc-500'
+                      : 'bg-emerald-400/90'
+              )}
+            />
+            <span
+              className="max-w-[240px] truncate font-semibold"
+              style={{ color: primaryText }}
+              title={tag}
+            >
+              {tag}
+            </span>
+            {meta?.mode === 'running' ? (
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--accent)]" />
+            ) : null}
+            {statusLabel ? (
+              <span
+                className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+                style={{ backgroundColor: pillBg, color: primaryText }}
+              >
+                {statusLabel}
+              </span>
+            ) : shellLabel ? (
+              <span
+                className="code-font shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                style={{ backgroundColor: pillBg, color: secondaryText }}
+              >
+                {shellLabel}
+              </span>
+            ) : null}
+          </div>
+
+          {ext ? (
+            loginRequired ? (
+              <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                {t('terminalStatusLoginRequired')}
+              </span>
+            ) : loggedIn ? (
+              <span className="shrink-0 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                {t('terminalStatusLoggedIn')}
+              </span>
+            ) : loginUnknown ? (
+              <span
+                className="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                style={{ backgroundColor: pillBg, color: subtleText }}
+              >
+                {t('extLoginUnknownBadge')}
+              </span>
+            ) : null
           ) : null}
-          <span className="shrink-0 rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[9px] tabular-nums">
-            {statusLabel}
-          </span>
+
+          {!meta && (repoBranch || folderLabel) ? (
+            <div
+              className="hidden min-w-0 items-center gap-2 border-l pl-2.5 sm:flex"
+              style={{ borderColor: hairlineBorder }}
+            >
+              {repoBranch ? (
+                <span
+                  className="code-font inline-flex max-w-[160px] items-center gap-1 truncate text-[11px]"
+                  style={{ color: primaryText }}
+                  title={repoBranch}
+                >
+                  <GitBranch className="h-3 w-3 shrink-0 opacity-75" />
+                  <span className="truncate">{repoBranch}</span>
+                </span>
+              ) : null}
+              {folderLabel ? (
+                <span
+                  className="code-font inline-flex max-w-[180px] items-center gap-1 truncate text-[11px]"
+                  style={{ color: secondaryText }}
+                  title={effectiveCwd}
+                >
+                  <Folder className="h-3 w-3 shrink-0 opacity-70" />
+                  <span className="truncate">{folderLabel}</span>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
-        {ext ? (
-          loginRequired ? (
-            <span className="shrink-0 rounded bg-[var(--warning-soft)] px-1.5 py-0.5 text-[9px] text-[var(--warning)]">
-              {t('terminalStatusLoginRequired')}
-            </span>
-          ) : loggedIn ? (
-            <span className="shrink-0 rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[9px] text-[var(--success)]">
-              {t('terminalStatusLoggedIn')}
-            </span>
-          ) : loginUnknown ? (
-            <span className="shrink-0 rounded bg-[var(--panel-soft)] px-1.5 py-0.5 text-[9px]">
-              {t('extLoginUnknownBadge')}
-            </span>
-          ) : null
-        ) : null}
-
+        {/* Center: Agent Live Metrics OR Compact Shell Info */}
         {metrics ? (
-          <>
+          <div
+            className="flex min-w-0 items-center gap-2.5 border-l pl-2.5"
+            style={{ borderColor: hairlineBorder }}
+          >
             <span
               className="inline-flex shrink-0 items-center gap-1 tabular-nums"
-              title={
-                metrics
-                  ? `${formatTokens(metrics.outputTokens)} ≈ tokens / ${formatDurationShort(metrics.generationMs)}`
-                  : undefined
-              }
+              title={`${formatTokens(metrics.outputTokens)} ≈ tokens / ${formatDurationShort(metrics.generationMs)}`}
             >
-              <Gauge className="h-3 w-3" />
-              {t('terminalMetricAvgSpeed')}{' '}
-              <span className="font-medium text-[var(--text)]">
+              <Gauge className="h-3 w-3 opacity-75" />
+              <span className="font-semibold" style={{ color: primaryText }}>
                 {metrics.speedTokensPerSec > 0
                   ? `${metrics.speedTokensPerSec.toFixed(metrics.speedTokensPerSec < 10 ? 1 : 0)} tok/s`
                   : '—'}
@@ -357,8 +488,8 @@ export function TerminalStatusBar({
               className="inline-flex min-w-0 shrink-0 items-center gap-1.5 tabular-nums"
               title={contextTitle || undefined}
             >
-              <span>{t('terminalMetricContext')}</span>
-              <span className="font-medium text-[var(--text)]">
+              <span className="hidden md:inline">{t('terminalMetricContext')}</span>
+              <span className="font-semibold" style={{ color: primaryText }}>
                 {metrics.contextEstimated ? '~' : ''}
                 {formatTokens(metrics.contextUsed)} /{' '}
                 {metrics.windowSource !== 'reported' ? '~' : ''}
@@ -366,212 +497,321 @@ export function TerminalStatusBar({
               </span>
               <span
                 className={cn(
-                  'font-medium',
+                  'font-semibold',
                   metrics.contextRatio >= 0.8
-                    ? 'text-[var(--danger)]'
+                    ? 'text-rose-400'
                     : metrics.contextRatio >= 0.6
-                      ? 'text-[var(--warning)]'
-                      : 'text-[var(--muted)]'
+                      ? 'text-amber-400'
+                      : ''
                 )}
               >
                 ({formatPercent(metrics.contextRatio)})
               </span>
-              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-[var(--panel-soft)]">
+              <span
+                className="h-1.5 w-14 overflow-hidden rounded-full"
+                style={{ backgroundColor: pillBg }}
+              >
                 <span
                   className={cn(
                     'block h-full rounded-full transition-[width] duration-300',
                     metrics.contextRatio >= 0.8
-                      ? 'bg-[var(--danger)]'
+                      ? 'bg-rose-400'
                       : metrics.contextRatio >= 0.6
-                        ? 'bg-[var(--warning)]'
+                        ? 'bg-amber-400'
                         : 'bg-[var(--accent)]'
                   )}
-                  style={{ width: `${Math.max(2, metrics.contextRatio * 100)}%` }}
+                  style={{ width: `${Math.max(3, Math.min(100, metrics.contextRatio * 100))}%` }}
                 />
               </span>
             </span>
-          </>
-        ) : (
-          <span className="shrink-0 text-[var(--faint)]">{t('terminalMetricNoData')}</span>
-        )}
 
-        {modelInfo.modelLabel || modelInfo.effortLabel ? (
-          <span className="inline-flex shrink-0 items-center gap-1.5">
-            {modelInfo.modelLabel ? (
-              <span className="rounded bg-[var(--panel-soft)] px-1.5 py-0.5">
-                {t('terminalMetricModel')}: {modelInfo.modelLabel}
+            {modelInfo.modelLabel || modelInfo.effortLabel ? (
+              <span className="hidden shrink-0 items-center gap-1.5 lg:inline-flex">
+                {modelInfo.modelLabel ? (
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    style={{ backgroundColor: pillBg, color: primaryText }}
+                  >
+                    {modelInfo.modelLabel}
+                  </span>
+                ) : null}
+                {modelInfo.effortLabel ? (
+                  <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                    {modelInfo.effortLabel}
+                  </span>
+                ) : null}
               </span>
             ) : null}
-            {modelInfo.effortLabel ? (
-              <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[var(--accent)]">
-                {t('terminalMetricEffort')}: {modelInfo.effortLabel}
-              </span>
-            ) : null}
-          </span>
+          </div>
         ) : null}
 
-        {latestBlock ? (
-          <div ref={blocksPopoverRef} className="relative ml-auto flex shrink-0 items-center gap-1.5">
+        {/* Right: Command Blocks + Compact Quick-Commands Popover */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {latestBlock ? (
+            <div ref={blocksPopoverRef} className="relative flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setCommandsOpen(false)
+                  setBlocksOpen((open) => !open)
+                }}
+                className={cn(
+                  'focus-ring inline-flex max-w-[240px] items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] transition-colors',
+                  latestBlock.status === 'error'
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-300 hover:border-rose-400'
+                    : latestBlock.status === 'running'
+                      ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : pillHoverClass
+                )}
+                style={
+                  latestBlock.status === 'success'
+                    ? {
+                        borderColor: hairlineBorder,
+                        backgroundColor: pillBg,
+                        color: primaryText
+                      }
+                    : undefined
+                }
+                title={t('terminalBlocksToggleTooltip')}
+              >
+                {latestBlock.status === 'running' ? (
+                  <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                ) : latestBlock.status === 'error' ? (
+                  <XCircle className="h-3 w-3 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-400" />
+                )}
+                <span className="code-font truncate">
+                  {latestBlock.command || t('terminalBlocksUnnamedCommand')}
+                </span>
+                {latestBlock.exitCode !== null && latestBlock.exitCode !== 0 ? (
+                  <span className="shrink-0 rounded bg-rose-500/25 px-1 text-[10px] font-semibold tabular-nums">
+                    {t('terminalBlocksExitCode', { code: latestBlock.exitCode })}
+                  </span>
+                ) : null}
+                {latestBlock.durationMs !== null ? (
+                  <span className="shrink-0 text-[10px] tabular-nums opacity-75">
+                    {formatDurationShort(latestBlock.durationMs)}
+                  </span>
+                ) : null}
+                <span
+                  className="shrink-0 rounded px-1 text-[10px] tabular-nums"
+                  style={{ backgroundColor: pillBg }}
+                >
+                  {blocks.length}
+                </span>
+                <ChevronUp
+                  className={cn(
+                    'h-3 w-3 shrink-0 transition-transform',
+                    blocksOpen && 'rotate-180'
+                  )}
+                />
+              </button>
+
+              {latestBlock.exitCode !== null && latestBlock.exitCode !== 0 ? (
+                <button
+                  type="button"
+                  onClick={() => dispatchBlockAction(latestBlock.id, 'ask-agent')}
+                  className="focus-ring inline-flex shrink-0 items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                  title={t('terminalBlocksAskAgentTooltip')}
+                >
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  {t('terminalBlocksAskAgent')}
+                </button>
+              ) : null}
+
+              {blocksOpen ? (
+                <div
+                  className="absolute bottom-full right-0 z-50 mb-2 w-[440px] max-w-[90vw] overflow-hidden rounded-lg border shadow-2xl backdrop-blur-xl"
+                  style={{
+                    backgroundColor: popoverBg,
+                    borderColor: hairlineBorder,
+                    color: primaryText
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-2"
+                    style={{ borderColor: hairlineBorder }}
+                  >
+                    <span className="text-xs font-semibold">
+                      {t('terminalBlocksTitle')} ({blocks.length})
+                    </span>
+                    <span className="text-[10px]" style={{ color: subtleText }}>
+                      OSC 133 / 633
+                    </span>
+                  </div>
+                  <div className="max-h-[260px] divide-y overflow-y-auto" style={{ borderColor: hairlineBorder }}>
+                    {recentBlocks.map((block) => {
+                      const failed = block.exitCode !== null && block.exitCode !== 0
+                      return (
+                        <div
+                          key={block.id}
+                          className={cn(
+                            'flex items-center gap-2 px-3 py-2 transition-colors',
+                            isDarkSurface ? 'hover:bg-white/5' : 'hover:bg-black/5'
+                          )}
+                          style={{ borderColor: hairlineBorder }}
+                        >
+                          {block.status === 'running' ? (
+                            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
+                          ) : failed ? (
+                            <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="code-font truncate text-[11px] font-medium"
+                              style={{ color: primaryText }}
+                              title={block.command || t('terminalBlocksUnnamedCommand')}
+                            >
+                              {block.command || t('terminalBlocksUnnamedCommand')}
+                            </div>
+                            <div
+                              className="mt-0.5 flex items-center gap-2 text-[10px] tabular-nums"
+                              style={{ color: subtleText }}
+                            >
+                              <span>
+                                {block.status === 'running'
+                                  ? t('terminalBlocksRunning')
+                                  : t('terminalBlocksExitCode', { code: block.exitCode ?? 0 })}
+                              </span>
+                              {block.durationMs !== null ? (
+                                <>
+                                  <span>·</span>
+                                  <span>{formatDurationShort(block.durationMs)}</span>
+                                </>
+                              ) : null}
+                              <span>·</span>
+                              <span>L{block.promptLine + 1}</span>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => dispatchBlockAction(block.id, 'scroll')}
+                              className={cn(
+                                'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                pillHoverClass
+                              )}
+                              style={{ color: secondaryText }}
+                              title={t('terminalBlocksJump')}
+                              aria-label={t('terminalBlocksJump')}
+                            >
+                              <LocateFixed className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => dispatchBlockAction(block.id, 'copy')}
+                              className={cn(
+                                'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                pillHoverClass
+                              )}
+                              style={{ color: secondaryText }}
+                              title={t('terminalBlocksCopy')}
+                              aria-label={t('terminalBlocksCopy')}
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            {failed ? (
+                              <button
+                                type="button"
+                                onClick={() => dispatchBlockAction(block.id, 'ask-agent')}
+                                className="focus-ring inline-flex h-6 items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
+                                title={t('terminalBlocksAskAgentTooltip')}
+                              >
+                                <Sparkles className="h-3 w-3 shrink-0" />
+                                {t('terminalBlocksAskAgent')}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div ref={commandsPopoverRef} className="relative flex shrink-0 items-center">
             <button
               type="button"
-              onClick={() => setBlocksOpen((open) => !open)}
+              disabled={!activeTabId}
+              onClick={() => {
+                setBlocksOpen(false)
+                setCommandsOpen((open) => !open)
+              }}
               className={cn(
-                'focus-ring inline-flex max-w-[260px] items-center gap-1.5 rounded border px-1.5 py-0.5 text-[10px] transition-colors',
-                latestBlock.status === 'error'
-                  ? 'border-[var(--danger)]/40 bg-[var(--danger-soft)] text-[var(--danger)] hover:border-[var(--danger)]'
-                  : latestBlock.status === 'running'
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border)] bg-[var(--panel-soft)] text-[var(--text)] hover:border-[var(--border-strong)]'
+                'focus-ring inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-40',
+                pillHoverClass
               )}
-              title={t('terminalBlocksToggleTooltip')}
+              style={{
+                borderColor: commandsOpen ? 'var(--accent-border)' : hairlineBorder,
+                backgroundColor: commandsOpen ? 'var(--accent-soft)' : pillBg,
+                color: commandsOpen ? 'var(--accent)' : primaryText
+              }}
+              title={t('terminalQuickCommandsLabel')}
             >
-              {latestBlock.status === 'running' ? (
-                <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-              ) : latestBlock.status === 'error' ? (
-                <XCircle className="h-3 w-3 shrink-0" />
-              ) : (
-                <CheckCircle2 className="h-3 w-3 shrink-0 text-[var(--success)]" />
-              )}
-              <span className="code-font truncate">
-                {latestBlock.command || t('terminalBlocksUnnamedCommand')}
-              </span>
-              {latestBlock.exitCode !== null && latestBlock.exitCode !== 0 ? (
-                <span className="shrink-0 rounded bg-[var(--danger)]/20 px-1 text-[9px] font-semibold tabular-nums">
-                  {t('terminalBlocksExitCode', { code: latestBlock.exitCode })}
-                </span>
-              ) : null}
-              {latestBlock.durationMs !== null ? (
-                <span className="shrink-0 text-[9px] tabular-nums opacity-75">
-                  {formatDurationShort(latestBlock.durationMs)}
-                </span>
-              ) : null}
-              <span className="shrink-0 rounded bg-black/15 px-1 text-[9px] tabular-nums">
-                {blocks.length}
-              </span>
+              <TerminalIcon className="h-3 w-3 shrink-0 opacity-80" />
+              <span>{t('terminalQuickCommandsLabel')}</span>
               <ChevronUp
                 className={cn(
-                  'h-2.5 w-2.5 shrink-0 transition-transform',
-                  blocksOpen && 'rotate-180'
+                  'h-3 w-3 shrink-0 transition-transform',
+                  commandsOpen && 'rotate-180'
                 )}
               />
             </button>
 
-            {latestBlock.exitCode !== null && latestBlock.exitCode !== 0 ? (
-              <button
-                type="button"
-                onClick={() => dispatchBlockAction(latestBlock.id, 'ask-agent')}
-                className="focus-ring inline-flex shrink-0 items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-                title={t('terminalBlocksAskAgentTooltip')}
+            {commandsOpen ? (
+              <div
+                className="absolute bottom-full right-0 z-50 mb-2 w-[320px] max-w-[90vw] overflow-hidden rounded-lg border p-2 shadow-2xl backdrop-blur-xl"
+                style={{
+                  backgroundColor: popoverBg,
+                  borderColor: hairlineBorder,
+                  color: primaryText
+                }}
               >
-                <Sparkles className="h-3 w-3 shrink-0" />
-                {t('terminalBlocksAskAgent')}
-              </button>
-            ) : null}
-
-            {blocksOpen ? (
-              <div className="absolute bottom-full right-0 z-50 mb-1.5 w-[440px] max-w-[90vw] overflow-hidden rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-[var(--shadow-lg)]">
-                <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-2">
-                  <span className="text-[11px] font-semibold text-[var(--text-strong)]">
-                    {t('terminalBlocksTitle')} ({blocks.length})
+                <div
+                  className="mb-1.5 flex items-center justify-between border-b px-1 pb-1.5"
+                  style={{ borderColor: hairlineBorder }}
+                >
+                  <span className="text-[11px] font-semibold">
+                    {t('terminalQuickCommandsLabel')}
                   </span>
-                  <span className="text-[10px] text-[var(--faint)]">OSC 133 / 633</span>
+                  <span className="code-font text-[10px]" style={{ color: subtleText }}>
+                    @alias / /fusion
+                  </span>
                 </div>
-                <div className="max-h-[260px] divide-y divide-[var(--border)]/60 overflow-y-auto">
-                  {recentBlocks.map((block) => {
-                    const failed = block.exitCode !== null && block.exitCode !== 0
-                    return (
-                      <div
-                        key={block.id}
-                        className="flex items-center gap-2 px-3 py-2 transition-colors hover:bg-[var(--panel-soft)]"
-                      >
-                        {block.status === 'running' ? (
-                          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--accent)]" />
-                        ) : failed ? (
-                          <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
-                        ) : (
-                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="code-font truncate text-[11px] font-medium text-[var(--text)]"
-                            title={block.command || t('terminalBlocksUnnamedCommand')}
-                          >
-                            {block.command || t('terminalBlocksUnnamedCommand')}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-2 text-[10px] text-[var(--faint)] tabular-nums">
-                            <span>
-                              {block.status === 'running'
-                                ? t('terminalBlocksRunning')
-                                : t('terminalBlocksExitCode', { code: block.exitCode ?? 0 })}
-                            </span>
-                            {block.durationMs !== null ? (
-                              <>
-                                <span>·</span>
-                                <span>{formatDurationShort(block.durationMs)}</span>
-                              </>
-                            ) : null}
-                            <span>·</span>
-                            <span>L{block.promptLine + 1}</span>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => dispatchBlockAction(block.id, 'scroll')}
-                            className="focus-ring inline-flex h-6 w-6 items-center justify-center rounded border border-transparent text-[var(--muted)] hover:border-[var(--border)] hover:bg-[var(--bg)] hover:text-[var(--text)]"
-                            title={t('terminalBlocksJump')}
-                            aria-label={t('terminalBlocksJump')}
-                          >
-                            <LocateFixed className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => dispatchBlockAction(block.id, 'copy')}
-                            className="focus-ring inline-flex h-6 w-6 items-center justify-center rounded border border-transparent text-[var(--muted)] hover:border-[var(--border)] hover:bg-[var(--bg)] hover:text-[var(--text)]"
-                            title={t('terminalBlocksCopy')}
-                            aria-label={t('terminalBlocksCopy')}
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                          {failed ? (
-                            <button
-                              type="button"
-                              onClick={() => dispatchBlockAction(block.id, 'ask-agent')}
-                              className="focus-ring inline-flex h-6 items-center gap-1 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-1.5 text-[10px] font-medium text-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)]"
-                              title={t('terminalBlocksAskAgentTooltip')}
-                            >
-                              <Sparkles className="h-3 w-3 shrink-0" />
-                              {t('terminalBlocksAskAgent')}
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    )
-                  })}
+                <div className="grid grid-cols-3 gap-1">
+                  {QUICK_COMMANDS.map((command) => (
+                    <button
+                      key={command}
+                      type="button"
+                      disabled={!activeTabId}
+                      onClick={() => {
+                        onRunCommand(command)
+                        setCommandsOpen(false)
+                      }}
+                      className={cn(
+                        'focus-ring code-font rounded border px-2 py-1 text-left text-[11px] font-medium transition-colors disabled:opacity-40',
+                        pillHoverClass
+                      )}
+                      style={{
+                        borderColor: hairlineBorder,
+                        backgroundColor: pillBg,
+                        color: primaryText
+                      }}
+                      title={command}
+                    >
+                      {command}
+                    </button>
+                  ))}
                 </div>
               </div>
             ) : null}
           </div>
-        ) : null}
-      </div>
-
-      <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--border)]/60 px-3 py-1">
-        <span className="inline-flex shrink-0 items-center gap-1 text-[9px] uppercase tracking-wide text-[var(--faint)]">
-          <Paperclip className="h-2.5 w-2.5" />
-          {t('terminalQuickCommandsLabel')}
-        </span>
-        {QUICK_COMMANDS.map((command) => (
-          <button
-            key={command}
-            type="button"
-            onClick={() => onRunCommand(command)}
-            disabled={!activeTabId}
-            className="focus-ring code-font shrink-0 rounded border border-transparent bg-[var(--panel-soft)] px-1.5 py-0.5 text-[10px] text-[var(--muted)] transition-colors hover:border-[var(--accent-border)] hover:text-[var(--accent)] disabled:opacity-40"
-            title={command}
-          >
-            {command}
-          </button>
-        ))}
+        </div>
       </div>
     </div>
   )

@@ -948,7 +948,12 @@ export function TerminalPage({ active }: { active: boolean }) {
 
       <TerminalStatusBar
         activeTabId={activeTab?.id}
+        activeTab={activeTab}
         workspacePath={workspacePath}
+        repoBranch={repo?.branch}
+        terminalBackground={terminalTheme.background}
+        terminalForeground={terminalTheme.foreground}
+        terminalOpacity={terminalAppearance.opacity}
         onRunCommand={(command) => {
           if (!activeTab) return
           window.dispatchEvent(
