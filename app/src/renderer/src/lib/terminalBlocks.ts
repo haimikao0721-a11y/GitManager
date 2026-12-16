@@ -132,6 +132,16 @@ export function extractBlockOutput(
   const end = block.finishedAt !== null ? block.endLine : getAbsoluteCursorLine(term)
   const start = Math.max(0, block.outputStartLine)
   const rawLines = readBufferLines(term, start, end)
+  // When OSC 133;C fires before the shell's newline, outputStartLine equals commandLine;
+  // drop the echoed prompt+command line so copy and Ask Agent contain only command output.
+  if (
+    rawLines.length > 0 &&
+    block.outputStartLine === block.commandLine &&
+    block.command &&
+    stripLeadingPrompt(rawLines[0]) === block.command
+  ) {
+    rawLines.shift()
+  }
   while (rawLines.length > 0 && rawLines[rawLines.length - 1].trim() === '') {
     rawLines.pop()
   }
@@ -233,9 +243,21 @@ export function createTerminalBlockTracker(deps: {
         break
       }
       case 'output_start': {
+        const now = Date.now()
+        // Finalize any lingering running block if the shell omitted OSC 133;D.
+        if (activeBlock && activeBlock.finishedAt === null) {
+          const prevCompleted: TerminalCommandBlock = {
+            ...activeBlock,
+            exitCode: 0,
+            status: 'success',
+            endLine: Math.max(activeBlock.outputStartLine, line - 1),
+            finishedAt: now,
+            durationMs: Math.max(0, now - activeBlock.startedAt)
+          }
+          blocks = blocks.map((item) => (item.id === prevCompleted.id ? prevCompleted : item))
+        }
         const command =
           explicitCommand || extractCommandFromBuffer(term, commandLine, line)
-        const now = Date.now()
         const nextBlock: TerminalCommandBlock = {
           id: `${tabId}-blk-${++seq}`,
           tabId,

@@ -395,15 +395,13 @@ function sanitizeConfigOverrides(
 export function resolveShortcuts(
   configShortcuts?: Record<string, string> | null
 ): Record<ShortcutActionId, string> {
-  const localOverrides = readStoredShortcutOverrides()
-  const remoteOverrides = sanitizeConfigOverrides(configShortcuts)
-  const mergedOverrides =
-    Object.keys(remoteOverrides).length > 0
-      ? { ...localOverrides, ...remoteOverrides }
-      : localOverrides
+  const hasRemoteConfig = configShortcuts !== undefined && configShortcuts !== null
+  const activeOverrides = hasRemoteConfig
+    ? sanitizeConfigOverrides(configShortcuts)
+    : readStoredShortcutOverrides()
   const resolved: Record<ShortcutActionId, string> = { ...DEFAULT_SHORTCUTS }
   for (const def of SHORTCUT_DEFINITIONS) {
-    const override = mergedOverrides[def.id]
+    const override = activeOverrides[def.id]
     if (override !== undefined) {
       resolved[def.id] = override
     }
@@ -449,16 +447,18 @@ export function useShortcuts() {
   }, [])
 
   // Keep localStorage mirrored when config.json delivers persisted overrides
-  // from another host (WebView2 / browser / portable data dir).
+  // from another host (WebView2 / browser / portable data dir), including resets.
   useEffect(() => {
+    if (configShortcuts === undefined || configShortcuts === null) return
     const remote = sanitizeConfigOverrides(configShortcuts)
-    if (Object.keys(remote).length > 0) {
-      const local = readStoredShortcutOverrides()
-      const merged = { ...local, ...remote }
-      const changed = Object.entries(merged).some(([k, v]) => local[k as ShortcutActionId] !== v)
-      if (changed) {
-        writeStoredShortcutOverrides(merged)
-      }
+    const local = readStoredShortcutOverrides()
+    const remoteKeys = Object.keys(remote)
+    const localKeys = Object.keys(local)
+    const changed =
+      remoteKeys.length !== localKeys.length ||
+      remoteKeys.some((k) => local[k as ShortcutActionId] !== remote[k as ShortcutActionId])
+    if (changed) {
+      writeStoredShortcutOverrides(remote)
     }
   }, [configShortcuts])
 
