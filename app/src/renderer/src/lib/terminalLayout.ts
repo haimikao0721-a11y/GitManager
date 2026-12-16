@@ -160,6 +160,7 @@ export function splitTerminalLeafAt(
   newFirst: boolean,
   splitId: string
 ): TerminalLayoutNode {
+  if (!targetTabId || !newTabId || targetTabId === newTabId) return node
   if (node.type === 'leaf') {
     if (node.tabId !== targetTabId) return node
     return {

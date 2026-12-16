@@ -145,6 +145,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   const [chromeRevealed, setChromeRevealed] = useState(false)
   const chromeHoverRef = useRef(false)
   const chromeFocusRef = useRef(false)
+  const suppressAutoReplaceRef = useRef(false)
 
   const terminalChrome = useMemo(
     () =>
@@ -232,6 +233,7 @@ export function TerminalPage({ active }: { active: boolean }) {
   }, [activeTab?.id, layout, updateTerminalLayout, workspacePath])
 
   useEffect(() => {
+    if (suppressAutoReplaceRef.current) return
     if (!workspacePath || !layout || !activeTab) return
     if (terminalLayoutContains(layout, activeTab.id)) return
     updateTerminalLayout(workspacePath, (current) => {
@@ -284,17 +286,11 @@ export function TerminalPage({ active }: { active: boolean }) {
   }, [active, terminalFullscreen, toggleTerminalFullscreen])
 
   useEffect(() => {
-    if (!terminalFullscreen) {
-      setChromeRevealed(false)
-      chromeHoverRef.current = false
-      chromeFocusRef.current = false
-      return
-    }
-    setChromeRevealed(true)
-    const timer = window.setTimeout(() => {
-      if (!chromeHoverRef.current && !chromeFocusRef.current) setChromeRevealed(false)
-    }, 1600)
-    return () => window.clearTimeout(timer)
+    // Keep the fullscreen floating header collapsed on entry so it never covers
+    // the top rows (shell prompt) of newly focused or split terminals.
+    setChromeRevealed(false)
+    chromeHoverRef.current = false
+    chromeFocusRef.current = false
   }, [terminalFullscreen])
 
   const scheduleChromeHide = () => {
@@ -307,20 +303,27 @@ export function TerminalPage({ active }: { active: boolean }) {
     if (!workspacePath) return
     if (!activeTab) {
       await createTerminal(workspacePath, 100, 30, shell)
+      if (terminalFullscreen) setChromeRevealed(false)
       return
     }
     if (repoTabs.length >= limit || loading.terminal) return
     const focused = activeTab.id
-    const createdId = await createTerminal(workspacePath, 100, 30, shell)
-    if (!createdId) return
-    setLayout((current) => {
-      if (!current) return terminalLeaf(createdId)
-      const leaves = collectTerminalLeafIds(current)
-      const target = leaves.includes(focused) ? focused : leaves[0]
-      if (!target) return terminalLeaf(createdId)
-      const replaced = replaceTerminalLeaf(current, target, createdId)
-      return replaced === current ? current : replaced
-    })
+    suppressAutoReplaceRef.current = true
+    try {
+      const createdId = await createTerminal(workspacePath, 100, 30, shell)
+      if (!createdId) return
+      setLayout((current) => {
+        if (!current) return terminalLeaf(createdId)
+        const leaves = collectTerminalLeafIds(current)
+        const target = leaves.includes(focused) ? focused : leaves[0]
+        if (!target) return terminalLeaf(createdId)
+        const replaced = replaceTerminalLeaf(current, target, createdId)
+        return replaced === current ? current : replaced
+      })
+      if (terminalFullscreen) setChromeRevealed(false)
+    } finally {
+      suppressAutoReplaceRef.current = false
+    }
   }
 
   const activateTerminal = (id: string) => {
@@ -345,21 +348,33 @@ export function TerminalPage({ active }: { active: boolean }) {
     const targetId = activeTab.id
     const available = repoTabs.find((tab) => !leafIds.includes(tab.id) && tab.id !== targetId)
     let newTabId = available?.id
-    if (!newTabId) {
-      if (repoTabs.length >= limit || loading.terminal) return
-      newTabId = (await createTerminal(workspacePath, 100, 30, shell)) ?? undefined
-      if (!newTabId) return
-    }
-    const splitId = nextTerminalSplitId()
-    setLayout((current) => {
-      if (current && terminalLayoutContains(current, targetId)) {
-        return splitTerminalLeaf(current, targetId, newTabId!, direction, splitId)
+    suppressAutoReplaceRef.current = true
+    try {
+      if (!newTabId) {
+        if (repoTabs.length >= limit || loading.terminal) return
+        newTabId = (await createTerminal(workspacePath, 100, 30, shell)) ?? undefined
+        if (!newTabId) return
       }
-      const base = current && collectTerminalLeafIds(current).length > 0 ? current : terminalLeaf(targetId)
-      const target = collectTerminalLeafIds(base)[0] ?? targetId
-      return splitTerminalLeaf(base, target, newTabId!, direction, splitId)
-    })
-    if (available) setActiveTerminal(workspacePath, newTabId)
+      if (newTabId === targetId) return
+      const splitId = nextTerminalSplitId()
+      setLayout((current) => {
+        if (current && terminalLayoutContains(current, targetId)) {
+          return splitTerminalLeaf(current, targetId, newTabId!, direction, splitId)
+        }
+        return {
+          type: 'split',
+          id: splitId,
+          direction,
+          ratio: 0.5,
+          first: terminalLeaf(targetId),
+          second: terminalLeaf(newTabId!)
+        }
+      })
+      setActiveTerminal(workspacePath, newTabId)
+      if (terminalFullscreen) setChromeRevealed(false)
+    } finally {
+      suppressAutoReplaceRef.current = false
+    }
   }
 
   const closeTerminalTab = async (id: string) => {
