@@ -41,7 +41,7 @@ export interface TerminalCommandDetail {
   command: string
 }
 
-const MAX_PENDING_OUTPUT = 1024 * 1024
+const MAX_PENDING_OUTPUT = 2 * 1024 * 1024
 const OUTPUT_FLUSH_MS = 8
 const OUTPUT_FLUSH_THRESHOLD = 64 * 1024
 const WRITE_CHUNK_MAX = 64 * 1024
@@ -158,7 +158,7 @@ export function TerminalPane({
   })
   const appliedOptionsRef = useRef(desiredOptionsRef.current)
   const fontEpochRef = useRef<number>(0)
-  const ensureOpenedRef = useRef<(() => void) | null>(null)
+  const ensureOpenedRef = useRef<((forceFit?: boolean) => void) | null>(null)
   const repaintRef = useRef<(() => void) | null>(null)
   const errorShownRef = useRef(false)
   const agentModeRef = useRef(false)
@@ -485,7 +485,7 @@ export function TerminalPane({
     }
     repaintRef.current = scheduleHardRepaint
 
-    const syncOptionsAndFit = () => {
+    const syncOptionsAndFit = (forceFit = false) => {
       if (!openedRef.current || !isContainerRenderable()) return
       const next = desiredOptionsRef.current
       const prev = appliedOptionsRef.current
@@ -514,7 +514,7 @@ export function TerminalPane({
       } catch {
         // Ignore malformed runtime font options; keep previous stable metrics.
       }
-      fitNow(metricsChanged, metricsChanged)
+      fitNow(metricsChanged || forceFit, metricsChanged || forceFit)
       if (fontFamilyChanged && document.fonts?.ready) {
         const epoch = ++fontEpochRef.current
         void document.fonts.ready.then(() => {
@@ -539,14 +539,6 @@ export function TerminalPane({
       }
     }
 
-    const flushPendingOutput = () => {
-      if (pendingOutputRef.current.length === 0) return
-      const buffered = pendingOutputRef.current.join('')
-      pendingOutputRef.current = []
-      pendingOutputBytes = 0
-      if (buffered) term.write(buffered)
-    }
-
     let outputQueue = ''
     let outputTimer = 0
     let inFlightWriteBytes = 0
@@ -554,6 +546,21 @@ export function TerminalPane({
     const scheduleOutputFlush = (delayMs = OUTPUT_FLUSH_MS) => {
       if (disposed || outputTimer) return
       outputTimer = window.setTimeout(flushOutputQueue, delayMs)
+    }
+
+    const flushPendingOutput = () => {
+      if (pendingOutputRef.current.length === 0) return
+      const buffered = pendingOutputRef.current.join('')
+      pendingOutputRef.current = []
+      pendingOutputBytes = 0
+      if (!buffered) return
+      // Prepend pending hidden/pre-open output ahead of any freshly arrived outputQueue
+      // and drain through the flow-controlled writer so huge hidden bursts stay smooth.
+      outputQueue = buffered + outputQueue
+      if (outputQueue.length > MAX_OUTPUT_QUEUE) {
+        outputQueue = outputQueue.slice(-MAX_OUTPUT_QUEUE)
+      }
+      flushOutputQueue()
     }
 
     const flushOutputQueue = () => {
@@ -566,7 +573,9 @@ export function TerminalPane({
         outputQueue = ''
         return
       }
-      if (!openedRef.current) {
+      // Do not feed xterm while unmounted or hidden (display:none); WebView2 can
+      // throttle paint/write callbacks on hidden canvases and drop rendered tiles.
+      if (!openedRef.current || !visibleRef.current) {
         const data = outputQueue
         outputQueue = ''
         bufferPendingOutput(data)
@@ -582,7 +591,7 @@ export function TerminalPane({
       inFlightWriteBytes += chunk.length
       term.write(chunk, () => {
         inFlightWriteBytes = Math.max(0, inFlightWriteBytes - chunk.length)
-        if (!disposed && outputQueue && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
+        if (!disposed && outputQueue && visibleRef.current && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
           scheduleOutputFlush(0)
         }
       })
@@ -593,13 +602,13 @@ export function TerminalPane({
 
     const enqueueOutput = (data: string) => {
       if (!data || disposed) return
+      if (!openedRef.current || !visibleRef.current) {
+        bufferPendingOutput(data)
+        return
+      }
       outputQueue += data
       if (outputQueue.length > MAX_OUTPUT_QUEUE) {
         outputQueue = outputQueue.slice(-MAX_OUTPUT_QUEUE)
-      }
-      if (!openedRef.current) {
-        flushOutputQueue()
-        return
       }
       if (outputQueue.length >= OUTPUT_FLUSH_THRESHOLD && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
         flushOutputQueue()
@@ -608,9 +617,15 @@ export function TerminalPane({
       scheduleOutputFlush(OUTPUT_FLUSH_MS)
     }
 
-    const ensureOpened = () => {
+    const ensureOpened = (forceFit = false) => {
       if (openedRef.current) {
-        syncOptionsAndFit()
+        if (!isContainerRenderable()) return
+        syncOptionsAndFit(forceFit)
+        if (pendingOutputRef.current.length > 0) {
+          flushPendingOutput()
+        } else if (outputQueue) {
+          flushOutputQueue()
+        }
         return
       }
       if (!isContainerRenderable()) return
@@ -628,9 +643,12 @@ export function TerminalPane({
       }
       term.open(container)
       openedRef.current = true
+      // Fit to the real fullscreen/split viewport BEFORE flushing buffered initial output
+      // so ConPTY resize does not wipe or wrap the initial prompt at placeholder 100x30.
+      fitNow(true, true)
       flushPendingOutput()
       flushOutputQueue()
-      fitNow(true, true)
+      scheduleHardRepaint()
       if (activeRef.current) term.focus()
     }
     ensureOpenedRef.current = ensureOpened
@@ -666,7 +684,8 @@ export function TerminalPane({
       // ahead of earlier shell output (unless the agent owns the screen, in
       // which case queued PTY bytes are stale repaint noise and get dropped).
       if (outputQueue) flushOutputQueue()
-      if (openedRef.current) {
+      if (openedRef.current && visibleRef.current) {
+        if (pendingOutputRef.current.length > 0) flushPendingOutput()
         term.write(data)
         term.scrollToBottom()
       } else {
@@ -985,13 +1004,20 @@ export function TerminalPane({
   useEffect(() => {
     if (!visible || !active) return
     const frame = window.requestAnimationFrame(() => {
-      ensureOpenedRef.current?.()
+      ensureOpenedRef.current?.(true)
       repaintRef.current?.()
       if (!focused) return
       terminalRef.current?.focus()
     })
-    return () => window.cancelAnimationFrame(frame)
-  }, [active, focused, visible])
+    const settleTimer = window.setTimeout(() => {
+      ensureOpenedRef.current?.(false)
+      repaintRef.current?.()
+    }, 90)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(settleTimer)
+    }
+  }, [active, focused, visible, rect?.left, rect?.top, rect?.width, rect?.height])
 
   return (
     <div
