@@ -466,84 +466,104 @@ export function TerminalStatusBar({
           ) : null}
         </div>
 
-        {/* Center: Agent Live Metrics OR Compact Shell Info */}
-        {metrics ? (
-          <div
-            className="flex min-w-0 items-center gap-2.5 border-l pl-2.5"
-            style={{ borderColor: hairlineBorder }}
+        {/* Center: Agent Live Metrics (always visible with clean idle placeholders) */}
+        <div
+          className="flex min-w-0 items-center gap-2.5 border-l pl-2.5"
+          style={{ borderColor: hairlineBorder }}
+        >
+          <span
+            className="inline-flex shrink-0 items-center gap-1 tabular-nums"
+            title={
+              metrics
+                ? `${formatTokens(metrics.outputTokens)} ≈ tokens / ${formatDurationShort(metrics.generationMs)}`
+                : t('terminalMetricNoData')
+            }
           >
+            <Gauge className="h-3 w-3 opacity-75" />
+            <span className="hidden xl:inline">{t('terminalMetricAvgSpeed')}</span>
             <span
-              className="inline-flex shrink-0 items-center gap-1 tabular-nums"
-              title={`${formatTokens(metrics.outputTokens)} ≈ tokens / ${formatDurationShort(metrics.generationMs)}`}
+              className="font-semibold"
+              style={{ color: metrics ? primaryText : subtleText }}
             >
-              <Gauge className="h-3 w-3 opacity-75" />
-              <span className="font-semibold" style={{ color: primaryText }}>
-                {metrics.speedTokensPerSec > 0
-                  ? `${metrics.speedTokensPerSec.toFixed(metrics.speedTokensPerSec < 10 ? 1 : 0)} tok/s`
-                  : '—'}
-              </span>
+              {metrics && metrics.speedTokensPerSec > 0
+                ? `${metrics.speedTokensPerSec.toFixed(metrics.speedTokensPerSec < 10 ? 1 : 0)} tok/s`
+                : '— tok/s'}
             </span>
+          </span>
 
-            <span
-              className="inline-flex min-w-0 shrink-0 items-center gap-1.5 tabular-nums"
-              title={contextTitle || undefined}
-            >
-              <span className="hidden md:inline">{t('terminalMetricContext')}</span>
-              <span className="font-semibold" style={{ color: primaryText }}>
-                {metrics.contextEstimated ? '~' : ''}
-                {formatTokens(metrics.contextUsed)} /{' '}
-                {metrics.windowSource !== 'reported' ? '~' : ''}
-                {formatTokens(metrics.contextWindow)}
-              </span>
-              <span
-                className={cn(
-                  'font-semibold',
-                  metrics.contextRatio >= 0.8
-                    ? 'text-rose-400'
-                    : metrics.contextRatio >= 0.6
-                      ? 'text-amber-400'
-                      : ''
-                )}
-              >
-                ({formatPercent(metrics.contextRatio)})
-              </span>
-              <span
-                className="h-1.5 w-14 overflow-hidden rounded-full"
-                style={{ backgroundColor: pillBg }}
-              >
+          <span
+            className="inline-flex min-w-0 shrink-0 items-center gap-1.5 tabular-nums"
+            title={contextTitle || t('terminalMetricNoData')}
+          >
+            <span>{t('terminalMetricContext')}</span>
+            {metrics ? (
+              <>
+                <span className="font-semibold" style={{ color: primaryText }}>
+                  {metrics.contextEstimated ? '~' : ''}
+                  {formatTokens(metrics.contextUsed)} /{' '}
+                  {metrics.windowSource !== 'reported' ? '~' : ''}
+                  {formatTokens(metrics.contextWindow)}
+                </span>
                 <span
                   className={cn(
-                    'block h-full rounded-full transition-[width] duration-300',
+                    'font-semibold',
                     metrics.contextRatio >= 0.8
-                      ? 'bg-rose-400'
+                      ? 'text-rose-400'
                       : metrics.contextRatio >= 0.6
-                        ? 'bg-amber-400'
-                        : 'bg-[var(--accent)]'
+                        ? 'text-amber-400'
+                        : ''
                   )}
-                  style={{ width: `${Math.max(3, Math.min(100, metrics.contextRatio * 100))}%` }}
-                />
-              </span>
-            </span>
-
-            {modelInfo.modelLabel || modelInfo.effortLabel ? (
-              <span className="hidden shrink-0 items-center gap-1.5 lg:inline-flex">
-                {modelInfo.modelLabel ? (
+                >
+                  ({formatPercent(metrics.contextRatio)})
+                </span>
+                <span
+                  className="h-1.5 w-14 overflow-hidden rounded-full"
+                  style={{ backgroundColor: pillBg }}
+                >
                   <span
-                    className="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                    style={{ backgroundColor: pillBg, color: primaryText }}
-                  >
-                    {modelInfo.modelLabel}
-                  </span>
-                ) : null}
-                {modelInfo.effortLabel ? (
-                  <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
-                    {modelInfo.effortLabel}
-                  </span>
-                ) : null}
-              </span>
-            ) : null}
-          </div>
-        ) : null}
+                    className={cn(
+                      'block h-full rounded-full transition-[width] duration-300',
+                      metrics.contextRatio >= 0.8
+                        ? 'bg-rose-400'
+                        : metrics.contextRatio >= 0.6
+                          ? 'bg-amber-400'
+                          : 'bg-[var(--accent)]'
+                    )}
+                    style={{ width: `${Math.max(3, Math.min(100, metrics.contextRatio * 100))}%` }}
+                  />
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="font-medium" style={{ color: subtleText }}>
+                  — / —
+                </span>
+                <span
+                  className="h-1.5 w-12 overflow-hidden rounded-full"
+                  style={{ backgroundColor: pillBg }}
+                />
+              </>
+            )}
+          </span>
+
+          {modelInfo.modelLabel || modelInfo.effortLabel ? (
+            <span className="hidden shrink-0 items-center gap-1.5 lg:inline-flex">
+              {modelInfo.modelLabel ? (
+                <span
+                  className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                  style={{ backgroundColor: pillBg, color: primaryText }}
+                >
+                  {modelInfo.modelLabel}
+                </span>
+              ) : null}
+              {modelInfo.effortLabel ? (
+                <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                  {modelInfo.effortLabel}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
 
         {/* Right: Command Blocks + Compact Quick-Commands Popover */}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
