@@ -354,6 +354,8 @@ export interface TerminalInfo {
   rows: number
   running: boolean
   busy?: boolean
+  passthrough?: boolean
+  foregroundProcess?: string
 }
 
 export interface TerminalStartOptions {

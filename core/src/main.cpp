@@ -78,6 +78,8 @@ json TerminalInfoJson(const TerminalInfo& info) {
         {"rows", info.rows},
         {"running", info.running},
         {"busy", info.busy},
+        {"passthrough", info.passthrough},
+        {"foregroundProcess", info.foregroundProcess},
     };
 }
 

@@ -14,7 +14,9 @@
 #include <chrono>
 #include <iterator>
 #include <system_error>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace gs {
 
@@ -31,30 +33,96 @@ bool IsHelperConsoleProcess(const wchar_t* exeName) {
            name == "winpty-agent.exe";
 }
 
-std::unordered_set<DWORD> BusyParentProcessIds() {
-    std::unordered_set<DWORD> parents;
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return parents;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    if (Process32FirstW(snapshot, &entry)) {
-        do {
-            if (entry.th32ProcessID == 0) continue;
-            if (IsHelperConsoleProcess(entry.szExeFile)) continue;
-            if (entry.th32ParentProcessID != 0 &&
-                entry.th32ParentProcessID != entry.th32ProcessID) {
-                parents.insert(entry.th32ParentProcessID);
-            }
-        } while (Process32NextW(snapshot, &entry));
-    }
-    CloseHandle(snapshot);
-    return parents;
+bool IsPassthroughProcess(const std::string& lowerName) {
+    static const std::unordered_set<std::string> kPassthrough = {
+        "ssh.exe",
+        "sftp.exe",
+        "mosh-client.exe",
+        "plink.exe",
+        "telnet.exe",
+        "wsl.exe",
+        "vim.exe",
+        "nvim.exe",
+        "vi.exe",
+        "nano.exe",
+        "less.exe",
+        "tmux.exe",
+        "htop.exe",
+        "btop.exe",
+    };
+    return kPassthrough.count(lowerName) > 0;
 }
 
-bool HasChildProcess(DWORD parentPid) {
-    if (parentPid == 0) return false;
-    return BusyParentProcessIds().count(parentPid) > 0;
-}
+struct ShellChildSummary {
+    bool busy = false;
+    bool passthrough = false;
+    std::string foregroundProcess;
+};
+
+struct ProcessTreeSnapshot {
+    std::unordered_map<DWORD, std::vector<std::pair<DWORD, std::string>>> childrenByParent;
+
+    static ProcessTreeSnapshot Capture() {
+        ProcessTreeSnapshot snap;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return snap;
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        if (Process32FirstW(snapshot, &entry)) {
+            do {
+                if (entry.th32ProcessID == 0) continue;
+                if (IsHelperConsoleProcess(entry.szExeFile)) continue;
+                if (entry.th32ParentProcessID != 0 &&
+                    entry.th32ParentProcessID != entry.th32ProcessID) {
+                    snap.childrenByParent[entry.th32ParentProcessID].emplace_back(
+                        entry.th32ProcessID, WideToUtf8(entry.szExeFile));
+                }
+            } while (Process32NextW(snapshot, &entry));
+        }
+        CloseHandle(snapshot);
+        return snap;
+    }
+
+    ShellChildSummary Inspect(DWORD rootPid) const {
+        ShellChildSummary summary;
+        if (rootPid == 0) return summary;
+        auto rootIt = childrenByParent.find(rootPid);
+        if (rootIt == childrenByParent.end() || rootIt->second.empty()) return summary;
+
+        summary.busy = true;
+        summary.foregroundProcess = rootIt->second.front().second;
+
+        std::unordered_set<DWORD> visited;
+        std::vector<DWORD> stack;
+        visited.insert(rootPid);
+        for (const auto& [childPid, childName] : rootIt->second) {
+            if (IsPassthroughProcess(ToLower(childName))) {
+                summary.passthrough = true;
+                summary.foregroundProcess = childName;
+                return summary;
+            }
+            if (visited.insert(childPid).second) stack.push_back(childPid);
+        }
+
+        int steps = 0;
+        while (!stack.empty() && steps < 64) {
+            ++steps;
+            DWORD pid = stack.back();
+            stack.pop_back();
+            auto it = childrenByParent.find(pid);
+            if (it == childrenByParent.end()) continue;
+            for (const auto& [childPid, childName] : it->second) {
+                if (IsPassthroughProcess(ToLower(childName))) {
+                    summary.passthrough = true;
+                    summary.foregroundProcess = childName;
+                    return summary;
+                }
+                if (visited.insert(childPid).second) stack.push_back(childPid);
+            }
+        }
+        return summary;
+    }
+};
 
 std::string WindowsError(const std::string& prefix) {
     return prefix + ": " +
@@ -511,7 +579,12 @@ TerminalInfo TerminalSession::Info(bool includeBusy) const {
                        WaitForSingleObject(process_, 0) == WAIT_TIMEOUT;
         if (info.running && process_) shellPid = GetProcessId(process_);
     }
-    info.busy = includeBusy && info.running && HasChildProcess(shellPid);
+    if (includeBusy && info.running && shellPid != 0) {
+        const auto summary = ProcessTreeSnapshot::Capture().Inspect(shellPid);
+        info.busy = summary.busy;
+        info.passthrough = summary.passthrough;
+        info.foregroundProcess = summary.foregroundProcess;
+    }
     return info;
 }
 
@@ -579,13 +652,16 @@ std::vector<TerminalInfo> TerminalManager::List() const {
             sessions.push_back(session);
         }
     }
-    const auto busyParents = BusyParentProcessIds();
+    const auto tree = ProcessTreeSnapshot::Capture();
     std::vector<TerminalInfo> result;
     result.reserve(sessions.size());
     for (const auto& session : sessions) {
         TerminalInfo info = session->Info(false);
         if (info.running) {
-            info.busy = busyParents.count(session->ShellProcessId()) > 0;
+            const auto summary = tree.Inspect(session->ShellProcessId());
+            info.busy = summary.busy;
+            info.passthrough = summary.passthrough;
+            info.foregroundProcess = summary.foregroundProcess;
         }
         result.push_back(std::move(info));
     }

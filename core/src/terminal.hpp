@@ -28,6 +28,11 @@ struct TerminalInfo {
     // CLI/TUI). The renderer uses this to stop intercepting @alias / slash
     // commands while another interactive program owns the terminal input.
     bool busy = false;
+    // True when a descendant process is an interactive SSH/TUI/WSL program
+    // where local interception, ConPTY repaint jitter, and resize deferral
+    // should be bypassed to prevent double-PTY redraw conflicts.
+    bool passthrough = false;
+    std::string foregroundProcess;
 };
 
 class TerminalSession {

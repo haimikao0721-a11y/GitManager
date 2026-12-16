@@ -895,6 +895,8 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
                         {"rows", info.rows},
                         {"running", info.running},
                         {"busy", info.busy},
+                        {"passthrough", info.passthrough},
+                        {"foregroundProcess", info.foregroundProcess},
                     }}
                 }}
             });
@@ -955,6 +957,8 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
                     {"rows", info.rows},
                     {"running", info.running},
                     {"busy", info.busy},
+                    {"passthrough", info.passthrough},
+                    {"foregroundProcess", info.foregroundProcess},
                 });
             }
             PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true},

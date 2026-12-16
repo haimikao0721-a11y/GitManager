@@ -1395,5 +1395,7 @@ export const en: Messages = {
   terminalBlocksAskAgent: 'Ask Agent',
   terminalBlocksAskAgentTooltip: 'Send failed command and output tail to the terminal Agent for debugging',
   terminalBlocksDebugSummary: 'Debug failed command (exit {code}): {command}',
-  terminalBlocksNoAgentEnabled: 'Enable at least one Agent extension in Agent Hub first'
+  terminalBlocksNoAgentEnabled: 'Enable at least one Agent extension in Agent Hub first',
+  terminalPassthroughBadge: 'Passthrough',
+  terminalPassthroughTooltip: 'Interactive process detected ({process}): local Agent interception and ConPTY repaint jitter are bypassed to avoid redraw conflicts'
 }

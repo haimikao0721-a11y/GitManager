@@ -1357,5 +1357,7 @@ export const zhCN = {
   terminalBlocksAskAgent: '发给 Agent 排错',
   terminalBlocksAskAgentTooltip: '将失败命令与末尾输出发送给终端 Agent 进行排错',
   terminalBlocksDebugSummary: '排查失败命令（退出码 {code}）：{command}',
-  terminalBlocksNoAgentEnabled: '请先在 Agent Hub 启用至少一个 Agent 扩展'
+  terminalBlocksNoAgentEnabled: '请先在 Agent Hub 启用至少一个 Agent 扩展',
+  terminalPassthroughBadge: '直通模式',
+  terminalPassthroughTooltip: '检测到交互式进程（{process}），已暂停本地 Agent 拦截与 ConPTY 抖动重绘以避免内容冲突'
 } as const
