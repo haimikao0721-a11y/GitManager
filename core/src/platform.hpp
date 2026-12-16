@@ -26,6 +26,7 @@ json SshList();
 json SshGenerate(const std::string& keyPath, const std::string& comment, bool overwrite);
 json SshUpsertConfig(const std::string& host, const std::string& hostName,
                      const std::string& user, const std::string& identityFile);
+json SshOptimizeConfig(bool enabled, bool multiplex);
 json SshTest(const std::string& host);
 
 // Remote media helpers

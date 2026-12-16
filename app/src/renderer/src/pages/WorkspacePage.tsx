@@ -334,16 +334,11 @@ export function WorkspacePage() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'b') {
-        event.preventDefault()
-        toggleInspector()
-        return
-      }
       if (inspectedBranch && event.key === 'Escape' && !contextMenu) setInspectedBranch(null)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [contextMenu, inspectedBranch, toggleInspector])
+  }, [contextMenu, inspectedBranch])
 
   const [collapsedBranchGroups, setCollapsedBranchGroups] =
     useState<Record<string, boolean>>(loadCollapsedBranchGroups)

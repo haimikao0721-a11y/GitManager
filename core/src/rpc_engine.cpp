@@ -1369,6 +1369,9 @@ json Dispatch(const std::string& method, const json& params) {
         return SshUpsertConfig(S(params, "host"), S(params, "hostName", "github.com"),
                                S(params, "user", "git"), S(params, "identityFile"));
     }
+    if (method == "ssh.config.optimize") {
+        return SshOptimizeConfig(B(params, "enabled", true), B(params, "multiplex", false));
+    }
     if (method == "ssh.test") return SshTest(S(params, "host", "github.com"));
 
     // GitHub ----------------------------------------------------------

@@ -586,6 +586,10 @@ void ThemeCombo::Normalize() {
 json Settings::ToJson() const {
     json combosJson = json::array();
     for (const auto& combo : themeCombos) combosJson.push_back(combo.ToJson());
+    json shortcutsJson = json::object();
+    for (const auto& [actionId, combo] : shortcuts) {
+        if (!actionId.empty()) shortcutsJson[actionId] = combo;
+    }
     return json{
         {"theme", theme},
         {"language", language},
@@ -597,6 +601,7 @@ json Settings::ToJson() const {
         {"terminalAppearance", terminalAppearance.ToJson()},
         {"appearance", appearance.ToJson()},
         {"themeCombos", combosJson},
+        {"shortcuts", shortcutsJson},
     };
 }
 
@@ -618,6 +623,17 @@ Settings Settings::FromJson(const json& value) {
     if (value.is_object() && value.contains("themeCombos") && value["themeCombos"].is_array()) {
         for (const auto& item : value["themeCombos"]) {
             if (item.is_object()) settings.themeCombos.push_back(ThemeCombo::FromJson(item));
+        }
+    }
+    if (value.is_object() && value.contains("shortcuts") && value["shortcuts"].is_object()) {
+        int count = 0;
+        for (auto it = value["shortcuts"].begin(); it != value["shortcuts"].end() && count < 64; ++it) {
+            const std::string key = Trim(it.key());
+            if (key.empty() || key.size() > 64 || !it.value().is_string()) continue;
+            std::string combo = Trim(it.value().get<std::string>());
+            if (combo.size() > 64) combo.resize(64);
+            settings.shortcuts[key] = combo;
+            ++count;
         }
     }
     return settings;

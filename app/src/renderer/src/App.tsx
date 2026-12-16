@@ -25,6 +25,7 @@ import { resolveBackgroundStyles } from '@/lib/appearance'
 import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
 import { subscribeAgentTaskEvents, subscribeRepoEvents } from '@/lib/api'
 import { toggleFullscreen, isFullscreen } from '@/lib/fullscreen'
+import { getActiveShortcuts, isShortcutRecording, matchesShortcut } from '@/lib/shortcuts'
 
 const loadWorkspacePage = () =>
   import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
@@ -145,6 +146,7 @@ export default function App() {
   const toggleTerminalFullscreen = useAppStore((state) => state.toggleTerminalFullscreen)
   const setActivePage = useAppStore((state) => state.setActivePage)
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
+  const toggleInspector = useAppStore((state) => state.toggleInspector)
   const switchRepoTabByOffset = useAppStore((state) => state.switchRepoTabByOffset)
   const paletteOpen = useAppStore((state) => state.paletteOpen)
   const setPaletteOpen = useAppStore((state) => state.setPaletteOpen)
@@ -362,7 +364,9 @@ export default function App() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (activePage !== 'terminal') return
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+      if (event.isComposing || isShortcutRecording()) return
+      const bindings = getActiveShortcuts()
+      if (matchesShortcut(event, bindings.terminalFullscreen)) {
         event.preventDefault()
         event.stopPropagation()
         toggleTerminalFullscreen()
@@ -378,7 +382,7 @@ export default function App() {
         event.preventDefault()
         event.stopPropagation()
       }
-      if (event.isComposing) return
+      if (event.isComposing || isShortcutRecording()) return
 
       if (event.key === 'F11') {
         consume()
@@ -402,31 +406,49 @@ export default function App() {
       ) {
         return
       }
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
+      if (event.key === 'Escape' && paletteOpen) {
+        consume()
+        setPaletteOpen(false)
+        return
+      }
+
+      const bindings = getActiveShortcuts()
+
+      if (matchesShortcut(event, bindings.toggleInspector)) {
+        consume()
+        if (useAppStore.getState().activePage !== 'workspace') {
+          setActivePage('workspace')
+        }
+        toggleInspector()
+        return
+      }
+      if (matchesShortcut(event, bindings.toggleSidebar)) {
         consume()
         toggleSidebar()
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'PageUp') {
+      if (
+        matchesShortcut(event, bindings.prevRepoTab) ||
+        ((event.ctrlKey || event.metaKey) && event.key === 'PageUp')
+      ) {
         consume()
         void switchRepoTabByOffset(-1)
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key === 'PageDown') {
+      if (
+        matchesShortcut(event, bindings.nextRepoTab) ||
+        ((event.ctrlKey || event.metaKey) && event.key === 'PageDown')
+      ) {
         consume()
         void switchRepoTabByOffset(1)
+        return
       }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === '[') {
-        consume()
-        void switchRepoTabByOffset(-1)
-      }
-      if (event.altKey && !event.ctrlKey && !event.metaKey && event.key === ']') {
-        consume()
-        void switchRepoTabByOffset(1)
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (matchesShortcut(event, bindings.commandPalette)) {
         consume()
         setPaletteOpen(true)
+        return
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
+      if (matchesShortcut(event, bindings.agentFloat)) {
         consume()
         setAgentDispatchOpen(false)
         if (useAppStore.getState().activePage === 'workspace') {
@@ -441,22 +463,27 @@ export default function App() {
             window.dispatchEvent(new Event('gitmanager:focus-agent-composer'))
           }, 40)
         }
+        return
       }
-      if (event.key === 'Escape' && paletteOpen) {
-        consume()
-        setPaletteOpen(false)
-      }
-      if ((event.ctrlKey || event.metaKey) && event.code === 'Backquote') {
+      if (matchesShortcut(event, bindings.openTerminal)) {
         consume()
         setActivePage('terminal')
+        return
       }
-      const pageDigit = event.code.match(/^(?:Digit|Numpad)([1-6])$/)
-      if ((event.ctrlKey || event.metaKey) && pageDigit) {
-        consume()
-        const target = (
-          ['repos', 'workspace', 'accounts', 'theme', 'settings', 'terminal'] as const
-        )[Number(pageDigit[1]) - 1]
-        setActivePage(target)
+      const navActions = [
+        ['navRepos', 'repos'],
+        ['navWorkspace', 'workspace'],
+        ['navAccounts', 'accounts'],
+        ['navTheme', 'theme'],
+        ['navSettings', 'settings'],
+        ['navTerminal', 'terminal']
+      ] as const
+      for (const [actionId, page] of navActions) {
+        if (matchesShortcut(event, bindings[actionId])) {
+          consume()
+          setActivePage(page)
+          return
+        }
       }
     }
     window.addEventListener('keydown', handler, true)
@@ -470,6 +497,7 @@ export default function App() {
     setWorkspaceAgentFloatOpen,
     setPaletteOpen,
     switchRepoTabByOffset,
+    toggleInspector,
     toggleSidebar
   ])
 

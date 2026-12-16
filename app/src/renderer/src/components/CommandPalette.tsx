@@ -20,6 +20,7 @@ import {
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { toggleFullscreen, useFullscreenState } from '@/lib/fullscreen'
+import { useShortcuts } from '@/lib/shortcuts'
 import { Dialog, Input, Kbd } from '@/components/ui'
 import { cn, isImeComposing } from '@/lib/utils'
 import type { PageId } from '@/types/api'
@@ -28,6 +29,7 @@ interface Command {
   id: string
   label: string
   meta?: string
+  shortcut?: string
   icon: typeof Users
   run: () => void
 }
@@ -35,6 +37,7 @@ interface Command {
 export function CommandPalette() {
   const { language, t } = useI18n()
   const fullscreen = useFullscreenState()
+  const { bindings } = useShortcuts()
   const open = useAppStore((state) => state.paletteOpen)
   const setOpen = useAppStore((state) => state.setPaletteOpen)
   const setActivePage = useAppStore((state) => state.setActivePage)
@@ -78,36 +81,52 @@ export function CommandPalette() {
     const nextLanguageLabel = nextLanguage === 'en' ? t('langEn') : t('langZh')
 
     const base: Command[] = [
-      { id: 'repos', label: t('palettePageRepos'), icon: FolderGit2, run: navigate('repos') },
+      {
+        id: 'repos',
+        label: t('palettePageRepos'),
+        shortcut: bindings.navRepos || undefined,
+        icon: FolderGit2,
+        run: navigate('repos')
+      },
       {
         id: 'workspace',
         label: t('palettePageWorkspace'),
+        shortcut: bindings.navWorkspace || undefined,
         icon: GitBranch,
         run: navigate('workspace')
       },
-      { id: 'accounts', label: t('palettePageAccounts'), icon: Users, run: navigate('accounts') },
+      {
+        id: 'accounts',
+        label: t('palettePageAccounts'),
+        shortcut: bindings.navAccounts || undefined,
+        icon: Users,
+        run: navigate('accounts')
+      },
       {
         id: 'theme-page',
         label: t('appearanceAndPreview'),
+        shortcut: bindings.navTheme || undefined,
         icon: Palette,
         run: navigate('theme')
       },
       {
         id: 'terminal',
         label: t('terminalPageTitle'),
+        shortcut: bindings.openTerminal || bindings.navTerminal || undefined,
         icon: SquareTerminal,
         run: navigate('terminal')
       },
       {
         id: 'settings',
         label: t('palettePageSettings'),
+        shortcut: bindings.navSettings || undefined,
         icon: Settings2,
         run: navigate('settings')
       },
       {
         id: 'toggle-sidebar',
         label: sidebarCollapsed ? t('paletteExpandSidebar') : t('paletteCollapseSidebar'),
-        meta: 'Ctrl+B',
+        shortcut: bindings.toggleSidebar || undefined,
         icon: PanelLeft,
         run: () => {
           toggleSidebar()
@@ -117,7 +136,7 @@ export function CommandPalette() {
       {
         id: 'toggle-inspector',
         label: inspectorOpen ? t('paletteCloseInspector') : t('paletteOpenInspector'),
-        meta: 'Ctrl+Shift+B',
+        shortcut: bindings.toggleInspector || undefined,
         icon: PanelRight,
         run: () => {
           setActivePage('workspace')
@@ -128,7 +147,7 @@ export function CommandPalette() {
       {
         id: 'fullscreen',
         label: fullscreen ? t('exitFullscreen') : t('fullscreen'),
-        meta: 'F11',
+        shortcut: 'F11',
         icon: fullscreen ? Minimize2 : Maximize2,
         run: () => {
           void toggleFullscreen()
@@ -196,6 +215,7 @@ export function CommandPalette() {
     return [...base, ...repoCommands]
   }, [
     activePage,
+    bindings,
     config?.settings.theme,
     fetchRepo,
     fullscreen,
@@ -220,7 +240,9 @@ export function CommandPalette() {
     if (!q) return commands
     return commands.filter(
       (command) =>
-        command.label.toLowerCase().includes(q) || (command.meta ?? '').toLowerCase().includes(q)
+        command.label.toLowerCase().includes(q) ||
+        (command.meta ?? '').toLowerCase().includes(q) ||
+        (command.shortcut ?? '').toLowerCase().includes(q)
     )
   }, [commands, query])
 
@@ -284,7 +306,9 @@ export function CommandPalette() {
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
                   {command.label}
                 </span>
-                {command.meta ? (
+                {command.shortcut ? (
+                  <Kbd className="shrink-0">{command.shortcut}</Kbd>
+                ) : command.meta ? (
                   <span className="code-font max-w-[210px] truncate text-[11px] text-[var(--faint)]">
                     {command.meta}
                   </span>

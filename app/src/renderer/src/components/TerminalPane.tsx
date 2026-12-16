@@ -17,6 +17,14 @@ import {
   transparentColorHex
 } from '@/lib/terminalAppearance'
 import { createTerminalAgentRuntime } from '@/lib/terminalAgentRuntime'
+import {
+  buildAgentDebugPrompt,
+  createTerminalBlockTracker,
+  extractBlockCopyText,
+  extractBlockOutput,
+  TERMINAL_BLOCK_ACTION_EVENT,
+  type TerminalBlockActionDetail
+} from '@/lib/terminalBlocks'
 import { readTerminalScreenReaderMode, TERMINAL_A11Y_EVENT } from '@/lib/terminalA11y'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
@@ -35,7 +43,21 @@ export interface TerminalCommandDetail {
 
 const MAX_PENDING_OUTPUT = 1024 * 1024
 const OUTPUT_FLUSH_MS = 8
-const OUTPUT_FLUSH_THRESHOLD = 256 * 1024
+const OUTPUT_FLUSH_THRESHOLD = 64 * 1024
+const WRITE_CHUNK_MAX = 64 * 1024
+const WRITE_HIGH_WATERMARK = 128 * 1024
+const MAX_OUTPUT_QUEUE = 2 * 1024 * 1024
+
+function takeSafeChunk(text: string, maxLen: number): [string, string] {
+  if (text.length <= maxLen) return [text, '']
+  let cut = maxLen
+  // Avoid splitting a UTF-16 surrogate pair at the chunk boundary.
+  const code = text.charCodeAt(cut - 1)
+  if (code >= 0xd800 && code <= 0xdbff) {
+    cut -= 1
+  }
+  return [text.slice(0, cut), text.slice(cut)]
+}
 
 export interface TerminalRecoverDetail {
   repoPath?: string
@@ -104,8 +126,11 @@ export function TerminalPane({
     [resolvedTheme]
   )
   const markTerminalExited = useAppStore((state) => state.markTerminalExited)
+  const setTerminalBlocks = useAppStore((state) => state.setTerminalBlocks)
   const toast = useAppStore((state) => state.toast)
-  const { t } = useI18n()
+  const { language, t } = useI18n()
+  const languageRef = useRef(language)
+  languageRef.current = language
   const containerRef = useRef<HTMLDivElement>(null)
   const [mediaDragOver, setMediaDragOver] = useState(false)
   const [stagedMedia, setStagedMedia] = useState<AgentAttachment[]>([])
@@ -120,6 +145,8 @@ export function TerminalPane({
   const openedRef = useRef(false)
   const pendingOutputRef = useRef<string[]>([])
   const foregroundBusyRef = useRef(false)
+  const passthroughRef = useRef(false)
+  const [passthroughProcess, setPassthroughProcess] = useState('')
   const foregroundPollRef = useRef<(() => void) | null>(null)
   const desiredOptionsRef = useRef<AppliedTerminalOptions>({
     fontFamily: appearance.fontFamily,
@@ -179,7 +206,12 @@ export function TerminalPane({
         const list = await window.api.terminal.list()
         if (!cancelled) {
           const info = list.find((item) => item.id === tab.id)
-          foregroundBusyRef.current = Boolean(info?.busy) && info?.running !== false
+          const alive = info?.running !== false
+          foregroundBusyRef.current = Boolean(info?.busy) && alive
+          const nextPassthrough = Boolean(info?.passthrough) && alive
+          passthroughRef.current = nextPassthrough
+          const nextProc = nextPassthrough ? (info?.foregroundProcess ?? '') : ''
+          setPassthroughProcess((prev) => (prev === nextProc ? prev : nextProc))
         }
       } catch {
         // Keep the last known state; core may be restarting.
@@ -299,6 +331,7 @@ export function TerminalPane({
       const now = Date.now()
       const modes = term.modes
       const fullscreenApp =
+        passthroughRef.current ||
         term.buffer.active.type === 'alternate' ||
         (modes && modes.mouseTrackingMode && modes.mouseTrackingMode !== 'none')
       const deferForOutput =
@@ -359,6 +392,12 @@ export function TerminalPane({
       const cols = term.cols
       const rows = term.rows
       if (cols < 2 || rows < 1) return
+      // In SSH/TUI passthrough mode, avoid the rows-1 -> rows ConPTY jitter hack
+      // because remote + local PTYs both replay frames and cause redraw artifacts.
+      if (passthroughRef.current) {
+        term.refresh(0, Math.max(0, rows - 1))
+        return
+      }
       repaintBusy = true
       if (resizeTimer) {
         window.clearTimeout(resizeTimer)
@@ -510,34 +549,63 @@ export function TerminalPane({
 
     let outputQueue = ''
     let outputTimer = 0
+    let inFlightWriteBytes = 0
+
+    const scheduleOutputFlush = (delayMs = OUTPUT_FLUSH_MS) => {
+      if (disposed || outputTimer) return
+      outputTimer = window.setTimeout(flushOutputQueue, delayMs)
+    }
+
     const flushOutputQueue = () => {
       if (outputTimer) {
         window.clearTimeout(outputTimer)
         outputTimer = 0
       }
-      const data = outputQueue
-      outputQueue = ''
-      if (!data || disposed) return
-      if (agentModeRef.current) return
+      if (!outputQueue || disposed) return
+      if (agentModeRef.current) {
+        outputQueue = ''
+        return
+      }
       if (!openedRef.current) {
+        const data = outputQueue
+        outputQueue = ''
         bufferPendingOutput(data)
         return
       }
-      term.write(data)
+      // Backpressure: pause feeding xterm while unacknowledged bytes exceed high watermark.
+      if (inFlightWriteBytes >= WRITE_HIGH_WATERMARK) {
+        return
+      }
+      const [chunk, rest] = takeSafeChunk(outputQueue, WRITE_CHUNK_MAX)
+      outputQueue = rest
+      if (!chunk) return
+      inFlightWriteBytes += chunk.length
+      term.write(chunk, () => {
+        inFlightWriteBytes = Math.max(0, inFlightWriteBytes - chunk.length)
+        if (!disposed && outputQueue && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
+          scheduleOutputFlush(0)
+        }
+      })
+      if (outputQueue && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
+        scheduleOutputFlush(0)
+      }
     }
 
     const enqueueOutput = (data: string) => {
       if (!data || disposed) return
       outputQueue += data
+      if (outputQueue.length > MAX_OUTPUT_QUEUE) {
+        outputQueue = outputQueue.slice(-MAX_OUTPUT_QUEUE)
+      }
       if (!openedRef.current) {
         flushOutputQueue()
         return
       }
-      if (outputQueue.length >= OUTPUT_FLUSH_THRESHOLD) {
+      if (outputQueue.length >= OUTPUT_FLUSH_THRESHOLD && inFlightWriteBytes < WRITE_HIGH_WATERMARK) {
         flushOutputQueue()
         return
       }
-      if (!outputTimer) outputTimer = window.setTimeout(flushOutputQueue, OUTPUT_FLUSH_MS)
+      scheduleOutputFlush(OUTPUT_FLUSH_MS)
     }
 
     const ensureOpened = () => {
@@ -618,6 +686,7 @@ export function TerminalPane({
       activeRef,
       isDisposed: () => disposed,
       isPassthrough: () => {
+        if (passthroughRef.current) return true
         if (term.buffer.active.type === 'alternate') return true
         const modes = term.modes
         if (modes && modes.mouseTrackingMode && modes.mouseTrackingMode !== 'none') return true
@@ -628,6 +697,19 @@ export function TerminalPane({
     })
     mediaActionsRef.current = agentRuntime.mediaActions
 
+    const blockTracker = createTerminalBlockTracker({
+      tabId: tab.id,
+      term,
+      isIgnored: () =>
+        disposed ||
+        agentModeRef.current ||
+        passthroughRef.current ||
+        term.buffer.active.type === 'alternate',
+      onChange: (blocks) => {
+        if (!disposed) setTerminalBlocks(tab.id, blocks)
+      }
+    })
+
     const recoverTerminal = (action: 'refresh' | 'reset') => {
       if (!isContainerRenderable()) return
       if (!openedRef.current) {
@@ -636,6 +718,7 @@ export function TerminalPane({
       }
       if (action === 'reset') {
         term.reset()
+        blockTracker.clear()
         agentRuntime.recoverDisplay('reset')
       }
       const next = desiredOptionsRef.current
@@ -807,12 +890,46 @@ export function TerminalPane({
       agentRuntime.runShellCommand(detail.command)
       if (activeRef.current) term.focus()
     }
+    const handleBlockActionEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalBlockActionDetail>).detail
+      if (!detail || detail.tabId !== tab.id) return
+      const block = blockTracker.findBlock(detail.blockId)
+      if (!block) return
+      if (detail.action === 'scroll') {
+        term.scrollToLine(Math.max(0, block.promptLine))
+        if (activeRef.current) term.focus()
+        return
+      }
+      if (detail.action === 'copy') {
+        const text = extractBlockCopyText(term, block)
+        if (!text) {
+          toast('info', t('terminalBlocksCopyEmpty'))
+          return
+        }
+        void writeClipboardText(text)
+          .then(() => toast('success', t('terminalBlocksCopied')))
+          .catch(() => toast('error', t('terminalCopyFailed')))
+        return
+      }
+      if (detail.action === 'ask-agent') {
+        const outputTail = extractBlockOutput(term, block)
+        const prompt = buildAgentDebugPrompt(block, outputTail, languageRef.current)
+        const summary = block.command
+          ? t('terminalBlocksDebugSummary', {
+              command: block.command,
+              code: block.exitCode ?? 1
+            })
+          : undefined
+        agentRuntime.askAgent(prompt, summary)
+      }
+    }
     window.addEventListener('focus', refreshOnFocus)
     window.addEventListener('resize', handleWindowResize)
     window.addEventListener(TERMINAL_RECOVER_EVENT, handleRecoverEvent)
     window.addEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
     window.addEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
     window.addEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
+    window.addEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
@@ -831,7 +948,10 @@ export function TerminalPane({
       window.removeEventListener(TERMINAL_CLIPBOARD_EVENT, handleClipboardEvent)
       window.removeEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
       window.removeEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
+      window.removeEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
+      blockTracker.dispose()
+      setTerminalBlocks(tab.id, [])
       detachClipboard()
       detachFileDrop()
       mediaActionsRef.current = null
@@ -900,6 +1020,16 @@ export function TerminalPane({
         }}
       >
         <div ref={containerRef} className="min-h-0 w-full flex-1 overflow-hidden" />
+        {passthroughProcess ? (
+          <div
+            title={t('terminalPassthroughTooltip', { process: passthroughProcess })}
+            className="pointer-events-none absolute right-3 top-2 z-20 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--panel-solid)]/90 px-2 py-0.5 text-[10px] font-medium text-[var(--accent)] shadow-sm backdrop-blur-sm"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+            <span>{t('terminalPassthroughBadge')}</span>
+            <span className="code-font text-[var(--muted)]">· {passthroughProcess}</span>
+          </div>
+        ) : null}
         <TerminalSearchBar
           addon={searchRef.current}
           open={searchOpen}

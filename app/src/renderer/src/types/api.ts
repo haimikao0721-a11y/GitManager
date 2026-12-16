@@ -100,6 +100,7 @@ export interface Settings {
   terminalAppearance?: TerminalAppearanceSettings
   appearance?: AppearanceSettings
   themeCombos?: ThemeCombo[]
+  shortcuts?: Record<string, string>
 }
 
 export interface AgentExtension {
@@ -376,6 +377,8 @@ export interface TerminalInfo {
   rows: number
   running: boolean
   busy?: boolean
+  passthrough?: boolean
+  foregroundProcess?: string
 }
 
 export interface TerminalStartOptions {
@@ -621,6 +624,8 @@ export interface SshInfo {
   sshDir: string
   configPath: string
   configText: string
+  speedupEnabled?: boolean
+  multiplexEnabled?: boolean
   keys: SshKey[]
   privateKeys: Array<{ name: string; path: string }>
 }
