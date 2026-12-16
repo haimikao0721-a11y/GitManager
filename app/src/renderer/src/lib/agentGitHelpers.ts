@@ -19,6 +19,7 @@ import type {
 export const MAX_COMMIT_DIFF_CHARS = 14000
 export const MAX_CONFLICT_FILE_CHARS = 40000
 const ONE_SHOT_POLL_INTERVAL_MS = 900
+const ONE_SHOT_DEFAULT_TIMEOUT_MS = 120_000
 
 export function isTerminalTaskStatus(status: AgentTaskStatus): boolean {
   return (
@@ -64,6 +65,7 @@ export interface OneShotAcpTaskOptions {
   filePath?: string
   displayPrompt?: string
   configValues?: Record<string, string>
+  timeoutMs?: number
   signal?: AbortSignal
   onTaskStarted?: (taskId: string) => void
   onUpdate?: (task: AgentTask) => void
@@ -81,6 +83,7 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
     filePath = '',
     displayPrompt = '',
     configValues = {},
+    timeoutMs = ONE_SHOT_DEFAULT_TIMEOUT_MS,
     signal,
     onTaskStarted,
     onUpdate
@@ -122,11 +125,17 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
   return new Promise<AgentTask>((resolve, reject) => {
     let settled = false
     let pollTimer: number | null = null
+    let timeoutTimer: number | null = null
+    let lastRejectedPermissionKey = ''
 
     const cleanup = () => {
       if (pollTimer !== null) {
         window.clearInterval(pollTimer)
         pollTimer = null
+      }
+      if (timeoutTimer !== null) {
+        window.clearTimeout(timeoutTimer)
+        timeoutTimer = null
       }
       unsubscribe()
       signal?.removeEventListener('abort', handleAbort)
@@ -146,12 +155,45 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
       reject(error)
     }
 
+    const rejectUnexpectedPermission = (task: AgentTask) => {
+      if (task.status !== 'waiting_permission' || !task.pendingPermission) return
+      const key = `${task.pendingPermission.title}|${task.updatedAt}`
+      if (key === lastRejectedPermissionKey) return
+      lastRejectedPermissionKey = key
+      const rejectOpt = task.pendingPermission.options.find(
+        (opt) =>
+          opt.kind.toLowerCase().includes('reject') ||
+          /\b(reject|deny|cancel|decline)\b/i.test(opt.name)
+      )
+      if (rejectOpt) {
+        void window.api
+          .invoke('agent.task.permission', {
+            taskId,
+            outcome: 'selected',
+            optionId: rejectOpt.optionId
+          })
+          .catch(() => {})
+      } else {
+        void window.api
+          .invoke('agent.task.permission', {
+            taskId,
+            outcome: 'cancelled',
+            optionId: ''
+          })
+          .catch(() => {})
+      }
+    }
+
     const handleTask = (task: AgentTask) => {
       if (task.id !== taskId) return
       latestTask = task
       onUpdate?.(task)
       if (isTerminalTaskStatus(task.status)) {
         finish(task)
+        return
+      }
+      if (task.status === 'waiting_permission') {
+        rejectUnexpectedPermission(task)
       }
     }
 
@@ -164,12 +206,23 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
       handleTask(task)
     })
 
+    if (latestTask.status === 'waiting_permission') {
+      rejectUnexpectedPermission(latestTask)
+    }
+
     if (signal) {
       if (signal.aborted) {
         handleAbort()
         return
       }
       signal.addEventListener('abort', handleAbort, { once: true })
+    }
+
+    if (timeoutMs > 0) {
+      timeoutTimer = window.setTimeout(() => {
+        void window.api.invoke('agent.task.cancel', { id: taskId }).catch(() => {})
+        fail(new Error(`ACP task timed out after ${Math.round(timeoutMs / 1000)}s`))
+      }, timeoutMs)
     }
 
     pollTimer = window.setInterval(() => {
@@ -552,6 +605,8 @@ export interface WorkspaceDiffNavigator {
   selectRepo: (path: string) => Promise<void>
   setActivePage: (page: 'workspace') => void
   setSelectedWorkFile: (file: { path: string; mode: 'unstaged' | 'staged' } | null) => void
+  setSelectedCommitHash?: (hash: string) => void
+  setSelectedCommitFile?: (file: string) => void
   setInspectorFocus: (focus: 'working' | 'commit') => void
   setInspectorTab: (tab: 'commit' | 'changes' | 'tree') => void
   toggleInspector: () => void
@@ -561,17 +616,26 @@ export interface WorkspaceDiffNavigator {
 export async function jumpToWorkspaceFileDiff(
   nav: WorkspaceDiffNavigator,
   repoPath: string,
-  file: Pick<AgentTaskChangedFile, 'path' | 'staged' | 'unstaged' | 'untracked'>
+  file: Pick<AgentTaskChangedFile, 'path' | 'staged' | 'unstaged' | 'untracked'>,
+  commitHash?: string
 ): Promise<void> {
   if (repoPath && repoPath !== nav.selectedRepoPath) {
     await nav.selectRepo(repoPath)
   }
-  const mode: 'unstaged' | 'staged' =
-    file.staged && !file.unstaged && !file.untracked ? 'staged' : 'unstaged'
+  const isCommittedOnly = !file.staged && !file.unstaged && !file.untracked && Boolean(commitHash)
   nav.setActivePage('workspace')
-  nav.setSelectedWorkFile({ path: file.path, mode })
-  nav.setInspectorFocus('working')
-  nav.setInspectorTab('changes')
+  if (isCommittedOnly && commitHash && nav.setSelectedCommitHash) {
+    nav.setSelectedCommitHash(commitHash)
+    nav.setSelectedCommitFile?.(file.path)
+    nav.setInspectorFocus('commit')
+    nav.setInspectorTab('commit')
+  } else {
+    const mode: 'unstaged' | 'staged' =
+      file.staged && !file.unstaged && !file.untracked ? 'staged' : 'unstaged'
+    nav.setSelectedWorkFile({ path: file.path, mode })
+    nav.setInspectorFocus('working')
+    nav.setInspectorTab('changes')
+  }
   if (!nav.inspectorOpen) {
     nav.toggleInspector()
   }

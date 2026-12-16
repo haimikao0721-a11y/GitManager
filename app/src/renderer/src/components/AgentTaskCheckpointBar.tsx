@@ -49,13 +49,16 @@ export function AgentTaskCheckpointBar({
         selectRepo: state.selectRepo,
         setActivePage: state.setActivePage,
         setSelectedWorkFile: state.setSelectedWorkFile,
+        setSelectedCommitHash: state.setSelectedCommitHash,
+        setSelectedCommitFile: state.setSelectedCommitFile,
         setInspectorFocus: state.setInspectorFocus,
         setInspectorTab: state.setInspectorTab,
         toggleInspector: state.toggleInspector,
         setAgentDrawerOpen: state.setAgentDrawerOpen
       },
       checkpoint.repoPath || task.repoPath,
-      file
+      file,
+      checkpoint.headMoved ? checkpoint.afterHeadOid : undefined
     )
   }
 
