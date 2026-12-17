@@ -1,6 +1,15 @@
 export type Theme = 'dark' | 'light' | 'sepia'
 export type Language = 'zh-CN' | 'en'
 export type BackgroundFit = 'cover' | 'contain' | 'fill' | 'tile'
+export type TerminalSkinSetting =
+  | ''
+  | 'auto'
+  | 'christmas'
+  | 'spring'
+  | 'midautumn'
+  | 'halloween'
+  | 'sakura'
+  | 'starry'
 
 export interface AppearanceSettings {
   backgroundImage: string
@@ -87,6 +96,8 @@ export interface TerminalAppearanceSettings {
   ansiMagenta: string
   ansiCyan: string
   backgroundImage: string
+  skin: TerminalSkinSetting
+  skinMotion: boolean
 }
 
 export interface Settings {

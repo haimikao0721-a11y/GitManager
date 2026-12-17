@@ -84,6 +84,8 @@ struct TerminalAppearanceSettings {
     std::string ansiMagenta;
     std::string ansiCyan;
     std::string backgroundImage;
+    std::string skin = "auto";
+    bool skinMotion = true;
 
     json ToJson() const;
     static TerminalAppearanceSettings FromJson(const json& value);

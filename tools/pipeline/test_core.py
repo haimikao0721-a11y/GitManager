@@ -271,7 +271,9 @@ def main() -> int:
             terminal_defaults.get("fontSize") == 13
             and terminal_defaults.get("lineHeight") == 1.2
             and terminal_defaults.get("letterSpacing") == 0
-            and terminal_defaults.get("opacity") == 100,
+            and terminal_defaults.get("opacity") == 100
+            and terminal_defaults.get("skin") == "auto"
+            and terminal_defaults.get("skinMotion") is True,
             "terminal appearance defaults",
         )
 
@@ -378,6 +380,29 @@ def main() -> int:
             low_terminal_saved["fontSize"] == 12
             and low_terminal_saved["letterSpacing"] == -2,
             "terminal fontSize and letterSpacing lower bounds persist",
+        )
+
+        skin_cfg = json.loads(json.dumps(config))
+        skin_cfg["settings"]["terminalAppearance"].update({
+            "skin": " Christmas ",
+            "skinMotion": False,
+        })
+        skin_saved = core.rpc("config.save", {"config": skin_cfg})["config"]["settings"][
+            "terminalAppearance"
+        ]
+        check(
+            skin_saved.get("skin") == "christmas" and skin_saved.get("skinMotion") is False,
+            "terminal seasonal skin persists",
+        )
+        skin_cfg["settings"]["terminalAppearance"]["skin"] = "unknown-skin"
+        skin_cfg["settings"]["terminalAppearance"]["skinMotion"] = True
+        invalid_skin_saved = core.rpc("config.save", {"config": skin_cfg})["config"]["settings"][
+            "terminalAppearance"
+        ]
+        check(
+            invalid_skin_saved.get("skin") == "auto"
+            and invalid_skin_saved.get("skinMotion") is True,
+            "invalid terminal skin normalizes to auto",
         )
 
         remote_cfg = json.loads(json.dumps(config))

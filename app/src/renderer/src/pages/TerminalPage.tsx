@@ -28,6 +28,8 @@ import {
   type TerminalRecoverDetail
 } from '@/components/TerminalPane'
 import { TerminalStatusBar } from '@/components/TerminalStatusBar'
+import { TerminalSkinLayer } from '@/components/TerminalSkinLayer'
+import { resolveActiveTerminalSkin } from '@/lib/terminalSkins'
 import { Badge, Button, EmptyState, Select, Tooltip } from '@/components/ui'
 import { backgroundMediaUrl, resolveOpaqueTerminalChrome } from '@/lib/appearance'
 import { TerminalTabBar } from '@/components/TerminalTabBar'
@@ -167,6 +169,10 @@ export function TerminalPage({ active }: { active: boolean }) {
   const terminalBackgroundUrl = useMemo(
     () => backgroundMediaUrl(terminalAppearance.backgroundImage),
     [terminalAppearance.backgroundImage]
+  )
+  const activeTerminalSkin = useMemo(
+    () => resolveActiveTerminalSkin(terminalAppearance.skin),
+    [terminalAppearance.skin]
   )
 
   const setLayout = (
@@ -873,6 +879,10 @@ export function TerminalPage({ active }: { active: boolean }) {
             />
           </>
         ) : null}
+        <TerminalSkinLayer
+          skin={activeTerminalSkin.id}
+          motion={terminalAppearance.skinMotion}
+        />
         {terminalTabs.map((tab) => {
           const placement = layoutView?.leaves.find((leaf) => leaf.tabId === tab.id)
           const visible = Boolean(placement) && tab.repoPath === workspacePath

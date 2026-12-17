@@ -875,6 +875,16 @@ export const en: Messages = {
     'The image sits under the terminal surface. Lower Terminal opacity to reveal it; 0% is fully transparent.',
   terminalBgUploadBtn: 'Upload image',
   terminalBgFormatsHint: 'PNG, JPG, WebP, GIF, BMP, AVIF or SVG · up to 25 MB',
+  terminalSkinSectionTitle: 'Seasonal skins',
+  terminalSkinMotion: 'Motion',
+  terminalSkinNone: 'Off',
+  terminalSkinNoneTag: 'Plain colors',
+  terminalSkinAuto: 'Auto',
+  terminalSkinAutoTag: 'Follows the season',
+  terminalSkinAutoActive: 'Auto · now {name}',
+  terminalSkinAutoIdle: 'Auto · no festival skin today',
+  terminalSkinHint:
+    'A skin temporarily takes over terminal colors and adds an animated festive backdrop while text stays on top; explicit custom colors still win.',
 
   selectMergeBranchErr: 'Select a branch to merge',
   mergeIntoCurrentCtx: 'Merge into current branch ({name})',
