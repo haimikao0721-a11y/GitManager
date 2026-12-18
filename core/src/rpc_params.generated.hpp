@@ -176,6 +176,8 @@ inline constexpr RpcParamType kRpcParamTypes[] = {
     {"ssh.generate", "overwrite", "boolean"},
     {"system.clipboard.media", "refresh", "boolean"},
     {"system.clipboard.set", "text", "string"},
+    {"terminal.saveTextAttachment", "content", "string"},
+    {"terminal.saveTextAttachment", "name", "string"},
 };
 
 struct RpcRequiredParam {
@@ -255,6 +257,7 @@ inline constexpr RpcRequiredParam kRpcRequiredParams[] = {
     {"repo.worktreeRemove", "path"},
     {"repo.worktreeRemove", "targetPath"},
     {"repo.worktrees", "path"},
+    {"terminal.saveTextAttachment", "content"},
 };
 
 inline bool ValidateRpcParams(const std::string& method, const json& params,

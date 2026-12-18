@@ -104,3 +104,4 @@ export type RpcMethod =
   | 'system.diagnostics'
   | 'system.git'
   | 'system.info'
+  | 'terminal.saveTextAttachment'

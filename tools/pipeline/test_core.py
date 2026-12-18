@@ -485,6 +485,29 @@ def main() -> int:
             traversal_blocked = err.code == 400
         check(traversal_blocked, "background path traversal rejected")
 
+        evidence_note = "# Terminal Evidence Pack\n\n- Command: `git status`\n"
+        saved_attachment = core.rpc(
+            "terminal.saveTextAttachment",
+            {"name": "evidence-test.md", "content": evidence_note},
+        )
+        evidence_path = Path(saved_attachment["path"])
+        check(
+            saved_attachment.get("ok") is True
+            and evidence_path.exists()
+            and evidence_path.read_text(encoding="utf-8") == evidence_note
+            and saved_attachment["name"].endswith(".md"),
+            "terminal.saveTextAttachment writes a real markdown attachment",
+        )
+        empty_attachment_rejected = False
+        try:
+            core.rpc("terminal.saveTextAttachment", {"name": "evidence-empty.md", "content": ""})
+        except Exception:
+            empty_attachment_rejected = True
+        check(
+            empty_attachment_rejected,
+            "terminal.saveTextAttachment rejects empty content",
+        )
+
         local_bg = work / "local-bg.png"
         local_bg_bytes = b"\x89PNG\r\n\x1a\nLOCAL_FILE_BG"
         local_bg.write_bytes(local_bg_bytes)

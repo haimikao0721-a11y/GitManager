@@ -542,3 +542,10 @@
 ### `system.info`
 
 - 无显式参数
+
+## terminal
+
+### `terminal.saveTextAttachment`
+
+- `content`: `string`
+- `name`: `string`

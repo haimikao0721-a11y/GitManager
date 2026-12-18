@@ -39,6 +39,8 @@ export interface TerminalAgentCommandContext {
   handleCompactCommand: (argText: string) => void
   handleConfigCommand: (kind: 'model' | 'effort', argText: string) => Promise<void> | void
   handleAttachCommand: (argText: string) => Promise<void> | void
+  handleMacroCommand: (argText: string) => Promise<void> | void
+  handleEvidenceCommand: (argText: string) => Promise<void> | void
   printTerminalDocs: () => void
   printPendingAttachments: () => void
   writeThought: (task: AgentTask | null) => void
@@ -48,7 +50,7 @@ export interface TerminalAgentCommandContext {
 const PERMISSION_COMMAND = /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i
 
 const MANAGED_COMMAND =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 const ALL_SLASH_NAMES = [
   'fusion',
@@ -61,6 +63,8 @@ const ALL_SLASH_NAMES = [
   'attach',
   'attachments',
   'detach',
+  'macro',
+  'evidence',
   'docs',
   'help',
   'pause',
@@ -81,7 +85,7 @@ const ALL_SLASH_NAMES = [
 ]
 
 const SLASH_COMMAND_PATTERN =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 export function isManagedSlashCommand(line: string): boolean {
   return SLASH_COMMAND_PATTERN.test(line) || PERMISSION_COMMAND.test(line)
@@ -413,6 +417,8 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     const models = line.match(/^\/models(?:\s+(.*))?$/i)
     const effort = line.match(/^\/(?:effort|effo)(?:\s+(.*))?$/i)
     const attach = line.match(/^\/attach(?:\s+(.*))?$/i)
+    const macro = line.match(/^\/macro(?:\s+(.*))?$/i)
+    const evidence = line.match(/^\/evidence(?:\s+(.*))?$/i)
     let asyncHandled = false
     if (fusion) {
       ctx.handleFusionCommand(fusion[1] ?? '')
@@ -429,6 +435,12 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     } else if (attach) {
       asyncHandled = true
       void ctx.handleAttachCommand(attach[1] ?? '')
+    } else if (macro) {
+      asyncHandled = true
+      void ctx.handleMacroCommand(macro[1] ?? '')
+    } else if (evidence) {
+      asyncHandled = true
+      void ctx.handleEvidenceCommand(evidence[1] ?? '')
     } else if (/^\/attachments?(?:\s|$)/i.test(line)) {
       ctx.printPendingAttachments()
     } else if (/^\/detach(?:\s|$)/i.test(line)) {

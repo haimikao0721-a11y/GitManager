@@ -110,6 +110,7 @@ inline constexpr const char* kRpcMethodNames[] = {
     "system.diagnostics",
     "system.git",
     "system.info",
+    "terminal.saveTextAttachment",
 };
 
 inline bool IsKnownRpcMethod(const std::string& method) {

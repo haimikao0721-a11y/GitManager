@@ -42,7 +42,23 @@ import {
 import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
 import { findConfigOption, flattenOptionValues, formatModelLabel } from '@/lib/agentConfig'
 import { formatAgentTag, resolveAgentModelInfo } from '@/lib/terminalMetrics'
-import { readClipboardText } from '@/lib/clipboard'
+import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
+import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
+import {
+  clearEvidencePacks,
+  findEvidencePack,
+  loadEvidencePacks
+} from '@/lib/terminalEvidence'
+import {
+  MAX_MACRO_COMMANDS,
+  deleteTerminalMacro,
+  findTerminalMacro,
+  loadTerminalMacros,
+  markTerminalMacroRun,
+  normalizeMacroName,
+  upsertTerminalMacro,
+  type TerminalMacro
+} from '@/lib/terminalMacros'
 import {
   readBrowserClipboardFiles,
   readClipboardMediaPaths,
@@ -63,6 +79,9 @@ export interface TerminalAgentRuntimeDeps {
   activeRef: MutableRefObject<boolean>
   isDisposed: () => boolean
   isPassthrough: () => boolean
+  isForegroundBusy: () => boolean
+  getLastPtyOutputAt: () => number
+  pollForeground: () => void
   setStagedMedia: (items: AgentAttachment[]) => void
   setMediaTarget: (target: 'agent' | 'shell') => void
 }
@@ -80,6 +99,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     activeRef,
     isDisposed,
     isPassthrough,
+    isForegroundBusy,
+    getLastPtyOutputAt,
+    pollForeground,
     setStagedMedia,
     setMediaTarget
   } = deps
@@ -103,6 +125,20 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   let taskRequestSeq = 0
   let followUpHintShown = false
   let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
+  let macroRecording: { name: string; commands: string[] } | null = null
+  let macroPlayback: { name: string; cancelled: boolean } | null = null
+  const recentFinishedBlocks: TerminalCommandBlock[] = []
+
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+  const formatClock = (timestamp: number) => {
+    const date = new Date(timestamp)
+    return Number.isNaN(date.getTime())
+      ? '--:--'
+      : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  const macroPreview = (commands: string[]) =>
+    `${commands.slice(0, 3).join(' ; ')}${commands.length > 3 ? ' ; …' : ''}`
 
   const clearLocalInput = () => {
     const hadContent = atRouter?.clearLine() ?? false
@@ -1436,6 +1472,539 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     printFollowUpPrompt(target, false)
   }
 
+  const handleBlockFinished = (block: TerminalCommandBlock) => {
+    recentFinishedBlocks.push(block)
+    if (recentFinishedBlocks.length > 60) {
+      recentFinishedBlocks.splice(0, recentFinishedBlocks.length - 60)
+    }
+    if (macroPlayback || !macroRecording) return
+    const command = block.command.replace(/\s+/g, ' ').trim()
+    if (!command || /^\/macro(?:\s|$)/i.test(command)) return
+    if (macroRecording.commands.length >= MAX_MACRO_COMMANDS) return
+    macroRecording.commands.push(command)
+    if (macroRecording.commands.length === 1) {
+      toast('info', t('terminalMacroFirstCaptured'), `${macroRecording.name} · ${command}`)
+    }
+    if (macroRecording.commands.length >= MAX_MACRO_COMMANDS) {
+      const finished = macroRecording
+      macroRecording = null
+      const saved = upsertTerminalMacro({ name: finished.name, commands: finished.commands })
+      if (saved) {
+        toast(
+          'success',
+          t('terminalMacroSaved', {
+            name: saved.name,
+            count: String(saved.commands.length),
+            preview: macroPreview(saved.commands)
+          }),
+          t('terminalMacroMaxCommands', { max: String(MAX_MACRO_COMMANDS) })
+        )
+      }
+    }
+  }
+
+  interface MacroStepOutcome {
+    exitCode: number | null
+    timedOut: boolean
+    cancelled: boolean
+  }
+
+  const runMacroStep = async (
+    command: string,
+    playback: { name: string; cancelled: boolean }
+  ): Promise<MacroStepOutcome> => {
+    const finishedStart = recentFinishedBlocks.length
+    const sentAt = Date.now()
+    writePty(`${command}\r`)
+    pollForeground()
+    let sawBusy = false
+    let idleTicks = 0
+    let tick = 0
+    const startedAt = Date.now()
+    while (!isDisposed() && !playback.cancelled) {
+      await sleep(120)
+      if (isDisposed()) break
+      tick += 1
+      const finished = recentFinishedBlocks
+        .slice(finishedStart)
+        .find((block) => block.finishedAt !== null && block.finishedAt >= sentAt)
+      if (finished) {
+        return { exitCode: finished.exitCode, timedOut: false, cancelled: playback.cancelled }
+      }
+      if (tick % 2 === 0) pollForeground()
+      const busy = isForegroundBusy()
+      if (busy) {
+        sawBusy = true
+        idleTicks = 0
+      } else if (sawBusy) {
+        idleTicks += 1
+      }
+      const now = Date.now()
+      const quietFor = now - getLastPtyOutputAt()
+      if (sawBusy && !busy && idleTicks >= 3 && quietFor > 200) {
+        return { exitCode: null, timedOut: false, cancelled: false }
+      }
+      if (!sawBusy && now - startedAt > 520 && quietFor > 620) {
+        return { exitCode: null, timedOut: false, cancelled: false }
+      }
+      if (now - startedAt > 10 * 60 * 1000) {
+        return { exitCode: null, timedOut: true, cancelled: false }
+      }
+    }
+    return { exitCode: null, timedOut: false, cancelled: true }
+  }
+
+  const runMacro = async (macro: TerminalMacro, keepGoing: boolean) => {
+    if (macroPlayback || macroRecording) return
+    const playback = { name: macro.name, cancelled: false }
+    macroPlayback = playback
+    const total = macro.commands.length
+    writeLocal(
+      `\r\n\x1b[36m▶ ${t('terminalMacroRunStart', {
+        name: macro.name,
+        count: String(total)
+      })}\x1b[0m\r\n`
+    )
+    writePty('\r')
+    await sleep(280)
+    if (isDisposed()) {
+      macroPlayback = null
+      return
+    }
+    let failedStep = -1
+    let failedCommand = ''
+    let failedCode: number | null = null
+    let timedOut = false
+    for (let index = 0; index < total; index += 1) {
+      if (isDisposed() || playback.cancelled) break
+      const command = macro.commands[index]
+      const outcome = await runMacroStep(command, playback)
+      if (isDisposed()) {
+        macroPlayback = null
+        return
+      }
+      if (playback.cancelled || outcome.cancelled) break
+      if (outcome.timedOut) {
+        failedStep = index
+        failedCommand = command
+        timedOut = true
+        break
+      }
+      if (outcome.exitCode !== null && outcome.exitCode !== 0 && !keepGoing) {
+        failedStep = index
+        failedCommand = command
+        failedCode = outcome.exitCode
+        break
+      }
+    }
+    const cancelled = playback.cancelled
+    macroPlayback = null
+    if (cancelled) {
+      writeLocal(
+        `\r\n\x1b[33m[${t('terminalMacroRunCancelled', { name: macro.name })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+    if (failedStep >= 0) {
+      const message = timedOut
+        ? t('terminalMacroRunTimeout', {
+            name: macro.name,
+            step: String(failedStep + 1),
+            total: String(total),
+            command: failedCommand
+          })
+        : t('terminalMacroRunFailed', {
+            name: macro.name,
+            step: String(failedStep + 1),
+            total: String(total),
+            command: failedCommand,
+            code: String(failedCode ?? '?')
+          })
+      writeLocal(`\r\n\x1b[31m[${message}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    markTerminalMacroRun(macro.id)
+    writeLocal(
+      `\r\n\x1b[32m[${t('terminalMacroRunDone', {
+        name: macro.name,
+        count: String(total)
+      })}]\x1b[0m\r\n`
+    )
+    restoreTerminalPrompt()
+  }
+
+  const writeMacroUsage = () => {
+    writeLocal(`\r\n\x1b[2m${t('terminalMacroUsage')}\x1b[0m\r\n`)
+  }
+
+  const handleMacroCommand = (argText: string) => {
+    const text = argText.trim()
+    const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text)
+    const sub = (match?.[1] ?? 'list').toLowerCase()
+    const rest = (match?.[2] ?? '').trim()
+
+    if (sub === '' || sub === 'list' || sub === 'ls') {
+      const macros = loadTerminalMacros()
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalMacroListTitle', {
+          count: String(macros.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (macros.length === 0) {
+        writeLocal(`\x1b[2m${t('terminalMacroListEmpty')}\x1b[0m\r\n`)
+      } else {
+        macros.forEach((macro, index) => {
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${sanitizeTerminalText(macro.name)} \x1b[2m· ${t(
+              'terminalMacroSteps',
+              { count: String(macro.commands.length) }
+            )} · ${t('terminalMacroRuns', {
+              count: String(macro.runCount)
+            })} · ${sanitizeTerminalText(macroPreview(macro.commands))}\x1b[0m\r\n`
+          )
+        })
+      }
+      if (macroRecording) {
+        writeLocal(
+          `\x1b[33m● ${t('terminalMacroRecordingStatus', {
+            name: macroRecording.name,
+            count: String(macroRecording.commands.length)
+          })}\x1b[0m\r\n`
+        )
+      }
+      if (macroPlayback) {
+        writeLocal(
+          `\x1b[36m▶ ${t('terminalMacroPlaybackStatus', {
+            name: macroPlayback.name
+          })}\x1b[0m\r\n`
+        )
+      }
+      writeLocal(`\x1b[2m${t('terminalMacroUsage')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'help' || sub === '?') {
+      writeMacroUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'rec' || sub === 'record' || sub === 'start') {
+      if (macroPlayback) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroPlaybackBusy', {
+            name: macroPlayback.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroRecording) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecBusy', {
+            name: macroRecording.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const name = normalizeMacroName(rest)
+      if (!name) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      macroRecording = { name, commands: [] }
+      writeLocal(`\r\n\x1b[32m[${t('terminalMacroRecStarted', { name })}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'stop') {
+      if (macroRecording) {
+        const finished = macroRecording
+        macroRecording = null
+        if (finished.commands.length === 0) {
+          writeLocal(`\r\n\x1b[33m[${t('terminalMacroRecEmpty')}]\x1b[0m\r\n`)
+        } else {
+          const saved = upsertTerminalMacro({
+            name: finished.name,
+            commands: finished.commands
+          })
+          if (saved) {
+            writeLocal(
+              `\r\n\x1b[32m[${t('terminalMacroSaved', {
+                name: saved.name,
+                count: String(saved.commands.length),
+                preview: macroPreview(saved.commands)
+              })}]\x1b[0m\r\n`
+            )
+          }
+        }
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        macroPlayback.cancelled = true
+        return
+      }
+      writeLocal(`\r\n\x1b[2m[${t('terminalMacroNothingActive')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'cancel') {
+      if (macroRecording) {
+        const discarded = macroRecording
+        macroRecording = null
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecCancelled', {
+            name: discarded.name,
+            count: String(discarded.commands.length)
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        macroPlayback.cancelled = true
+        return
+      }
+      writeLocal(`\r\n\x1b[2m[${t('terminalMacroNothingActive')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'save') {
+      const [rawName = '', rawCount = ''] = rest.split(/\s+/)
+      const name = normalizeMacroName(rawName)
+      if (!name) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const parsedCount = Number.parseInt(rawCount, 10)
+      const limit =
+        Number.isFinite(parsedCount) && parsedCount > 0
+          ? Math.min(MAX_MACRO_COMMANDS, parsedCount)
+          : 1
+      const blocks = useAppStore.getState().terminalBlocksByTab?.[tab.id] ?? []
+      const completed = blocks
+        .filter((block) => block.finishedAt !== null && block.command.trim().length > 0)
+        .slice(-limit)
+      if (completed.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroSaveEmpty')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const saved = upsertTerminalMacro({
+        name,
+        commands: completed.map((block) => block.command)
+      })
+      if (saved) {
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalMacroSaved', {
+            name: saved.name,
+            count: String(saved.commands.length),
+            preview: macroPreview(saved.commands)
+          })}]\x1b[0m\r\n`
+        )
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'run' || sub === 'play') {
+      if (macroRecording) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecBusy', {
+            name: macroRecording.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroPlaybackBusy', {
+            name: macroPlayback.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const keepGoing = /(?:^|\s)(?:--keep-going|-k)(?=\s|$)/i.test(rest)
+      const target = rest.replace(/(?:^|\s)(?:--keep-going|-k)(?=\s|$)/gi, ' ').trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const macro = findTerminalMacro(target)
+      if (!macro) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      void runMacro(macro, keepGoing)
+      return
+    }
+
+    if (sub === 'copy') {
+      const target = rest.trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const macro = findTerminalMacro(target)
+      if (!macro) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      void writeClipboardText(macro.commands.join('\n'))
+        .then(() => {
+          if (isDisposed()) return
+          writeLocal(
+            `\r\n\x1b[32m[${t('terminalMacroCopied', {
+              name: macro.name,
+              count: String(macro.commands.length)
+            })}]\x1b[0m\r\n`
+          )
+          restoreTerminalPrompt()
+        })
+        .catch(() => {
+          if (isDisposed()) return
+          writeLocal(`\r\n\x1b[31m[${t('terminalCopyFailed')}]\x1b[0m\r\n`)
+          restoreTerminalPrompt()
+        })
+      return
+    }
+
+    if (sub === 'del' || sub === 'rm' || sub === 'delete') {
+      const target = rest.trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const removed = deleteTerminalMacro(target)
+      if (removed) {
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalMacroDeleted', { name: removed.name })}]\x1b[0m\r\n`
+        )
+      } else {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    writeLocal(`\r\n\x1b[33m[${t('terminalMacroUnknownSubcommand', { sub })}]\x1b[0m\r\n`)
+    writeMacroUsage()
+    restoreTerminalPrompt()
+  }
+
+  const handleEvidenceCommand = async (argText: string) => {
+    const text = argText.trim()
+    const [rawSub = 'list', rawTarget = 'last'] = text ? text.split(/\s+/) : []
+    const sub = (rawSub || 'list').toLowerCase()
+    const target = rawTarget || 'last'
+    const packs = loadEvidencePacks()
+
+    if (sub === 'list' || sub === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalEvidenceListTitle', {
+          count: String(packs.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (packs.length === 0) {
+        writeLocal(`\x1b[2m${t('terminalEvidenceListEmpty')}\x1b[0m\r\n`)
+      } else {
+        packs.slice(0, 10).forEach((pack, index) => {
+          const code =
+            pack.exitCode === null
+              ? t('terminalEvidenceExitUnknown')
+              : t('terminalBlocksExitCode', { code: pack.exitCode })
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m \x1b[2m${formatClock(pack.capturedAt)} · ${code} ·\x1b[0m ${sanitizeTerminalText(
+              pack.command || '—'
+            )} \x1b[2m· ${sanitizeTerminalText(pack.name)}\x1b[0m\r\n`
+          )
+        })
+      }
+      writeLocal(`\x1b[2m${t('terminalEvidenceUsage')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'clear' || sub === 'reset') {
+      clearEvidencePacks()
+      writeLocal(`\r\n\x1b[32m[${t('terminalEvidenceCleared')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'add' || sub === 'attach' || sub === 'stage' || sub === 'copy') {
+      const pack = findEvidencePack(target, packs)
+      if (!pack) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalEvidenceNotFound', { target })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (sub === 'copy') {
+        try {
+          await writeClipboardText(pack.markdown)
+        } catch (error) {
+          if (isDisposed()) return
+          writeLocal(
+            `\r\n\x1b[31m[${t('terminalEvidenceCopyFailed', {
+              error: error instanceof Error ? error.message : String(error)
+            })}]\x1b[0m\r\n`
+          )
+          restoreTerminalPrompt()
+          return
+        }
+        if (isDisposed()) return
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalEvidenceCopiedCli', { name: pack.name })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const before = pendingAttachments.length
+      assignPending(mergeAttachments(pendingAttachments, [pack.path]))
+      const added = pendingAttachments.length > before
+      writeLocal(
+        `\r\n\x1b[32m[${t(
+          added ? 'terminalEvidenceAdded' : 'terminalEvidenceAlreadyAdded',
+          { name: pack.name }
+        )}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    writeLocal(
+      `\r\n\x1b[33m[${t('terminalEvidenceUnknownSubcommand', { sub })}]\x1b[0m\r\n\x1b[2m${t(
+        'terminalEvidenceUsage'
+      )}\x1b[0m\r\n`
+    )
+    restoreTerminalPrompt()
+  }
+
   const agentCommands = createTerminalAgentCommands({
     t,
     writeLocal,
@@ -1476,6 +2045,8 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleCompactCommand,
     handleConfigCommand,
     handleAttachCommand,
+    handleMacroCommand,
+    handleEvidenceCommand,
     printTerminalDocs,
     printPendingAttachments,
     writeThought: (task) => writeTerminalThought(task, writeLocal),
@@ -1538,6 +2109,19 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   })
   atRouter = router
+
+  const handleUserInterrupt = () => {
+    if (macroPlayback) macroPlayback.cancelled = true
+  }
+
+  const stageAttachment = (path: string): boolean => {
+    const clean = path.trim()
+    if (!clean) return false
+    const next = mergeAttachments(pendingAttachments, [clean])
+    if (next.length === pendingAttachments.length) return false
+    assignPending(next)
+    return true
+  }
 
   const addAttachmentPaths = (paths: string[]) => {
     const clean = paths.map((item) => item.trim()).filter(Boolean)
@@ -1718,6 +2302,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
 
   const dispose = () => {
     taskRequestSeq += 1
+    if (macroPlayback) macroPlayback.cancelled = true
+    macroPlayback = null
+    macroRecording = null
     taskStreamCleanup?.()
     taskStreamCleanup = null
     fusionCleanup?.()
@@ -1728,6 +2315,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   return {
     router,
     addAttachmentPaths,
+    stageAttachment,
+    handleBlockFinished,
+    handleUserInterrupt,
     mediaActions,
     pasteFromClipboard,
     isPasteBusy: () => pasteBusy,

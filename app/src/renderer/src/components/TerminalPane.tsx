@@ -24,8 +24,16 @@ import {
   extractBlockCopyText,
   extractBlockOutput,
   TERMINAL_BLOCK_ACTION_EVENT,
-  type TerminalBlockActionDetail
+  type TerminalBlockActionDetail,
+  type TerminalCommandBlock
 } from '@/lib/terminalBlocks'
+import {
+  createTerminalEvidencePack,
+  loadEvidencePacks,
+  TERMINAL_EVIDENCE_ACTION_EVENT,
+  type TerminalEvidenceActionDetail,
+  type TerminalEvidencePack
+} from '@/lib/terminalEvidence'
 import { readTerminalScreenReaderMode, TERMINAL_A11Y_EVENT } from '@/lib/terminalA11y'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
@@ -720,6 +728,9 @@ export function TerminalPane({
         if (modes && modes.mouseTrackingMode && modes.mouseTrackingMode !== 'none') return true
         return foregroundBusyRef.current
       },
+      isForegroundBusy: () => foregroundBusyRef.current,
+      getLastPtyOutputAt: () => lastPtyOutputAt,
+      pollForeground: () => foregroundPollRef.current?.(),
       setStagedMedia,
       setMediaTarget
     })
@@ -735,6 +746,9 @@ export function TerminalPane({
         term.buffer.active.type === 'alternate',
       onChange: (blocks) => {
         if (!disposed) setTerminalBlocks(tab.id, blocks)
+      },
+      onBlockFinished: (block) => {
+        if (!disposed) agentRuntime.handleBlockFinished(block)
       }
     })
 
@@ -776,6 +790,7 @@ export function TerminalPane({
       const input = data.replace(/\x1b\[[IO]/g, '')
       if (input) {
         term.scrollToBottom()
+        if (input.includes('\x03')) agentRuntime.handleUserInterrupt()
         agentRuntime.router.handleChunk(input)
       }
     })
@@ -918,6 +933,34 @@ export function TerminalPane({
       agentRuntime.runShellCommand(detail.command)
       if (activeRef.current) term.focus()
     }
+    const createEvidenceForBlock = async (
+      block: TerminalCommandBlock,
+      source: 'failure' | 'manual'
+    ): Promise<TerminalEvidencePack | null> => {
+      try {
+        const output = extractBlockOutput(term, block)
+        const state = useAppStore.getState()
+        const repo = state.repos.find((item) => item.path === tab.repoPath)
+        return await createTerminalEvidencePack({
+          block,
+          output,
+          repoPath: tab.repoPath || '',
+          branch: repo?.branch || '',
+          cwd: tab.cwd || tab.repoPath || '',
+          shell: tab.shell || '',
+          source
+        })
+      } catch (error) {
+        if (!disposed) {
+          toast(
+            'error',
+            t('terminalEvidencePackFailed'),
+            error instanceof Error ? error.message : String(error)
+          )
+        }
+        return null
+      }
+    }
     const handleBlockActionEvent = (event: Event) => {
       const detail = (event as CustomEvent<TerminalBlockActionDetail>).detail
       if (!detail || detail.tabId !== tab.id) return
@@ -939,16 +982,68 @@ export function TerminalPane({
           .catch(() => toast('error', t('terminalCopyFailed')))
         return
       }
+      if (detail.action === 'pack') {
+        void (async () => {
+          const pack = await createEvidenceForBlock(block, 'manual')
+          if (disposed || !pack) return
+          agentRuntime.stageAttachment(pack.path)
+          toast(
+            'success',
+            t('terminalEvidencePackCreated'),
+            t('terminalEvidencePackStagedDesc', { name: pack.name })
+          )
+        })()
+        return
+      }
       if (detail.action === 'ask-agent') {
-        const outputTail = extractBlockOutput(term, block)
-        const prompt = buildAgentDebugPrompt(block, outputTail, languageRef.current)
-        const summary = block.command
-          ? t('terminalBlocksDebugSummary', {
-              command: block.command,
-              code: block.exitCode ?? 1
-            })
-          : undefined
-        agentRuntime.askAgent(prompt, summary)
+        void (async () => {
+          const outputTail = extractBlockOutput(term, block)
+          const pack = await createEvidenceForBlock(block, 'failure')
+          if (disposed) return
+          let evidenceName: string | undefined
+          if (pack) {
+            agentRuntime.stageAttachment(pack.path)
+            evidenceName = pack.name
+            toast('success', t('terminalEvidencePackCreated'), pack.name)
+          }
+          const prompt = buildAgentDebugPrompt(
+            block,
+            evidenceName ? '' : outputTail,
+            languageRef.current,
+            evidenceName
+          )
+          const summary = block.command
+            ? t('terminalBlocksDebugSummary', {
+                command: block.command,
+                code: block.exitCode ?? 1
+              })
+            : undefined
+          agentRuntime.askAgent(prompt, summary)
+        })()
+      }
+    }
+    const handleEvidenceActionEvent = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalEvidenceActionDetail>).detail
+      if (!detail || (detail.tabId && detail.tabId !== tab.id)) return
+      const pack = loadEvidencePacks().find((item) => item.id === detail.packId)
+      if (!pack) {
+        toast('error', t('terminalEvidenceMissing'))
+        return
+      }
+      if (detail.action === 'stage') {
+        const added = agentRuntime.stageAttachment(pack.path)
+        toast(
+          added ? 'success' : 'info',
+          t(added ? 'terminalEvidenceStaged' : 'terminalEvidenceAlreadyStaged'),
+          pack.name
+        )
+        if (added && activeRef.current) term.focus()
+        return
+      }
+      if (detail.action === 'copy') {
+        void writeClipboardText(pack.markdown)
+          .then(() => toast('success', t('terminalEvidenceCopied'), pack.name))
+          .catch(() => toast('error', t('terminalCopyFailed')))
       }
     }
     window.addEventListener('focus', refreshOnFocus)
@@ -958,6 +1053,7 @@ export function TerminalPane({
     window.addEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
     window.addEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
     window.addEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
+    window.addEventListener(TERMINAL_EVIDENCE_ACTION_EVENT, handleEvidenceActionEvent)
     document.addEventListener('visibilitychange', refreshWhenVisible)
 
     return () => {
@@ -977,6 +1073,7 @@ export function TerminalPane({
       window.removeEventListener(TERMINAL_COMMAND_EVENT, handleCommandEvent)
       window.removeEventListener(TERMINAL_SHELL_COMMAND_EVENT, handleShellCommandEvent)
       window.removeEventListener(TERMINAL_BLOCK_ACTION_EVENT, handleBlockActionEvent)
+      window.removeEventListener(TERMINAL_EVIDENCE_ACTION_EVENT, handleEvidenceActionEvent)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
       blockTracker.dispose()
       setTerminalBlocks(tab.id, [])

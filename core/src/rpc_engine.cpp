@@ -725,6 +725,26 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "env.setupGit") return EnvSetupGit(params);
     if (method == "env.quickSetupAccount") return EnvQuickSetupAccountJson(params);
 
+    if (method == "terminal.saveTextAttachment") {
+        std::string name = Trim(S(params, "name"));
+        std::string content = S(params, "content");
+        if (content.empty()) {
+            throw std::runtime_error(UiText("附件内容为空。", "Attachment content is empty."));
+        }
+        if (name.size() == 0) name = "attachment.txt";
+        if (name.size() > 160) name.resize(160);
+        std::string ext;
+        const size_t dot = name.find_last_of('.');
+        if (dot != std::string::npos) ext = name.substr(dot);
+        std::string saved = SaveAttachmentFile(g_dataDir, content, ext, name);
+        fs::path savedPath = PathFromUtf8(saved);
+        return json{
+            {"ok", true},
+            {"path", saved},
+            {"name", PathToUtf8(savedPath.filename())},
+        };
+    }
+
     if (method == "config.get") {
         Config snapshot = SnapshotConfig();
         return json{{"config", snapshot.ToJson()}, {"path", g_configPath}, {"dataDir", g_dataDir}};
