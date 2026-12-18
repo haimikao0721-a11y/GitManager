@@ -60,6 +60,7 @@ const QUICK_COMMANDS = [
   '/rollback',
   '/macro',
   '/evidence',
+  '/review',
   '/exit'
 ] as const
 

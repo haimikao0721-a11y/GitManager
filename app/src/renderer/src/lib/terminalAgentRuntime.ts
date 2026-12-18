@@ -43,6 +43,11 @@ import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
 import { findConfigOption, flattenOptionValues, formatModelLabel } from '@/lib/agentConfig'
 import { formatAgentTag, resolveAgentModelInfo } from '@/lib/terminalMetrics'
 import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
+import {
+  reviewSeverityCounts,
+  type ReviewScope,
+  type ReviewSession
+} from '@/lib/agentReview'
 import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
 import {
   clearEvidencePacks,
@@ -84,6 +89,19 @@ export interface TerminalAgentRuntimeDeps {
   pollForeground: () => void
   setStagedMedia: (items: AgentAttachment[]) => void
   setMediaTarget: (target: 'agent' | 'shell') => void
+}
+
+function reviewScopeKeyFor(scope: ReviewScope) {
+  if (scope === 'staged') return 'reviewScopeStaged' as const
+  if (scope === 'unstaged') return 'reviewScopeUnstaged' as const
+  return 'reviewScopeAll' as const
+}
+
+function reviewStatusKeyFor(status: ReviewSession['status']) {
+  if (status === 'running') return 'reviewSessionRunning' as const
+  if (status === 'completed') return 'reviewSessionCompleted' as const
+  if (status === 'cancelled') return 'reviewSessionCancelled' as const
+  return 'reviewSessionFailed' as const
 }
 
 export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
@@ -2005,6 +2023,214 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     restoreTerminalPrompt()
   }
 
+  const handleReviewCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const sessions = (state.reviewSessions ?? []) as ReviewSession[]
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('reviewPanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('reviewTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+
+    if (first === 'help' || first === '?') {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'list' || first === 'history' || first === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('reviewHistoryTitle', {
+          count: String(sessions.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (sessions.length === 0) {
+        writeLocal(`\x1b[2m${t('reviewHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        sessions.slice(0, 8).forEach((session, index) => {
+          const counts = reviewSeverityCounts(session.findings)
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(reviewScopeKeyFor(session.scope))} · ${t(
+              reviewStatusKeyFor(session.status)
+            )} · ${t('reviewFindingsCountShort', {
+              count: String(counts.total)
+            })}\x1b[2m${
+              counts.total > 0
+                ? ` (${counts.critical}C/${counts.major}M/${counts.minor}m/${counts.nit}n)`
+                : ''
+            }\x1b[0m\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('reviewTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'open') {
+      if (sessions.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('reviewNoSessions')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: ReviewSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) {
+        target = sessions[Number(targetArg) - 1]
+      } else if (targetArg) {
+        target = sessions.find((session) =>
+          session.id.toLowerCase().startsWith(targetArg.toLowerCase())
+        )
+      } else {
+        target = sessions.find((session) => session.id === state.activeReviewId) ?? sessions[0]
+      }
+      if (!target) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('reviewSessionNotFound', {
+            target: targetArg ?? ''
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      state.openReviewPanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'cancel' || first === 'stop') {
+      const runningSession = sessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('reviewNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelReviewRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('reviewCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let scope: ReviewScope = 'all'
+    const aliases: string[] = []
+    for (const raw of tokens) {
+      const token = raw.toLowerCase()
+      if (token === '--staged' || token === 'staged') scope = 'staged'
+      else if (token === '--unstaged' || token === 'unstaged') scope = 'unstaged'
+      else if (token === '--all' || token === 'all') scope = 'all'
+      else if (raw.startsWith('@') && raw.length > 1) aliases.push(raw.slice(1))
+      else {
+        writeLocal(`\r\n\x1b[33m[${t('reviewUnknownArg', { arg: raw })}]\x1b[0m\r\n`)
+        printUsage()
+        restoreTerminalPrompt()
+        return
+      }
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startReviewRun({
+        repoPath,
+        branch: repo?.branch,
+        scope,
+        aliases
+      })
+      if (isDisposed()) return
+      // Never inject output / a bare CR while the user is typing mid-line or a
+      // foreground process owns the shell. The panel + toast still report results.
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const counts = reviewSeverityCounts(session.findings)
+      const completed = session.agents.filter((agent) => agent.status === 'completed').length
+      writeLocal(
+        `\r\n\x1b[36m⚖ ${t('reviewTerminalDoneHeader', {
+          repo: session.repoName,
+          scope: t(reviewScopeKeyFor(session.scope)),
+          count: String(counts.total),
+          completed: String(completed),
+          total: String(session.agents.length)
+        })}\x1b[0m\r\n`
+      )
+      if (counts.total > 0) {
+        writeLocal(
+          `  \x1b[31m${counts.critical} ${t('reviewSeverityCritical')}\x1b[0m · \x1b[33m${
+            counts.major
+          } ${t('reviewSeverityMajor')}\x1b[0m · \x1b[36m${counts.minor} ${t(
+            'reviewSeverityMinor'
+          )}\x1b[0m · \x1b[2m${counts.nit} ${t('reviewSeverityNit')}\x1b[0m\r\n`
+        )
+        session.findings.slice(0, 8).forEach((finding) => {
+          const color =
+            finding.severity === 'critical'
+              ? 31
+              : finding.severity === 'major'
+                ? 33
+                : finding.severity === 'minor'
+                  ? 36
+                  : 2
+          const severityLabel = t(
+            finding.severity === 'critical'
+              ? 'reviewSeverityCritical'
+              : finding.severity === 'major'
+                ? 'reviewSeverityMajor'
+                : finding.severity === 'minor'
+                  ? 'reviewSeverityMinor'
+                  : 'reviewSeverityNit'
+          )
+          const votes = session.agents.length > 1 ? ` ×${finding.votes}` : ''
+          writeLocal(
+            `  \x1b[${color}m[${severityLabel}]\x1b[0m ${sanitizeTerminalText(finding.file)}${
+              finding.line ? `:${finding.line}` : ''
+            }  ${sanitizeTerminalText(finding.title)}${votes}\r\n`
+          )
+        })
+        if (session.findings.length > 8) {
+          writeLocal(`\x1b[2m  … +${session.findings.length - 8}\x1b[0m\r\n`)
+        }
+      }
+      session.agents
+        .filter(
+          (agent) =>
+            agent.status === 'failed' ||
+            agent.status === 'cancelled' ||
+            (agent.status === 'completed' && Boolean(agent.error))
+        )
+        .forEach((agent) => {
+          writeLocal(
+            `\x1b[33m  @${agent.alias}: ${sanitizeTerminalText(
+              agent.error || agent.status
+            )}\x1b[0m\r\n`
+          )
+        })
+      writeLocal(`\x1b[2m${t('reviewTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
   const agentCommands = createTerminalAgentCommands({
     t,
     writeLocal,
@@ -2047,6 +2273,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleAttachCommand,
     handleMacroCommand,
     handleEvidenceCommand,
+    handleReviewCommand,
     printTerminalDocs,
     printPendingAttachments,
     writeThought: (task) => writeTerminalThought(task, writeLocal),
