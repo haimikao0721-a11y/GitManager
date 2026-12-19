@@ -89,6 +89,7 @@ import {
 import { createRepoSlice } from '@/store/repoSlice'
 import { createAgentTaskSlice, type AgentTaskSlice } from '@/store/agentTaskSlice'
 import { createReviewSlice, type ReviewSlice } from '@/store/reviewSlice'
+import { createRaceSlice, type RaceSlice } from '@/store/raceSlice'
 
 const cancelledAgentPlans = new Set<string>()
 const cancelledCoordinators = new Set<string>()
@@ -205,7 +206,7 @@ function applyTheme(theme: Theme, appearance?: Partial<AppearanceSettings> | nul
 
 
 
-export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice {
+export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, RaceSlice {
   config: AppConfig | null
   system: SystemInfo | null
   version: string
@@ -490,6 +491,7 @@ export const useAppStore = create<AppState>()((set, get) => {
   return {
     ...createTerminalSlice({ set, get, setLoading, fail }),
     ...createReviewSlice({ set, get }),
+    ...createRaceSlice({ set, get }),
     ...createAgentTaskSlice({ set, get, fail, notifyDesktop }),
     ...createRepoSlice({
       set,

@@ -43,6 +43,7 @@ export interface TerminalAgentCommandContext {
   handleEvidenceCommand: (argText: string) => Promise<void> | void
   handleReviewCommand: (argText: string) => Promise<void> | void
   handleRedTeamCommand: (argText: string) => Promise<void> | void
+  handleRaceCommand: (argText: string) => Promise<void> | void
   printTerminalDocs: () => void
   printPendingAttachments: () => void
   writeThought: (task: AgentTask | null) => void
@@ -52,7 +53,7 @@ export interface TerminalAgentCommandContext {
 const PERMISSION_COMMAND = /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i
 
 const MANAGED_COMMAND =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 const ALL_SLASH_NAMES = [
   'fusion',
@@ -69,6 +70,7 @@ const ALL_SLASH_NAMES = [
   'evidence',
   'review',
   'redteam',
+  'race',
   'docs',
   'help',
   'pause',
@@ -89,7 +91,7 @@ const ALL_SLASH_NAMES = [
 ]
 
 const SLASH_COMMAND_PATTERN =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 export function isManagedSlashCommand(line: string): boolean {
   return SLASH_COMMAND_PATTERN.test(line) || PERMISSION_COMMAND.test(line)
@@ -425,6 +427,7 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     const evidence = line.match(/^\/evidence(?:\s+(.*))?$/i)
     const review = line.match(/^\/review(?:\s+(.*))?$/i)
     const redteam = line.match(/^\/redteam(?:\s+(.*))?$/i)
+    const race = line.match(/^\/race(?:\s+(.*))?$/i)
     let asyncHandled = false
     if (fusion) {
       ctx.handleFusionCommand(fusion[1] ?? '')
@@ -453,6 +456,9 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     } else if (redteam) {
       asyncHandled = true
       void ctx.handleRedTeamCommand(redteam[1] ?? '')
+    } else if (race) {
+      asyncHandled = true
+      void ctx.handleRaceCommand(race[1] ?? '')
     } else if (/^\/attachments?(?:\s|$)/i.test(line)) {
       ctx.printPendingAttachments()
     } else if (/^\/detach(?:\s|$)/i.test(line)) {

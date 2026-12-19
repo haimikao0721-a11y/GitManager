@@ -16,6 +16,7 @@ import {
   Download,
   FileDiff,
   FileText,
+  Flag,
   FolderOpen,
   GitBranch,
   GitBranchPlus,
@@ -158,6 +159,7 @@ export function WorkspacePage() {
   const clearLockAndRetry = useAppStore((state) => state.clearLockAndRetry)
   const dismissLock = useAppStore((state) => state.dismissLock)
   const openReviewPanel = useAppStore((state) => state.openReviewPanel)
+  const openRacePanel = useAppStore((state) => state.openRacePanel)
   const pendingReviewDiffJump = useAppStore((state) => state.pendingReviewDiffJump)
   const clearPendingReviewDiffJump = useAppStore((state) => state.clearPendingReviewDiffJump)
 
@@ -1028,6 +1030,11 @@ export function WorkspacePage() {
           <Tooltip content={t('reviewPanelOpenTooltip')}>
             <Button variant="secondary" size="sm" onClick={() => openReviewPanel()}>
               <Scale className="h-3.5 w-3.5" /> {t('reviewJudgeBtn')}
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('racePanelOpenTooltip')}>
+            <Button variant="secondary" size="sm" onClick={() => openRacePanel()}>
+              <Flag className="h-3.5 w-3.5" /> {t('raceJudgeBtn')}
             </Button>
           </Tooltip>
           {activeQuickMode === 'fast' && files.length > 0 && conflicted.length === 0 ? (

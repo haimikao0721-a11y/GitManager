@@ -49,6 +49,7 @@ import {
   type ReviewSession
 } from '@/lib/agentReview'
 import { computeMergeGate, type BlueVerdict } from '@/lib/redTeam'
+import type { RaceSession } from '@/lib/race'
 import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
 import {
   clearEvidencePacks,
@@ -103,6 +104,28 @@ function reviewStatusKeyFor(status: ReviewSession['status']) {
   if (status === 'completed') return 'reviewSessionCompleted' as const
   if (status === 'cancelled') return 'reviewSessionCancelled' as const
   return 'reviewSessionFailed' as const
+}
+
+function raceSessionStatusKeyFor(status: RaceSession['status']) {
+  if (status === 'running') return 'raceSessionRunning' as const
+  if (status === 'completed') return 'raceSessionCompleted' as const
+  if (status === 'cancelled') return 'raceSessionCancelled' as const
+  return 'raceSessionFailed' as const
+}
+
+function raceRacerStatusKeyFor(status: RaceSession['racers'][number]['status']) {
+  if (status === 'pending') return 'raceRacerPending' as const
+  if (status === 'running') return 'raceRacerRunning' as const
+  if (status === 'completed') return 'raceRacerCompleted' as const
+  if (status === 'cancelled') return 'raceRacerCancelled' as const
+  return 'raceRacerFailed' as const
+}
+
+function formatRaceDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
 }
 
 export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
@@ -2487,6 +2510,165 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   }
 
+  const handleRaceCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const sessions = (state.raceSessions ?? []) as RaceSession[]
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('racePanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('raceTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+    if (tokens.length === 0 || ((first === 'help' || first === '?') && tokens.length === 1)) {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+    if ((first === 'list' || first === 'ls' || first === 'history') && tokens.length === 1) {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('raceHistoryTitle', {
+          count: String(sessions.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (sessions.length === 0) {
+        writeLocal(`\x1b[2m${t('raceHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        sessions.slice(0, 8).forEach((session, index) => {
+          const preview = session.task.replace(/\s+/g, ' ').trim()
+          const shortPreview = preview.length > 36 ? `${preview.slice(0, 36)}…` : preview
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(raceSessionStatusKeyFor(session.status))}${
+              session.winnerAlias
+                ? ` · ${t('raceWinnerBanner', { alias: `@${session.winnerAlias}` })}`
+                : ''
+            } · \x1b[2m${sanitizeTerminalText(shortPreview)}\x1b[0m\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('raceTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+    if (first === 'open' && (tokens.length === 1 || /^\d+$/.test(tokens[1] ?? ''))) {
+      if (sessions.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('raceHistoryEmpty')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: RaceSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) target = sessions[Number(targetArg) - 1]
+      else target = sessions.find((session) => session.id === state.activeRaceId) ?? sessions[0]
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('raceSessionMissing')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.openRacePanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+    if ((first === 'cancel' || first === 'stop') && tokens.length === 1) {
+      const runningSession = sessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('raceNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelRaceRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('raceCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let aliasEnd = 0
+    const aliases: string[] = []
+    while (
+      aliasEnd < tokens.length &&
+      tokens[aliasEnd].startsWith('@') &&
+      tokens[aliasEnd].length > 1
+    ) {
+      aliases.push(tokens[aliasEnd].slice(1))
+      aliasEnd += 1
+    }
+    const task = tokens.slice(aliasEnd).join(' ').trim()
+    if (!task) {
+      writeLocal(`\r\n\x1b[33m[${t('raceTaskRequired')}]\x1b[0m\r\n`)
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startRaceRun({
+        repoPath,
+        branch: repo?.branch,
+        task,
+        aliases: aliases.length > 0 ? aliases : undefined
+      })
+      if (isDisposed()) return
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const baseLabel = `${session.baseBranch || 'HEAD'}${
+        session.baseHead ? ` @ ${session.baseHead.slice(0, 8)}` : ''
+      }`
+      writeLocal(
+        `\r\n\x1b[36m⚑ ${t('raceTerminalDoneHeader', {
+          repo: session.repoName,
+          base: baseLabel
+        })}\x1b[0m\r\n`
+      )
+      const preview = task.replace(/\s+/g, ' ').trim()
+      writeLocal(
+        `\x1b[2m  ${sanitizeTerminalText(preview.length > 60 ? `${preview.slice(0, 60)}…` : preview)}\x1b[0m\r\n`
+      )
+      session.racers.forEach((racer) => {
+        if (racer.status === 'completed') {
+          writeLocal(
+            `  \x1b[32m✓ @${racer.alias}\x1b[0m · ${t('raceStatsFiles', {
+              count: String(racer.filesChanged)
+            })} \x1b[32m+${racer.additions}\x1b[0m \x1b[31m-${racer.deletions}\x1b[0m · ${formatRaceDuration(
+              racer.durationMs
+            )}${racer.branch ? ` \x1b[2m· ${sanitizeTerminalText(racer.branch)}\x1b[0m` : ''}\r\n`
+          )
+        } else {
+          const color = racer.status === 'cancelled' ? 33 : 31
+          writeLocal(
+            `  \x1b[${color}m✗ @${racer.alias}\x1b[0m · ${t(
+              raceRacerStatusKeyFor(racer.status)
+            )}${racer.error ? `：${sanitizeTerminalText(racer.error)}` : ''}\r\n`
+          )
+        }
+      })
+      writeLocal(`\x1b[2m${t('raceTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
   const agentCommands = createTerminalAgentCommands({
     t,
     writeLocal,
@@ -2531,6 +2713,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleEvidenceCommand,
     handleReviewCommand,
     handleRedTeamCommand,
+    handleRaceCommand,
     printTerminalDocs,
     printPendingAttachments,
     writeThought: (task) => writeTerminalThought(task, writeLocal),
