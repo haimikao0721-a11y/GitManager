@@ -176,6 +176,8 @@ inline constexpr RpcParamType kRpcParamTypes[] = {
     {"ssh.generate", "overwrite", "boolean"},
     {"system.clipboard.media", "refresh", "boolean"},
     {"system.clipboard.set", "text", "string"},
+    {"terminal.blocks.sync", "repoPath", "string"},
+    {"terminal.blocks.sync", "tabId", "string"},
     {"terminal.saveTextAttachment", "content", "string"},
     {"terminal.saveTextAttachment", "name", "string"},
 };

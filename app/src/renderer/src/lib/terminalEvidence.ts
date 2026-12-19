@@ -143,8 +143,9 @@ export function loadEvidencePacks(): TerminalEvidencePack[] {
 }
 
 export function persistEvidencePacks(packs: TerminalEvidencePack[]): void {
+  const stored = packs.slice(0, MAX_EVIDENCE_PACKS)
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(packs.slice(0, MAX_EVIDENCE_PACKS)))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
   } catch {
     // Ignore storage quota / restrictions; the uploaded attachment still works.
   }
@@ -152,6 +153,13 @@ export function persistEvidencePacks(packs: TerminalEvidencePack[]): void {
     window.dispatchEvent(new CustomEvent(TERMINAL_EVIDENCE_EVENT))
   } catch {
     // Ignore non-browser environments.
+  }
+  try {
+    if (typeof window !== 'undefined' && typeof window.api?.invoke === 'function') {
+      void window.api.invoke('terminal.evidence.sync', { packs: stored }).catch(() => {})
+    }
+  } catch {
+    // Sync to core is best-effort; the local list remains authoritative.
   }
 }
 

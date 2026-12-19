@@ -69,6 +69,80 @@ void RequireSafeGitArg(const std::string& value, const char* labelZh, const char
     }
 }
 
+std::mutex g_terminalActivityMutex;
+
+std::string ActivityString(const json& value, const char* key) {
+    if (!value.is_object() || !value.contains(key) || !value[key].is_string()) return {};
+    return value[key].get<std::string>();
+}
+
+long long ActivityNumber(const json& value, const char* key, long long fallback) {
+    if (!value.is_object() || !value.contains(key)) return fallback;
+    const json& item = value[key];
+    if (item.is_number_unsigned()) return static_cast<long long>(item.get<unsigned long long>());
+    if (item.is_number_integer()) return item.get<long long>();
+    if (item.is_number_float()) return static_cast<long long>(item.get<double>());
+    return fallback;
+}
+
+json ActivityNullableNumber(const json& value, const char* key) {
+    if (!value.is_object() || !value.contains(key)) return nullptr;
+    const json& item = value[key];
+    if (item.is_number_unsigned() || item.is_number_integer() || item.is_number_float()) {
+        return item;
+    }
+    return nullptr;
+}
+
+void TrimIncompleteUtf8Tail(std::string& text) {
+    if (text.empty()) return;
+    size_t index = text.size();
+    size_t continuation = 0;
+    while (index > 0 && continuation < 3) {
+        const unsigned char byte = static_cast<unsigned char>(text[index - 1]);
+        if ((byte & 0xC0) != 0x80) break;
+        index -= 1;
+        continuation += 1;
+    }
+    if (index == 0) {
+        text.clear();
+        return;
+    }
+    const unsigned char lead = static_cast<unsigned char>(text[index - 1]);
+    size_t expected = 1;
+    if ((lead & 0x80) == 0) expected = 1;
+    else if ((lead & 0xE0) == 0xC0) expected = 2;
+    else if ((lead & 0xF0) == 0xE0) expected = 3;
+    else if ((lead & 0xF8) == 0xF0) expected = 4;
+    else {
+        text.resize(index - 1);
+        return;
+    }
+    if (text.size() - (index - 1) < expected) text.resize(index - 1);
+}
+
+std::string ClipActivityText(const std::string& value, size_t maxBytes) {
+    std::string out;
+    out.reserve(std::min(value.size(), maxBytes));
+    for (unsigned char ch : value) {
+        if (out.size() >= maxBytes) break;
+        if (ch == '\r' || ch == '\n' || ch == '\t') {
+            out.push_back(' ');
+            continue;
+        }
+        if (ch < 0x20 || ch == 0x7f) continue;
+        out.push_back(static_cast<char>(ch));
+    }
+    TrimIncompleteUtf8Tail(out);
+    return out;
+}
+
+long long ActivityNowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
 }  // namespace
 
 bool IsAllowedImageExt(const std::string& ext) {
@@ -743,6 +817,125 @@ json Dispatch(const std::string& method, const json& params) {
             {"path", saved},
             {"name", PathToUtf8(savedPath.filename())},
         };
+    }
+    if (method == "terminal.blocks.sync") {
+        std::string repoPath = ClipActivityText(Trim(S(params, "repoPath")), 1024);
+        std::string tabId = ClipActivityText(Trim(S(params, "tabId")), 120);
+        if (repoPath.empty() || tabId.empty()) {
+            throw std::runtime_error(UiText("缺少 repoPath 或 tabId。", "Missing repoPath or tabId."));
+        }
+        json rawBlocks =
+            params.contains("blocks") && params["blocks"].is_array() ? params["blocks"] : json::array();
+        json blocks = json::array();
+        const size_t total = rawBlocks.size();
+        const size_t start = total > 20 ? total - 20 : 0;
+        for (size_t index = start; index < total; ++index) {
+            const json& block = rawBlocks[index];
+            if (!block.is_object()) continue;
+            blocks.push_back(json{
+                {"id", ClipActivityText(ActivityString(block, "id"), 120)},
+                {"tabId", tabId},
+                {"command", ClipActivityText(ActivityString(block, "command"), 1000)},
+                {"exitCode", ActivityNullableNumber(block, "exitCode")},
+                {"status", ClipActivityText(ActivityString(block, "status"), 16)},
+                {"promptLine", ActivityNumber(block, "promptLine", 0)},
+                {"commandLine", ActivityNumber(block, "commandLine", 0)},
+                {"outputStartLine", ActivityNumber(block, "outputStartLine", 0)},
+                {"endLine", ActivityNumber(block, "endLine", 0)},
+                {"startedAt", ActivityNumber(block, "startedAt", 0)},
+                {"finishedAt", ActivityNullableNumber(block, "finishedAt")},
+                {"durationMs", ActivityNullableNumber(block, "durationMs")},
+            });
+        }
+        std::lock_guard<std::mutex> lock(g_terminalActivityMutex);
+        fs::path path = PathFromUtf8(g_dataDir) / L"terminal-blocks.json";
+        json existingRepos = json::array();
+        const std::string existingText = ReadFileUtf8(path);
+        if (!existingText.empty()) {
+            try {
+                const json parsed = json::parse(existingText);
+                if (parsed.is_object() && parsed.contains("repos") && parsed["repos"].is_array()) {
+                    existingRepos = parsed["repos"];
+                }
+            } catch (...) {
+            }
+        }
+        const std::string repoKey = ToLower(repoPath);
+        json tabs = json::array();
+        json otherRepos = json::array();
+        for (const auto& entry : existingRepos) {
+            if (!entry.is_object()) continue;
+            if (ToLower(ActivityString(entry, "repoPath")) != repoKey) {
+                otherRepos.push_back(entry);
+                continue;
+            }
+            if (entry.contains("tabs") && entry["tabs"].is_array()) {
+                for (const auto& tab : entry["tabs"]) {
+                    if (tab.is_object() && ActivityString(tab, "tabId") != tabId) {
+                        tabs.push_back(tab);
+                    }
+                }
+            }
+        }
+        const long long now = ActivityNowMs();
+        tabs.insert(tabs.begin(),
+                    json{{"tabId", tabId}, {"updatedAt", now}, {"blocks", blocks}});
+        if (tabs.size() > 12) tabs.erase(tabs.begin() + 12, tabs.end());
+        json nextRepos = json::array();
+        nextRepos.push_back(json{{"repoPath", repoPath}, {"updatedAt", now}, {"tabs", tabs}});
+        for (const auto& entry : otherRepos) {
+            if (nextRepos.size() >= 40) break;
+            nextRepos.push_back(entry);
+        }
+        json stored{{"version", 1}, {"repos", nextRepos}};
+        if (!WriteFileAtomic(path, stored.dump(2))) {
+            throw std::runtime_error(
+                UiText("写入终端命令块缓存失败。", "Failed to write terminal command cache."));
+        }
+        return json{{"ok", true}, {"reposStored", nextRepos.size()}, {"blocksStored", blocks.size()}};
+    }
+    if (method == "terminal.evidence.sync") {
+        json inputPacks =
+            params.contains("packs") && params["packs"].is_array() ? params["packs"] : json::array();
+        json packs = json::array();
+        for (const auto& raw : inputPacks) {
+            if (!raw.is_object() || packs.size() >= 30) continue;
+            const std::string id = ClipActivityText(ActivityString(raw, "id"), 120);
+            const std::string path = ClipActivityText(ActivityString(raw, "path"), 1024);
+            std::string markdown = ActivityString(raw, "markdown");
+            if (id.empty() || path.empty() || markdown.empty()) continue;
+            if (markdown.size() > 65536) {
+                markdown.resize(65536);
+                TrimIncompleteUtf8Tail(markdown);
+                markdown += "\n… [truncated]";
+            }
+            const std::string source = ActivityString(raw, "source") == "failure" ? "failure" : "manual";
+            packs.push_back(json{
+                {"id", id},
+                {"path", path},
+                {"name", ClipActivityText(ActivityString(raw, "name"), 260)},
+                {"command", ClipActivityText(ActivityString(raw, "command"), 1000)},
+                {"exitCode", ActivityNullableNumber(raw, "exitCode")},
+                {"durationMs", ActivityNullableNumber(raw, "durationMs")},
+                {"status", ClipActivityText(ActivityString(raw, "status"), 16)},
+                {"branch", ClipActivityText(ActivityString(raw, "branch"), 200)},
+                {"repoPath", ClipActivityText(ActivityString(raw, "repoPath"), 1024)},
+                {"cwd", ClipActivityText(ActivityString(raw, "cwd"), 1024)},
+                {"shell", ClipActivityText(ActivityString(raw, "shell"), 200)},
+                {"capturedAt", ActivityNumber(raw, "capturedAt", 0)},
+                {"source", source},
+                {"blockId", ClipActivityText(ActivityString(raw, "blockId"), 120)},
+                {"tabId", ClipActivityText(ActivityString(raw, "tabId"), 120)},
+                {"markdown", markdown},
+            });
+        }
+        std::lock_guard<std::mutex> lock(g_terminalActivityMutex);
+        fs::path path = PathFromUtf8(g_dataDir) / L"evidence-packs.json";
+        if (!WriteFileAtomic(path, packs.dump(2))) {
+            throw std::runtime_error(
+                UiText("写入证物袋缓存失败。", "Failed to write evidence pack cache."));
+        }
+        return json{{"ok", true}, {"count", packs.size()}};
     }
 
     if (method == "config.get") {

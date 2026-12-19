@@ -104,4 +104,6 @@ export type RpcMethod =
   | 'system.diagnostics'
   | 'system.git'
   | 'system.info'
+  | 'terminal.blocks.sync'
+  | 'terminal.evidence.sync'
   | 'terminal.saveTextAttachment'

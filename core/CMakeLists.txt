@@ -10,6 +10,7 @@ add_executable(gitcore
     src/rpc_engine.cpp
     src/acp.cpp
     src/mcp_bridge.cpp
+    src/mcp_server.cpp
     src/config.cpp
     src/git.cpp
     src/platform.cpp

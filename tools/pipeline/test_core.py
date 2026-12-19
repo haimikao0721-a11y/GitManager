@@ -508,6 +508,65 @@ def main() -> int:
             "terminal.saveTextAttachment rejects empty content",
         )
 
+        blocks_sync = core.rpc(
+            "terminal.blocks.sync",
+            {
+                "repoPath": str(repo),
+                "tabId": "tab-sync-1",
+                "blocks": [
+                    {
+                        "id": "blk-1",
+                        "tabId": "tab-sync-1",
+                        "command": "pytest -q",
+                        "exitCode": 1,
+                        "status": "error",
+                        "promptLine": 1,
+                        "commandLine": 1,
+                        "outputStartLine": 2,
+                        "endLine": 9,
+                        "startedAt": 1700000000000,
+                        "finishedAt": 1700000002500,
+                        "durationMs": 2500,
+                    }
+                ],
+            },
+        )
+        blocks_cache = core.config.parent / "terminal-blocks.json"
+        check(
+            blocks_sync.get("ok") is True
+            and blocks_sync.get("blocksStored") == 1
+            and blocks_cache.exists()
+            and "pytest -q" in blocks_cache.read_text(encoding="utf-8"),
+            "terminal.blocks.sync caches command blocks beside config",
+        )
+        evidence_pack = {
+            "id": "ev-sync-1",
+            "path": str(core.config.parent / "attachments" / "evidence-sync.md"),
+            "name": "evidence-sync.md",
+            "command": "pytest -q",
+            "exitCode": 1,
+            "durationMs": 2500,
+            "status": "error",
+            "branch": "main",
+            "repoPath": str(repo),
+            "cwd": str(repo),
+            "shell": "pwsh.exe",
+            "capturedAt": 1700000003000,
+            "source": "failure",
+            "blockId": "blk-1",
+            "tabId": "tab-sync-1",
+            "markdown": "# Terminal Evidence Pack\n\n- Command: `pytest -q`\n",
+        }
+        evidence_sync = core.rpc("terminal.evidence.sync", {"packs": [evidence_pack]})
+        evidence_cache = core.config.parent / "evidence-packs.json"
+        check(
+            evidence_sync.get("ok") is True
+            and evidence_sync.get("count") == 1
+            and evidence_cache.exists()
+            and "ev-sync-1" in evidence_cache.read_text(encoding="utf-8"),
+            "terminal.evidence.sync caches evidence packs beside config",
+        )
+
         local_bg = work / "local-bg.png"
         local_bg_bytes = b"\x89PNG\r\n\x1a\nLOCAL_FILE_BG"
         local_bg.write_bytes(local_bg_bytes)
@@ -2046,6 +2105,323 @@ def main() -> int:
                     mcp_client.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     mcp_client.kill()
+
+            # Reverse MCP server (gitcore --mcp-server) over stdio: external
+            # agents/IDEs inspect repos, synced terminal activity and dispatch
+            # local ACP tasks via standard MCP JSON-RPC.
+            external_mcp = subprocess.Popen(
+                [str(args.core), "--mcp-server", "--config", str(core.config), "--repo", str(repo)],
+                cwd=str(Path(args.core).parent),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
+            ext_id = 0
+
+            def ext_request(method: str, params: dict | None = None) -> dict:
+                nonlocal ext_id
+                ext_id += 1
+                external_mcp.stdin.write(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": ext_id, "method": method, "params": params or {}}
+                    )
+                    + "\n"
+                )
+                external_mcp.stdin.flush()
+                line = external_mcp.stdout.readline()
+                if not line:
+                    raise RuntimeError(
+                        "external MCP server closed unexpectedly: "
+                        + (external_mcp.stderr.read() if external_mcp.stderr else "")
+                    )
+                return json.loads(line)
+
+            def ext_tool(name: str, arguments: dict) -> tuple[bool, str]:
+                response = ext_request("tools/call", {"name": name, "arguments": arguments})
+                if "error" in response:
+                    raise RuntimeError(f"MCP tool protocol error for {name}: {response['error']}")
+                result = response.get("result") or {}
+                content = result.get("content") or []
+                text = content[0].get("text", "") if content else ""
+                return bool(result.get("isError")), text
+
+            try:
+                ext_init = ext_request(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "external-ide-test", "version": "1"},
+                    },
+                )
+                ext_init_result = ext_init.get("result") or {}
+                check(
+                    ext_init_result.get("protocolVersion") == "2024-11-05"
+                    and (ext_init_result.get("serverInfo") or {}).get("name") == "gitmanager-core"
+                    and "tools" in (ext_init_result.get("capabilities") or {})
+                    and "resources" in (ext_init_result.get("capabilities") or {}),
+                    "external MCP server initializes with tools + resources capabilities",
+                )
+                external_mcp.stdin.write(
+                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+                )
+                external_mcp.stdin.flush()
+                check(
+                    (ext_request("ping", {}).get("result") == {}),
+                    "external MCP server answers ping",
+                )
+
+                ext_tools = {
+                    tool.get("name")
+                    for tool in (ext_request("tools/list", {}) or {}).get("result", {}).get("tools", [])
+                }
+                expected_ext_tools = {
+                    "repo_list",
+                    "repo_status",
+                    "repo_diff",
+                    "repo_history",
+                    "repo_branches",
+                    "repo_stashes",
+                    "repo_worktrees",
+                    "repo_commit_details",
+                    "repo_show",
+                    "repo_file",
+                    "terminal_recent_commands",
+                    "terminal_evidence",
+                    "agents_list",
+                    "agent_dispatch",
+                    "agent_wait",
+                    "agent_task_get",
+                    "agent_permission",
+                    "agent_cancel",
+                }
+                check(
+                    expected_ext_tools <= ext_tools,
+                    f"external MCP tools/list exposes repo, terminal and agent tools (missing: {sorted(expected_ext_tools - ext_tools)})",
+                )
+
+                ext_resources = (
+                    (ext_request("resources/list", {}) or {}).get("result", {}).get("resources", [])
+                )
+                ext_resource_uris = {item.get("uri") for item in ext_resources}
+                check(
+                    {
+                        "gitmgr://repos",
+                        "gitmgr://terminal/commands",
+                        "gitmgr://terminal/evidence",
+                        "gitmgr://repo/status",
+                        "gitmgr://repo/diff",
+                        "gitmgr://repo/history",
+                        "gitmgr://repo/branches",
+                        "gitmgr://terminal/evidence/ev-sync-1",
+                    }
+                    <= ext_resource_uris,
+                    f"external MCP resources/list exposes repo, terminal and evidence resources ({sorted(ext_resource_uris)})",
+                )
+                check(
+                    (ext_request("resources/templates/list", {}) or {}).get("result", {}).get("resourceTemplates")
+                    == [],
+                    "external MCP resources/templates/list returns empty templates",
+                )
+
+                repo_status_err, repo_status_text = ext_tool("repo_status", {})
+                repo_status_payload = json.loads(repo_status_text) if not repo_status_err else {}
+                check(
+                    not repo_status_err
+                    and repo_status_payload.get("repoPath") == str(repo)
+                    and isinstance(repo_status_payload.get("branch"), str)
+                    and "files" in repo_status_payload,
+                    "external MCP repo_status uses --repo default and returns status",
+                )
+                diff_err, diff_text = ext_tool("repo_diff", {"staged": True, "maxChars": 2000})
+                diff_payload = json.loads(diff_text) if not diff_err else {}
+                check(
+                    not diff_err
+                    and diff_payload.get("repoPath") == str(repo)
+                    and diff_payload.get("staged") is True
+                    and "diff" in diff_payload,
+                    "external MCP repo_diff returns configured diff payload",
+                )
+                hist_err, hist_text = ext_tool("repo_history", {"limit": 3, "filter": "current"})
+                hist_payload = json.loads(hist_text) if not hist_err else {}
+                check(
+                    not hist_err
+                    and 1 <= len(hist_payload.get("rows") or []) <= 3
+                    and hist_payload.get("limit") == 3,
+                    "external MCP repo_history respects limit",
+                )
+                branches_err, branches_text = ext_tool("repo_branches", {})
+                branches_payload = json.loads(branches_text) if not branches_err else {}
+                check(
+                    not branches_err and len(branches_payload.get("branches") or []) >= 1,
+                    "external MCP repo_branches returns branches",
+                )
+                file_err, file_text = ext_tool("repo_file", {"file": "README.md", "ref": "HEAD"})
+                file_payload = json.loads(file_text) if not file_err else {}
+                check(
+                    not file_err
+                    and isinstance(file_payload.get("content"), str)
+                    and len(file_payload.get("content") or "") > 0,
+                    "external MCP repo_file reads file content from HEAD",
+                )
+                details_err, details_text = ext_tool("repo_commit_details", {"hash": "HEAD"})
+                details_payload = json.loads(details_text) if not details_err else {}
+                check(
+                    not details_err
+                    and bool(details_payload.get("hash"))
+                    and isinstance(details_payload.get("files"), list),
+                    "external MCP repo_commit_details returns commit files",
+                )
+                list_err, list_text = ext_tool(
+                    "repo_list", {"roots": [str(repo.parent)], "includeStatus": True}
+                )
+                list_payload = json.loads(list_text) if not list_err else {}
+                check(
+                    not list_err
+                    and list_payload.get("count", 0) >= 1
+                    and any(item.get("path") == str(repo) for item in list_payload.get("repos") or []),
+                    "external MCP repo_list scans roots without saving config",
+                )
+
+                cmds_err, cmds_text = ext_tool("terminal_recent_commands", {})
+                cmds_payload = json.loads(cmds_text) if not cmds_err else {}
+                check(
+                    not cmds_err
+                    and cmds_payload.get("count", 0) >= 1
+                    and any(
+                        item.get("command") == "pytest -q" and item.get("exitCode") == 1
+                        for item in cmds_payload.get("commands") or []
+                    ),
+                    "external MCP terminal_recent_commands reads synced command blocks",
+                )
+                ev_err, ev_text = ext_tool("terminal_evidence", {})
+                ev_payload = json.loads(ev_text) if not ev_err else {}
+                ev_packs = ev_payload.get("packs") or []
+                check(
+                    not ev_err
+                    and ev_payload.get("count") == 1
+                    and ev_packs
+                    and "markdown" not in ev_packs[0],
+                    "external MCP terminal_evidence lists metadata without markdown by default",
+                )
+                ev_one_err, ev_one_text = ext_tool("terminal_evidence", {"evidenceId": "ev-sync-1"})
+                ev_one_payload = json.loads(ev_one_text) if not ev_one_err else {}
+                check(
+                    not ev_one_err
+                    and "# Terminal Evidence Pack"
+                    in ((ev_one_payload.get("packs") or [{}])[0].get("markdown") or ""),
+                    "external MCP terminal_evidence by id returns Markdown",
+                )
+
+                read_ev = ext_request(
+                    "resources/read", {"uri": "gitmgr://terminal/evidence/ev-sync-1"}
+                )
+                ev_contents = (read_ev.get("result") or {}).get("contents") or []
+                check(
+                    bool(ev_contents)
+                    and ev_contents[0].get("mimeType") == "text/markdown"
+                    and "# Terminal Evidence Pack" in (ev_contents[0].get("text") or ""),
+                    "external MCP evidence resource returns Markdown content",
+                )
+                read_status = ext_request("resources/read", {"uri": "gitmgr://repo/status"})
+                status_contents = (read_status.get("result") or {}).get("contents") or []
+                status_resource = (
+                    json.loads(status_contents[0].get("text", "{}")) if status_contents else {}
+                )
+                check(
+                    status_resource.get("repoPath") == str(repo)
+                    and isinstance(status_resource.get("branch"), str),
+                    "external MCP repo/status resource returns default repo status",
+                )
+                read_repos = ext_request("resources/read", {"uri": "gitmgr://repos"})
+                repos_contents = (read_repos.get("result") or {}).get("contents") or []
+                repos_resource = (
+                    json.loads(repos_contents[0].get("text", "{}")) if repos_contents else {}
+                )
+                check(
+                    isinstance(repos_resource.get("count"), int),
+                    "external MCP repos resource returns scan results",
+                )
+                missing_resource = ext_request("resources/read", {"uri": "gitmgr://nope"})
+                check(
+                    (missing_resource.get("error") or {}).get("code") == -32002,
+                    "external MCP unknown resource returns -32002",
+                )
+
+                agents_err, agents_text = ext_tool("agents_list", {})
+                agents_payload = json.loads(agents_text) if not agents_err else {}
+                check(
+                    not agents_err
+                    and any(
+                        agent.get("alias") == "mock" for agent in agents_payload.get("agents") or []
+                    ),
+                    "external MCP agents_list exposes enabled ACP aliases",
+                )
+                dispatch_err, dispatch_text = ext_tool(
+                    "agent_dispatch",
+                    {
+                        "alias": "mock",
+                        "prompt": "External MCP server integration test.",
+                        "wait": True,
+                        "timeoutMs": 30000,
+                    },
+                )
+                dispatch_payload = json.loads(dispatch_text) if not dispatch_err else {}
+                check(
+                    not dispatch_err
+                    and dispatch_payload.get("status") == "completed"
+                    and dispatch_payload.get("timedOut") is False
+                    and "first part"
+                    in ((dispatch_payload.get("task") or {}).get("outputText") or ""),
+                    f"external MCP agent_dispatch runs local ACP task and waits ({dispatch_payload})",
+                )
+                dispatched_id = dispatch_payload.get("taskId") or ""
+                task_get_err, task_get_text = ext_tool("agent_task_get", {"taskId": dispatched_id})
+                task_get_payload = json.loads(task_get_text) if not task_get_err else {}
+                check(
+                    not task_get_err
+                    and (task_get_payload.get("task") or {}).get("status") == "completed",
+                    "external MCP agent_task_get returns finished task snapshot",
+                )
+                wait_err, wait_text = ext_tool(
+                    "agent_wait", {"taskId": dispatched_id, "timeoutMs": 2000}
+                )
+                wait_payload = json.loads(wait_text) if not wait_err else {}
+                check(
+                    not wait_err
+                    and wait_payload.get("status") == "completed"
+                    and wait_payload.get("timedOut") is False,
+                    "external MCP agent_wait resolves completed task immediately",
+                )
+                bad_tool = ext_request("tools/call", {"name": "nope_tool", "arguments": {}})
+                check(
+                    (bad_tool.get("error") or {}).get("code") == -32602,
+                    "external MCP unknown tool returns -32602",
+                )
+                tool_error, tool_error_text = ext_tool(
+                    "repo_status", {"repoPath": str(work / "missing-repo")}
+                )
+                check(
+                    tool_error and bool(tool_error_text),
+                    "external MCP tool failures are returned as isError results",
+                )
+                bad_method = ext_request("nope/method", {})
+                check(
+                    (bad_method.get("error") or {}).get("code") == -32601,
+                    "external MCP unknown method returns -32601",
+                )
+            finally:
+                try:
+                    external_mcp.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    external_mcp.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    external_mcp.kill()
 
             audit_log = core.config.parent / "logs" / "agent-audit.log"
             audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""

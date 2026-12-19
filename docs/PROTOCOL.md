@@ -235,6 +235,15 @@ Content-Type: application/json
 
 Shell 只接受 `auto / pwsh / powershell / cmd`；每个仓库由前端限制终端数量（默认 4，可在设置调整）。
 
+### 终端活动同步（供外部 MCP 服务读取）
+
+| 方法 | 参数 | 说明 |
+| --- | --- | --- |
+| `terminal.blocks.sync` | `{repoPath, tabId, blocks:[…]}` | 把某标签页最近命令块合并写入数据目录 `terminal-blocks.json`（每标签页保留最近 20 条、每仓库 12 个标签页、最多 40 个仓库，最近更新的仓库排最前） |
+| `terminal.evidence.sync` | `{packs:[…]}` | 整体写入 `evidence-packs.json`（最多 30 个证物袋，Markdown 超 65536 字节按 UTF-8 边界截断） |
+
+两个方法均由前端即发即忘调用，失败不影响终端功能；`localStorage` 仍是前端权威数据源。读取方为 `gitcore --mcp-server`（详见 [MCP_SERVER.md](./MCP_SERVER.md)）。
+
 ## 应用辅助接口
 
 | 接口 | 说明 |

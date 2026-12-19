@@ -65,6 +65,12 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - 命令块证物袋：任意已完成命令块可一键打包为 Markdown 证物（命令、退出码、耗时、分支、目录、Shell 与输出尾部），保存到附件目录并加入待发送附件；`/evidence` 可列表、附加或复制，失败命令的「发给 Agent 排错」会自动附带证物。
 - 终端宏：`/macro rec <名称>` 录制命令块序列（`/macro stop` 保存），`/macro save <名称> [步数]` 从最近命令块快速生成；`/macro run <序号|名称>` 逐条回放并等待上一条完成，失败即停（`--keep-going` 可忽略失败继续），支持 `list / copy / del / cancel`。
 
+### 外部 MCP 服务
+
+- `gitcore --mcp-server [--config <config.json>] [--repo <仓库>]` 以标准 MCP over stdio 对外部 Agent / IDE 暴露能力：仓库状态、Diff、历史、分支、Stash、Worktree、提交详情、文件读取等只读工具（`repo_*`），同步自桌面端终端的最近命令块与证物袋（`terminal_*`），以及本地 ACP 任务派发、等待、查询、权限应答与取消（`agent_*`）。
+- 同时提供 `gitmgr://repos`、`gitmgr://terminal/commands`、`gitmgr://terminal/evidence[/<id>]` 与默认仓库的 `gitmgr://repo/status|diff|history|branches` 资源；默认协议版本 `2024-11-05`，支持协商至 `2025-06-18`。
+- 桌面端通过 `terminal.blocks.sync` / `terminal.evidence.sync` 把命令块与证物袋尽力同步到数据目录供 MCP 服务读取；详见 [MCP 服务文档](docs/MCP_SERVER.md)。
+
 ### 外观与动态背景
 
 - 深色、浅色、护眼三套基础主题，以及可保存的主题配色组合。
@@ -189,6 +195,7 @@ release/              发布 ZIP（不提交 Git）
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [本地协议](docs/PROTOCOL.md)
+- [MCP 服务（gitcore --mcp-server）](docs/MCP_SERVER.md)
 - [更新记录（中文）](CHANGELOG.md)
 - [Changelog (English)](CHANGELOG.en.md)
 

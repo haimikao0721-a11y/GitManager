@@ -35,6 +35,7 @@ import {
   type TerminalEvidencePack
 } from '@/lib/terminalEvidence'
 import { readTerminalScreenReaderMode, TERMINAL_A11Y_EVENT } from '@/lib/terminalA11y'
+import { syncTerminalBlocksToCore } from '@/lib/terminalActivitySync'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import '@xterm/xterm/css/xterm.css'
@@ -745,7 +746,9 @@ export function TerminalPane({
         passthroughRef.current ||
         term.buffer.active.type === 'alternate',
       onChange: (blocks) => {
-        if (!disposed) setTerminalBlocks(tab.id, blocks)
+        if (disposed) return
+        setTerminalBlocks(tab.id, blocks)
+        syncTerminalBlocksToCore(tab.repoPath, tab.id, blocks)
       },
       onBlockFinished: (block) => {
         if (!disposed) agentRuntime.handleBlockFinished(block)
