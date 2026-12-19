@@ -40,6 +40,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 - 统一 Agent 工作台：探测/安装/登录 ACP 扩展，任务看板、模型与思考等级、用量/模型统计、历史记录和方案串行编排。
 - Agent 评审团：终端 `/review [@别名…] [--staged|--unstaged]` 或工作区「评审团」按钮，让最多 3 个已启用 ACP 并行只读评审当前 diff；结果解析为结构化 findings、跨评审去重并投票，点击 `文件:行` 直接跳到对应 DiffView；`/review open|list|cancel` 管理历史与运行中的评审。
+- 红蓝对抗：终端 `/redteam [@红队…] [vs @蓝队] [--staged|--unstaged]` 或评审面板「红蓝对抗」按钮，红队针对当前 diff 设计具体攻击测试/边界输入，蓝队逐条判定成立/误报/存疑并给出修复建议；系统按未解决的严重/重要攻击给出合并门禁（通过 / 有条件通过 / 拦截），支持点击 `文件:行` 跳转 Diff 与 `/redteam open|list|cancel` 管理历史。
 - 终端行首 `@别名` 直接派发 ACP 任务，支持流式输出、Markdown、工具步骤、权限请求、思考链和任务后追问。
 - `/session` 管理当前仓库会话，支持切换、跨 ACP 交接、新建和清理；`/fusion [lite|standard|heavy]` 自动协调 brain / worker。
 - 工作区 `Ctrl+J` 就地指挥浮层，可携带当前 commit 直接派发任务。

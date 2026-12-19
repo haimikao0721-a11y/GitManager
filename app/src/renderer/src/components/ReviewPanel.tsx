@@ -9,12 +9,14 @@ import {
   Loader2,
   Play,
   Scale,
+  Swords,
   Trash2,
   XCircle
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { Button, Dialog, EmptyState, Select } from '@/components/ui'
+import { RedTeamView } from '@/components/RedTeamView'
 import {
   normalizeReviewFilePath,
   reviewSeverityCounts,
@@ -94,9 +96,13 @@ function AgentStatusIcon({ status }: { status: ReviewAgentRun['status'] }) {
   return <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--faint)]" />
 }
 
+function isJumpableFile(file: string): boolean {
+  const normalized = normalizeReviewFilePath(file)
+  return Boolean(normalized) && !normalized.startsWith('(') && !/unknown/i.test(normalized)
+}
+
 function isJumpableFinding(finding: ReviewFinding): boolean {
-  const file = normalizeReviewFilePath(finding.file)
-  return Boolean(file) && !file.startsWith('(') && !/unknown/i.test(file)
+  return isJumpableFile(finding.file)
 }
 
 function FindingCard({
@@ -191,11 +197,13 @@ export function ReviewPanel() {
   const setActiveReviewSession = useAppStore((state) => state.setActiveReviewSession)
   const removeReviewSession = useAppStore((state) => state.removeReviewSession)
   const startReviewRun = useAppStore((state) => state.startReviewRun)
+  const startRedTeamRun = useAppStore((state) => state.startRedTeamRun)
   const cancelReviewRun = useAppStore((state) => state.cancelReviewRun)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
   const repos = useAppStore((state) => state.repos)
   const toast = useAppStore((state) => state.toast)
   const [starting, setStarting] = useState(false)
+  const [startingRed, setStartingRed] = useState(false)
   const [nowTick, setNowTick] = useState(() => Date.now())
 
   const session = useMemo(
@@ -234,10 +242,32 @@ export function ReviewPanel() {
       })
   }
 
-  const jumpToFinding = async (finding: ReviewFinding) => {
-    if (!session || !isJumpableFinding(finding)) return
+  const startNewRedTeam = () => {
+    if (startingRed || anyRunning) return
+    if (!selectedRepoPath) {
+      toast('error', t('reviewNoRepo'))
+      return
+    }
+    setStartingRed(true)
+    const repo = repos.find((item) => item.path === selectedRepoPath)
+    void startRedTeamRun({
+      repoPath: selectedRepoPath,
+      branch: repo?.branch,
+      scope: 'all',
+      language
+    })
+      .catch((error) => {
+        toast('error', t('redTeamStartFailed'), error instanceof Error ? error.message : String(error))
+      })
+      .finally(() => {
+        setStartingRed(false)
+      })
+  }
+
+  const jumpToLocation = async (rawFile: string, line: number | null) => {
+    if (!session || !isJumpableFile(rawFile)) return
     const state = useAppStore.getState()
-    const file = normalizeReviewFilePath(finding.file)
+    const file = normalizeReviewFilePath(rawFile)
     let mode: 'staged' | 'unstaged' = session.scope === 'staged' ? 'staged' : 'unstaged'
     if (session.scope === 'all') {
       const currentStatus = state.selectedRepoPath === session.repoPath ? state.status : null
@@ -259,7 +289,7 @@ export function ReviewPanel() {
     latest.requestReviewDiffJump({
       repoPath: session.repoPath,
       file,
-      line: finding.line,
+      line,
       mode
     })
     latest.setReviewPanelOpen(false)
@@ -288,12 +318,22 @@ export function ReviewPanel() {
           <Button
             size="sm"
             variant="secondary"
-            disabled={anyRunning || starting || !selectedRepoPath}
+            disabled={anyRunning || starting || startingRed || !selectedRepoPath}
             loading={starting && !anyRunning}
             onClick={startNewReview}
           >
             <Scale className="h-3.5 w-3.5" />
             {anyRunning || starting ? t('reviewRunningShort') : t('reviewNewBtn')}
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={anyRunning || starting || startingRed || !selectedRepoPath}
+            loading={startingRed && !anyRunning}
+            onClick={startNewRedTeam}
+          >
+            <Swords className="h-3.5 w-3.5" />
+            {t('redTeamNewBtn')}
           </Button>
           {session && running ? (
             <Button size="sm" variant="ghost" onClick={() => cancelReviewRun(session.id)}>
@@ -317,6 +357,9 @@ export function ReviewPanel() {
               {sessions.map((item, index) => (
                 <option key={item.id} value={item.id}>
                   {index === 0 ? `${t('reviewLatestTag')} · ` : ''}
+                  {item.kind === 'redteam'
+                    ? `[${t('reviewKindRedTeamShort')}] `
+                    : `[${t('reviewKindReviewShort')}] `}
                   {formatReviewTime(item.createdAt)} · {item.repoName} ·{' '}
                   {t(scopeLabelKey(item.scope))} · {t(sessionStatusKey(item.status))}
                 </option>
@@ -374,15 +417,24 @@ export function ReviewPanel() {
                 <span>· {t(scopeLabelKey(session.scope))}</span>
                 <span>· {formatReviewTime(session.createdAt)}</span>
                 {elapsedMs > 0 ? <span>· {formatDurationMs(elapsedMs)}</span> : null}
-                <span className="ml-auto tabular-nums">
-                  {t('reviewJudgeSummary', {
-                    completed: String(completedAgents),
-                    total: String(session.agents.length),
-                    count: String(counts?.total ?? 0)
-                  })}
-                </span>
+                {session.kind === 'redteam' && session.redTeam ? (
+                  <span className="ml-auto tabular-nums">
+                    {t('redTeamMetaSummary', {
+                      attacks: String(session.redTeam.attacks.length),
+                      blue: `@${session.redTeam.blue.alias}`
+                    })}
+                  </span>
+                ) : (
+                  <span className="ml-auto tabular-nums">
+                    {t('reviewJudgeSummary', {
+                      completed: String(completedAgents),
+                      total: String(session.agents.length),
+                      count: String(counts?.total ?? 0)
+                    })}
+                  </span>
+                )}
               </div>
-              {counts && counts.total > 0 ? (
+              {counts && session.kind !== 'redteam' && counts.total > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   {(['critical', 'major', 'minor', 'nit'] as ReviewSeverity[])
                     .filter((severity) => counts[severity] > 0)
@@ -407,6 +459,13 @@ export function ReviewPanel() {
               ) : null}
             </div>
 
+            {session.kind === 'redteam' && session.redTeam ? (
+              <RedTeamView
+                session={session}
+                onJump={(file, line) => void jumpToLocation(file, line)}
+              />
+            ) : (
+              <>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
               {session.agents.map((agent) => (
                 <details
@@ -501,11 +560,13 @@ export function ReviewPanel() {
                     key={finding.id}
                     finding={finding}
                     session={session}
-                    onJump={(target) => void jumpToFinding(target)}
+                    onJump={(target) => void jumpToLocation(target.file, target.line)}
                   />
                 ))}
               </div>
             ) : null}
+              </>
+            )}
           </>
         )}
 

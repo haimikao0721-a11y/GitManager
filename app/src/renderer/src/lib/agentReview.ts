@@ -1,4 +1,5 @@
 import type { DiffResult, Language, RepoStatus } from '@/types/api'
+import type { RedTeamState } from '@/lib/redTeam'
 
 export const MAX_REVIEW_DIFF_CHARS = 16000
 export const MAX_REVIEW_RAW_OUTPUT_CHARS = 6000
@@ -41,8 +42,11 @@ export interface ReviewAgentRun {
   durationMs: number
 }
 
+export type ReviewSessionKind = 'review' | 'redteam'
+
 export interface ReviewSession {
   id: string
+  kind?: ReviewSessionKind
   repoPath: string
   repoName: string
   branch: string
@@ -55,6 +59,7 @@ export interface ReviewSession {
   diffTruncated: boolean
   changedFiles: string[]
   diffChars: number
+  redTeam?: RedTeamState
 }
 
 export interface ReviewContext {
@@ -367,6 +372,9 @@ export function reviewSeverityCounts(findings: ReviewFinding[]): Record<ReviewSe
   for (const finding of findings) counts[finding.severity] += 1
   return counts
 }
+
+export const reviewTitleKey = titleKey
+export const reviewTitleSimilarity = diceSimilarity
 
 export function extractFilesFromDiff(diff: string): string[] {
   const files: string[] = []

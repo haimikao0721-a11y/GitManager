@@ -48,6 +48,7 @@ import {
   type ReviewScope,
   type ReviewSession
 } from '@/lib/agentReview'
+import { computeMergeGate, type BlueVerdict } from '@/lib/redTeam'
 import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
 import {
   clearEvidencePacks,
@@ -2231,6 +2232,261 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   }
 
+  const handleRedTeamCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const allSessions = (state.reviewSessions ?? []) as ReviewSession[]
+    const duels = allSessions.filter((session) => session.kind === 'redteam')
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('redTeamPanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('redTeamTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+    const verdictLabel = (verdict: BlueVerdict) =>
+      t(
+        verdict === 'valid'
+          ? 'redTeamVerdictValid'
+          : verdict === 'false_positive'
+            ? 'redTeamVerdictFalsePositive'
+            : 'redTeamVerdictUncertain'
+      )
+    const gateLabelKey = (gate: 'passed' | 'conditional' | 'blocked') =>
+      gate === 'passed'
+        ? ('redTeamGatePassed' as const)
+        : gate === 'conditional'
+          ? ('redTeamGateConditional' as const)
+          : ('redTeamGateBlocked' as const)
+
+    if (first === 'help' || first === '?') {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'list' || first === 'history' || first === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('redTeamHistoryTitle', {
+          count: String(duels.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (duels.length === 0) {
+        writeLocal(`\x1b[2m${t('redTeamHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        duels.slice(0, 8).forEach((session, index) => {
+          const red = session.redTeam
+          const summary = red
+            ? computeMergeGate(red.attacks, red.responses)
+            : null
+          const gateText =
+            session.status === 'completed' && summary
+              ? ` · ${t(gateLabelKey(summary.gate))}`
+              : ''
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(reviewScopeKeyFor(session.scope))} · ${t(
+              reviewStatusKeyFor(session.status)
+            )} · ${t('redTeamAttackCountShort', {
+              count: String(red?.attacks.length ?? 0)
+            })}${gateText}\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('redTeamTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'open') {
+      if (duels.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('reviewNoSessions')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: ReviewSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) {
+        target = duels[Number(targetArg) - 1]
+      } else if (targetArg) {
+        target = duels.find((session) =>
+          session.id.toLowerCase().startsWith(targetArg.toLowerCase())
+        )
+      } else {
+        target = duels.find((session) => session.id === state.activeReviewId) ?? duels[0]
+      }
+      if (!target) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('reviewSessionNotFound', {
+            target: targetArg ?? ''
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      state.openReviewPanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'cancel' || first === 'stop') {
+      const runningSession = allSessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('reviewNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelReviewRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('redTeamCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let scope: ReviewScope = 'all'
+    const redAliases: string[] = []
+    const blueAliases: string[] = []
+    let sawVs = false
+    for (const raw of tokens) {
+      const token = raw.toLowerCase()
+      if (token === '--staged' || token === 'staged') scope = 'staged'
+      else if (token === '--unstaged' || token === 'unstaged') scope = 'unstaged'
+      else if (token === '--all' || token === 'all') scope = 'all'
+      else if (token === 'vs' || token === 'versus') sawVs = true
+      else if (raw.startsWith('@') && raw.length > 1) {
+        if (sawVs) blueAliases.push(raw.slice(1))
+        else redAliases.push(raw.slice(1))
+      } else {
+        writeLocal(`\r\n\x1b[33m[${t('redTeamUnknownArg', { arg: raw })}]\x1b[0m\r\n`)
+        printUsage()
+        restoreTerminalPrompt()
+        return
+      }
+    }
+    const failParse = (messageKey: 'redTeamNeedRedBeforeVs' | 'redTeamNeedBlueAfterVs' | 'redTeamOneBlueOnly') => {
+      writeLocal(`\r\n\x1b[33m[${t(messageKey)}]\x1b[0m\r\n`)
+      printUsage()
+      restoreTerminalPrompt()
+    }
+    if (blueAliases.length > 1) {
+      failParse('redTeamOneBlueOnly')
+      return
+    }
+    if (sawVs && redAliases.length === 0) {
+      failParse('redTeamNeedRedBeforeVs')
+      return
+    }
+    if (sawVs && blueAliases.length === 0) {
+      failParse('redTeamNeedBlueAfterVs')
+      return
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startRedTeamRun({
+        repoPath,
+        branch: repo?.branch,
+        scope,
+        redAliases: redAliases.length > 0 ? redAliases : undefined,
+        blueAlias: blueAliases[0]
+      })
+      if (isDisposed()) return
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const red = session.redTeam
+      if (!red) return
+      const summary = computeMergeGate(red.attacks, red.responses)
+      const gateColor = summary.gate === 'passed' ? 32 : summary.gate === 'conditional' ? 33 : 31
+      writeLocal(
+        `\r\n\x1b[36m⚔ ${t('redTeamTerminalDoneHeader', {
+          repo: session.repoName,
+          scope: t(reviewScopeKeyFor(session.scope)),
+          blue: `@${red.blue.alias}`
+        })}\x1b[0m\r\n`
+      )
+      writeLocal(
+        `  \x1b[${gateColor}m${t(gateLabelKey(summary.gate))}\x1b[0m · ${t('redTeamGateStats', {
+          attacks: String(summary.attacksTotal),
+          unresolved: String(summary.unresolvedTotal),
+          dismissed: String(summary.dismissedTotal),
+          unanswered: String(summary.unansweredTotal)
+        })}\r\n`
+      )
+      red.attacks.slice(0, 8).forEach((attack) => {
+        const color =
+          attack.severity === 'critical'
+            ? 31
+            : attack.severity === 'major'
+              ? 33
+              : attack.severity === 'minor'
+                ? 36
+                : 2
+        const severityLabel = t(
+          attack.severity === 'critical'
+            ? 'reviewSeverityCritical'
+            : attack.severity === 'major'
+              ? 'reviewSeverityMajor'
+              : attack.severity === 'minor'
+                ? 'reviewSeverityMinor'
+                : 'reviewSeverityNit'
+        )
+        const response = red.responses[attack.id]
+        const verdictText = response
+          ? verdictLabel(response.verdict)
+          : t('redTeamVerdictWaiting')
+        writeLocal(
+          `  \x1b[${color}m[${severityLabel}]\x1b[0m ${sanitizeTerminalText(attack.file)}${
+            attack.line ? `:${attack.line}` : ''
+          }  ${sanitizeTerminalText(attack.title)} \x1b[2m· ${t(
+            'redTeamBlueLabel'
+          )}: ${verdictText}\x1b[0m\r\n`
+        )
+      })
+      if (red.attacks.length > 8) {
+        writeLocal(`\x1b[2m  … +${red.attacks.length - 8}\x1b[0m\r\n`)
+      }
+      const failedAgents = [
+        ...session.agents
+          .filter(
+            (agent) =>
+              agent.status === 'failed' ||
+              agent.status === 'cancelled' ||
+              (agent.status === 'completed' && Boolean(agent.error))
+          )
+          .map((agent) => ({ alias: agent.alias, error: agent.error || agent.status })),
+        ...(red.blue.status === 'failed' ||
+        red.blue.status === 'cancelled' ||
+        (red.blue.status === 'completed' && Boolean(red.blue.error))
+          ? [{ alias: red.blue.alias, error: red.blue.error || red.blue.status }]
+          : [])
+      ]
+      failedAgents.forEach((agent) => {
+        writeLocal(`\x1b[33m  @${agent.alias}: ${sanitizeTerminalText(agent.error)}\x1b[0m\r\n`)
+      })
+      writeLocal(`\x1b[2m${t('redTeamTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
   const agentCommands = createTerminalAgentCommands({
     t,
     writeLocal,
@@ -2274,6 +2530,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleMacroCommand,
     handleEvidenceCommand,
     handleReviewCommand,
+    handleRedTeamCommand,
     printTerminalDocs,
     printPendingAttachments,
     writeThought: (task) => writeTerminalThought(task, writeLocal),

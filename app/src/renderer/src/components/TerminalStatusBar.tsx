@@ -61,6 +61,7 @@ const QUICK_COMMANDS = [
   '/macro',
   '/evidence',
   '/review',
+  '/redteam',
   '/exit'
 ] as const
 
