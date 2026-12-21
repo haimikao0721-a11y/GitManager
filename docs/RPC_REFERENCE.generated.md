@@ -542,3 +542,20 @@
 ### `system.info`
 
 - 无显式参数
+
+## terminal
+
+### `terminal.blocks.sync`
+
+- `blocks`: `unknown`
+- `repoPath`: `string`
+- `tabId`: `string`
+
+### `terminal.evidence.sync`
+
+- `packs`: `unknown`
+
+### `terminal.saveTextAttachment`
+
+- `content`: `string`
+- `name`: `string`

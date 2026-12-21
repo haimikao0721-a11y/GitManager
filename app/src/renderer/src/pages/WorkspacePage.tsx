@@ -16,6 +16,7 @@ import {
   Download,
   FileDiff,
   FileText,
+  Flag,
   FolderOpen,
   GitBranch,
   GitBranchPlus,
@@ -29,6 +30,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Scale,
   Sparkles,
   Terminal,
   Trash2,
@@ -61,6 +63,7 @@ import { HistoryView } from '@/components/HistoryView'
 import { BranchGroup, BranchNodesPanel } from '@/components/WorkspaceBranchPanels'
 import { FileRow } from '@/components/WorkspaceFileRow'
 import { RepoBar } from '@/components/RepoBar'
+import { normalizeReviewFilePath } from '@/lib/agentReview'
 import { SideInspectorPanel } from '@/components/SideInspectorPanel'
 import { cn, copyText, isImeComposing, parseDecorations, shortPath } from '@/lib/utils'
 import {
@@ -155,6 +158,10 @@ export function WorkspacePage() {
   const lockIssue = useAppStore((state) => state.lockIssue)
   const clearLockAndRetry = useAppStore((state) => state.clearLockAndRetry)
   const dismissLock = useAppStore((state) => state.dismissLock)
+  const openReviewPanel = useAppStore((state) => state.openReviewPanel)
+  const openRacePanel = useAppStore((state) => state.openRacePanel)
+  const pendingReviewDiffJump = useAppStore((state) => state.pendingReviewDiffJump)
+  const clearPendingReviewDiffJump = useAppStore((state) => state.clearPendingReviewDiffJump)
 
   const repo = repos.find((item) => item.path === selectedRepoPath)
   const accounts = config?.accounts ?? []
@@ -184,6 +191,29 @@ export function WorkspacePage() {
     file: StatusFile
     mode: 'unstaged' | 'staged'
   } | null>(null)
+
+  useEffect(() => {
+    if (!pendingReviewDiffJump) return
+    if (selectedRepoPath !== pendingReviewDiffJump.repoPath) return
+    const target = normalizeReviewFilePath(pendingReviewDiffJump.file).toLowerCase()
+    const matched = (status?.files ?? []).find(
+      (file) => normalizeReviewFilePath(file.path).toLowerCase() === target
+    )
+    const mode = pendingReviewDiffJump.mode
+    const file: StatusFile = matched ?? {
+      xy: mode === 'staged' ? 'M ' : ' M',
+      path: pendingReviewDiffJump.file,
+      displayPath: pendingReviewDiffJump.file,
+      label: '',
+      staged: mode === 'staged',
+      unstaged: mode !== 'staged',
+      untracked: false,
+      conflicted: false
+    }
+    setDiffTarget({ file, mode })
+    clearPendingReviewDiffJump(pendingReviewDiffJump.nonce)
+  }, [pendingReviewDiffJump, selectedRepoPath, status, clearPendingReviewDiffJump])
+
   const [stashDiff, setStashDiff] = useState<number | null>(null)
   const [conflictDialog, setConflictDialog] = useState(false)
   const [conflictInitialFile, setConflictInitialFile] = useState('')
@@ -997,6 +1027,16 @@ export function WorkspacePage() {
           >
             <GitFork className="h-3.5 w-3.5" /> {t('quickNewWtBtn')}
           </Button>
+          <Tooltip content={t('reviewPanelOpenTooltip')}>
+            <Button variant="secondary" size="sm" onClick={() => openReviewPanel()}>
+              <Scale className="h-3.5 w-3.5" /> {t('reviewJudgeBtn')}
+            </Button>
+          </Tooltip>
+          <Tooltip content={t('racePanelOpenTooltip')}>
+            <Button variant="secondary" size="sm" onClick={() => openRacePanel()}>
+              <Flag className="h-3.5 w-3.5" /> {t('raceJudgeBtn')}
+            </Button>
+          </Tooltip>
           {activeQuickMode === 'fast' && files.length > 0 && conflicted.length === 0 ? (
             <Button
               variant="primary"

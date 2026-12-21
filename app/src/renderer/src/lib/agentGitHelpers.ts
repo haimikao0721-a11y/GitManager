@@ -1,5 +1,6 @@
 import { subscribeAgentTaskEvents } from '@/lib/api'
 import type {
+  AgentAutonomy,
   AgentExtension,
   AgentTask,
   AgentTaskChangedFile,
@@ -67,6 +68,8 @@ export interface OneShotAcpTaskOptions {
   configValues?: Record<string, string>
   timeoutMs?: number
   signal?: AbortSignal
+  autoApprove?: boolean
+  autonomy?: AgentAutonomy
   onTaskStarted?: (taskId: string) => void
   onUpdate?: (task: AgentTask) => void
 }
@@ -85,6 +88,8 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
     configValues = {},
     timeoutMs = ONE_SHOT_DEFAULT_TIMEOUT_MS,
     signal,
+    autoApprove = false,
+    autonomy = 'collaborate',
     onTaskStarted,
     onUpdate
   } = options
@@ -105,8 +110,8 @@ export async function runOneShotAcpTask(options: OneShotAcpTaskOptions): Promise
     displayPrompt,
     parentId: '',
     threadId: '',
-    autoApprove: false,
-    autonomy: 'collaborate'
+    autoApprove,
+    autonomy
   })
 
   let latestTask = started.task

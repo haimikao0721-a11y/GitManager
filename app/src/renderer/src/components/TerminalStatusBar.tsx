@@ -8,8 +8,11 @@ import {
   GitBranch,
   Loader2,
   LocateFixed,
+  Package,
+  Paperclip,
   Sparkles,
   Terminal as TerminalIcon,
+  Trash2,
   XCircle
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
@@ -21,6 +24,14 @@ import {
   type TerminalBlockActionDetail,
   type TerminalCommandBlock
 } from '@/lib/terminalBlocks'
+import {
+  loadEvidencePacks,
+  removeEvidencePack,
+  TERMINAL_EVIDENCE_ACTION_EVENT,
+  TERMINAL_EVIDENCE_EVENT,
+  type TerminalEvidenceActionDetail,
+  type TerminalEvidencePack
+} from '@/lib/terminalEvidence'
 import {
   computeTaskMetrics,
   formatAgentTag,
@@ -47,8 +58,20 @@ const QUICK_COMMANDS = [
   '/pause',
   '/resume',
   '/rollback',
+  '/macro',
+  '/evidence',
+  '/review',
+  '/redteam',
+  '/race',
   '/exit'
 ] as const
+
+function formatPackTime(timestamp: number): string {
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return '--:--'
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 function formatDurationShort(ms: number): string {
   if (!ms || ms < 0) return '0s'
@@ -112,8 +135,13 @@ export function TerminalStatusBar({
   )
   const [blocksOpen, setBlocksOpen] = useState(false)
   const [commandsOpen, setCommandsOpen] = useState(false)
+  const [evidenceOpen, setEvidenceOpen] = useState(false)
+  const [evidencePacks, setEvidencePacks] = useState<TerminalEvidencePack[]>(() =>
+    loadEvidencePacks()
+  )
   const blocksPopoverRef = useRef<HTMLDivElement>(null)
   const commandsPopoverRef = useRef<HTMLDivElement>(null)
+  const evidencePopoverRef = useRef<HTMLDivElement>(null)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const agentCoordinator = useAppStore((state) => state.agentCoordinator)
   const agentFusionHistory = useAppStore((state) => state.agentFusionHistory)
@@ -253,12 +281,18 @@ export function TerminalStatusBar({
   }, [running])
 
   useEffect(() => {
+    const sync = () => setEvidencePacks(loadEvidencePacks())
+    window.addEventListener(TERMINAL_EVIDENCE_EVENT, sync)
+    return () => window.removeEventListener(TERMINAL_EVIDENCE_EVENT, sync)
+  }, [])
+
+  useEffect(() => {
     setBlocksOpen(false)
     setCommandsOpen(false)
   }, [activeTabId])
 
   useEffect(() => {
-    if (!blocksOpen && !commandsOpen) return
+    if (!blocksOpen && !commandsOpen && !evidenceOpen) return
     const onPointerDown = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) return
       if (blocksOpen && blocksPopoverRef.current && !blocksPopoverRef.current.contains(event.target)) {
@@ -271,11 +305,19 @@ export function TerminalStatusBar({
       ) {
         setCommandsOpen(false)
       }
+      if (
+        evidenceOpen &&
+        evidencePopoverRef.current &&
+        !evidencePopoverRef.current.contains(event.target)
+      ) {
+        setEvidenceOpen(false)
+      }
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setBlocksOpen(false)
         setCommandsOpen(false)
+        setEvidenceOpen(false)
       }
     }
     window.addEventListener('mousedown', onPointerDown)
@@ -284,7 +326,7 @@ export function TerminalStatusBar({
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [blocksOpen, commandsOpen])
+  }, [blocksOpen, commandsOpen, evidenceOpen])
 
   const latestBlock = blocks.length > 0 ? blocks[blocks.length - 1] : null
   const recentBlocks = useMemo(() => blocks.slice().reverse(), [blocks])
@@ -302,6 +344,18 @@ export function TerminalStatusBar({
     if (action === 'scroll' || action === 'ask-agent') {
       setBlocksOpen(false)
     }
+  }
+
+  const dispatchEvidenceAction = (
+    packId: string,
+    action: TerminalEvidenceActionDetail['action']
+  ) => {
+    if (!activeTabId) return
+    window.dispatchEvent(
+      new CustomEvent<TerminalEvidenceActionDetail>(TERMINAL_EVIDENCE_ACTION_EVENT, {
+        detail: { tabId: activeTabId, packId, action }
+      })
+    )
   }
 
   const metrics = computeTaskMetrics(task, modelInfo.modelLabel, Date.now())
@@ -565,8 +619,172 @@ export function TerminalStatusBar({
           ) : null}
         </div>
 
-        {/* Right: Command Blocks + Compact Quick-Commands Popover */}
+        {/* Right: Evidence Packs + Command Blocks + Compact Quick-Commands Popover */}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {evidencePacks.length > 0 ? (
+            <div ref={evidencePopoverRef} className="relative flex shrink-0 items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setBlocksOpen(false)
+                  setCommandsOpen(false)
+                  setEvidenceOpen((open) => !open)
+                }}
+                className={cn(
+                  'focus-ring inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  pillHoverClass
+                )}
+                style={{
+                  borderColor: evidenceOpen ? 'var(--accent-border)' : hairlineBorder,
+                  backgroundColor: evidenceOpen ? 'var(--accent-soft)' : pillBg,
+                  color: evidenceOpen ? 'var(--accent)' : primaryText
+                }}
+                title={t('terminalEvidenceToggleTooltip')}
+              >
+                <Package className="h-3 w-3 shrink-0 opacity-80" />
+                <span>{t('terminalEvidenceTitle')}</span>
+                <span
+                  className="rounded px-1 text-[10px] tabular-nums"
+                  style={{ backgroundColor: pillBg }}
+                >
+                  {evidencePacks.length}
+                </span>
+                <ChevronUp
+                  className={cn(
+                    'h-3 w-3 shrink-0 transition-transform',
+                    evidenceOpen && 'rotate-180'
+                  )}
+                />
+              </button>
+
+              {evidenceOpen ? (
+                <div
+                  className="absolute bottom-full right-0 z-50 mb-2 w-[430px] max-w-[90vw] overflow-hidden rounded-lg border shadow-2xl backdrop-blur-xl"
+                  style={{
+                    backgroundColor: popoverBg,
+                    borderColor: hairlineBorder,
+                    color: primaryText
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-2"
+                    style={{ borderColor: hairlineBorder }}
+                  >
+                    <span className="text-xs font-semibold">
+                      {t('terminalEvidenceTitle')} ({evidencePacks.length})
+                    </span>
+                    <span className="code-font text-[10px]" style={{ color: subtleText }}>
+                      .md · /evidence
+                    </span>
+                  </div>
+                  <div
+                    className="max-h-[260px] divide-y overflow-y-auto"
+                    style={{ borderColor: hairlineBorder }}
+                  >
+                    {evidencePacks.slice(0, 12).map((pack) => {
+                      const failed = pack.exitCode !== null && pack.exitCode !== 0
+                      return (
+                        <div
+                          key={pack.id}
+                          className={cn(
+                            'flex items-center gap-2 px-3 py-2 transition-colors',
+                            isDarkSurface ? 'hover:bg-white/5' : 'hover:bg-black/5'
+                          )}
+                          style={{ borderColor: hairlineBorder }}
+                        >
+                          <Package
+                            className={cn(
+                              'h-3.5 w-3.5 shrink-0',
+                              failed ? 'text-rose-400' : 'text-emerald-400'
+                            )}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="code-font truncate text-[11px] font-medium"
+                              style={{ color: primaryText }}
+                              title={pack.command}
+                            >
+                              {pack.command || t('terminalBlocksUnnamedCommand')}
+                            </div>
+                            <div
+                              className="mt-0.5 flex items-center gap-1.5 truncate text-[10px] tabular-nums"
+                              style={{ color: subtleText }}
+                            >
+                              <span className="shrink-0">{formatPackTime(pack.capturedAt)}</span>
+                              <span className="shrink-0">·</span>
+                              <span className="shrink-0">
+                                {pack.exitCode === null
+                                  ? t('terminalEvidenceExitUnknown')
+                                  : t('terminalBlocksExitCode', { code: pack.exitCode })}
+                              </span>
+                              {pack.branch ? (
+                                <>
+                                  <span className="shrink-0">·</span>
+                                  <span className="truncate">{pack.branch}</span>
+                                </>
+                              ) : null}
+                              <span className="shrink-0">·</span>
+                              <span className="truncate" title={pack.path}>
+                                {pack.name}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => dispatchEvidenceAction(pack.id, 'stage')}
+                              className={cn(
+                                'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                pillHoverClass
+                              )}
+                              style={{ color: secondaryText }}
+                              title={t('terminalEvidenceStage')}
+                              aria-label={t('terminalEvidenceStage')}
+                            >
+                              <Paperclip className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => dispatchEvidenceAction(pack.id, 'copy')}
+                              className={cn(
+                                'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                pillHoverClass
+                              )}
+                              style={{ color: secondaryText }}
+                              title={t('terminalEvidenceCopy')}
+                              aria-label={t('terminalEvidenceCopy')}
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeEvidencePack(pack.id)}
+                              className={cn(
+                                'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                pillHoverClass
+                              )}
+                              style={{ color: secondaryText }}
+                              title={t('terminalEvidenceRemove')}
+                              aria-label={t('terminalEvidenceRemove')}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div
+                    className="border-t px-3 py-1.5 text-[10px] leading-4"
+                    style={{ borderColor: hairlineBorder, color: subtleText }}
+                  >
+                    {t('terminalEvidenceFooter')}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {latestBlock ? (
             <div ref={blocksPopoverRef} className="relative flex shrink-0 items-center gap-1.5">
               <button
@@ -637,6 +855,26 @@ export function TerminalStatusBar({
                 >
                   <Sparkles className="h-3 w-3 shrink-0" />
                   {t('terminalBlocksAskAgent')}
+                </button>
+              ) : null}
+
+              {latestBlock.finishedAt !== null ? (
+                <button
+                  type="button"
+                  onClick={() => dispatchBlockAction(latestBlock.id, 'pack')}
+                  className={cn(
+                    'focus-ring inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border transition-colors',
+                    pillHoverClass
+                  )}
+                  style={{
+                    borderColor: hairlineBorder,
+                    backgroundColor: pillBg,
+                    color: secondaryText
+                  }}
+                  title={t('terminalBlocksPackTooltip')}
+                  aria-label={t('terminalBlocksPack')}
+                >
+                  <Package className="h-3.5 w-3.5" />
                 </button>
               ) : null}
 
@@ -742,6 +980,21 @@ export function TerminalStatusBar({
                               >
                                 <Sparkles className="h-3 w-3 shrink-0" />
                                 {t('terminalBlocksAskAgent')}
+                              </button>
+                            ) : null}
+                            {block.finishedAt !== null ? (
+                              <button
+                                type="button"
+                                onClick={() => dispatchBlockAction(block.id, 'pack')}
+                                className={cn(
+                                  'focus-ring inline-flex h-6 w-6 items-center justify-center rounded transition-colors',
+                                  pillHoverClass
+                                )}
+                                style={{ color: secondaryText }}
+                                title={t('terminalBlocksPackTooltip')}
+                                aria-label={t('terminalBlocksPack')}
+                              >
+                                <Package className="h-3.5 w-3.5" />
                               </button>
                             ) : null}
                           </div>

@@ -3,6 +3,7 @@
 
 #include "rpc_engine.hpp"
 #include "mcp_bridge.hpp"
+#include "mcp_server.hpp"
 #include "version.hpp"
 #include "httplib.h"
 
@@ -1080,6 +1081,7 @@ int main(int argc, char** argv) {
     bool openBrowser = false;
     bool selfTest = false;
     bool mcpBridge = false;
+    bool mcpServer = false;
     int webPort = 17893;
     std::string webRoot;
     std::string mcpPipe;
@@ -1116,6 +1118,8 @@ int main(int argc, char** argv) {
             selfTest = true;
         } else if (arg == "--mcp-bridge") {
             mcpBridge = true;
+        } else if (arg == "--mcp-server") {
+            mcpServer = true;
         } else if (arg == "--pipe" && i + 1 < args.size()) {
             mcpPipe = args[++i];
         } else if (arg == "--token" && i + 1 < args.size()) {
@@ -1142,6 +1146,8 @@ int main(int argc, char** argv) {
     }
 
     InitBackendState();
+
+    if (mcpServer) return RunMcpServer(mcpRepo);
 
     if (selfTest) return SelfTest();
 

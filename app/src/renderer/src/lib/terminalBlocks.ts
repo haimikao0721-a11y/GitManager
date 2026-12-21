@@ -22,7 +22,7 @@ export interface TerminalCommandBlock {
 export interface TerminalBlockActionDetail {
   tabId: string
   blockId: string
-  action: 'scroll' | 'copy' | 'ask-agent'
+  action: 'scroll' | 'copy' | 'ask-agent' | 'pack'
 }
 
 export type OscShellIntegrationEvent =
@@ -166,10 +166,16 @@ export function extractBlockCopyText(term: Terminal, block: TerminalCommandBlock
 export function buildAgentDebugPrompt(
   block: TerminalCommandBlock,
   outputTail: string,
-  language: Language
+  language: Language,
+  evidenceName?: string
 ): string {
   const cmd = block.command || (language === 'zh-CN' ? '（未知命令）' : '(unknown command)')
   const code = block.exitCode ?? 1
+  const evidenceLine = evidenceName
+    ? language === 'zh-CN'
+      ? `\n\n已附上证物袋 \`${evidenceName}\`，包含完整命令、退出码、工作目录、分支与输出片段。`
+      : `\n\nEvidence pack attached: \`${evidenceName}\` (full command, exit code, working directory, branch and output tail).`
+    : ''
   if (language === 'zh-CN') {
     return [
       `我在终端执行以下命令失败了（退出码 ${code}），请帮我分析原因并给出修复方案：`,
@@ -178,16 +184,18 @@ export function buildAgentDebugPrompt(
       outputTail ? `\n终端输出（末尾片段）：\n\`\`\`\n${outputTail}\n\`\`\`` : ''
     ]
       .filter(Boolean)
-      .join('\n')
+      .join('\n') + evidenceLine
   }
-  return [
-    `The following terminal command failed with exit code ${code}. Please diagnose the root cause and suggest a fix:`,
-    '',
-    `Command: \`${cmd}\``,
-    outputTail ? `\nTerminal output (tail):\n\`\`\`\n${outputTail}\n\`\`\`` : ''
-  ]
-    .filter(Boolean)
-    .join('\n')
+  return (
+    [
+      `The following terminal command failed with exit code ${code}. Please diagnose the root cause and suggest a fix:`,
+      '',
+      `Command: \`${cmd}\``,
+      outputTail ? `\nTerminal output (tail):\n\`\`\`\n${outputTail}\n\`\`\`` : ''
+    ]
+      .filter(Boolean)
+      .join('\n') + evidenceLine
+  )
 }
 
 export interface TerminalBlockTracker {
@@ -202,8 +210,9 @@ export function createTerminalBlockTracker(deps: {
   term: Terminal
   isIgnored: () => boolean
   onChange: (blocks: TerminalCommandBlock[]) => void
+  onBlockFinished?: (block: TerminalCommandBlock) => void
 }): TerminalBlockTracker {
-  const { tabId, term, isIgnored, onChange } = deps
+  const { tabId, term, isIgnored, onChange, onBlockFinished } = deps
   let blocks: TerminalCommandBlock[] = []
   let activeBlock: TerminalCommandBlock | null = null
   let promptLine = 0
@@ -255,6 +264,7 @@ export function createTerminalBlockTracker(deps: {
             durationMs: Math.max(0, now - activeBlock.startedAt)
           }
           blocks = blocks.map((item) => (item.id === prevCompleted.id ? prevCompleted : item))
+          onBlockFinished?.(prevCompleted)
         }
         const command =
           explicitCommand || extractCommandFromBuffer(term, commandLine, line)
@@ -293,6 +303,7 @@ export function createTerminalBlockTracker(deps: {
         blocks = blocks.map((item) => (item.id === completed.id ? completed : item))
         activeBlock = null
         emit()
+        onBlockFinished?.(completed)
         break
       }
     }

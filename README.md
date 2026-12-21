@@ -39,6 +39,9 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 ### Agent Center 与多智能体
 
 - 统一 Agent 工作台：探测/安装/登录 ACP 扩展，任务看板、模型与思考等级、用量/模型统计、历史记录和方案串行编排。
+- Agent 评审团：终端 `/review [@别名…] [--staged|--unstaged]` 或工作区「评审团」按钮，让最多 3 个已启用 ACP 并行只读评审当前 diff；结果解析为结构化 findings、跨评审去重并投票，点击 `文件:行` 直接跳到对应 DiffView；`/review open|list|cancel` 管理历史与运行中的评审。
+- 红蓝对抗：终端 `/redteam [@红队…] [vs @蓝队] [--staged|--unstaged]` 或评审面板「红蓝对抗」按钮，红队针对当前 diff 设计具体攻击测试/边界输入，蓝队逐条判定成立/误报/存疑并给出修复建议；系统按未解决的严重/重要攻击给出合并门禁（通过 / 有条件通过 / 拦截），支持点击 `文件:行` 跳转 Diff 与 `/redteam open|list|cancel` 管理历史。
+- Worktree 赛马：终端 `/race [@别名…] <任务>` 或工作区「赛马」按钮（面板内输入任务），把同一任务分发给多个 ACP 在各自独立的 `race/*` 分支与 worktree 中并行实现；完成后并排对比改动文件与 Diff，支持在赛道工作区/终端里验证、选择冠军并一键将冠军补丁以未提交改动应用到主工作区、清理赛道 worktree 与分支，并累计模型胜率榜。
 - 终端行首 `@别名` 直接派发 ACP 任务，支持流式输出、Markdown、工具步骤、权限请求、思考链和任务后追问。
 - `/session` 管理当前仓库会话，支持切换、跨 ACP 交接、新建和清理；`/fusion [lite|standard|heavy]` 自动协调 brain / worker。
 - 工作区 `Ctrl+J` 就地指挥浮层，可携带当前 commit 直接派发任务。
@@ -57,7 +60,16 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - 自动选择 PowerShell 7 → Windows PowerShell → cmd。
 - 终端外观全局生效：字体、12–24px 字号、行高、字间距（-2–4px）、多色方案与 ANSI 调色板、文字/背景/光标/选中颜色。
 - 终端背景不透明度独立可调，不跟随全局面板透明度或毛玻璃。
+- 季节皮肤：圣诞（雪夜松林 + 彩灯雪花）、春节（朱砂灯笼 + 金色火花 + 福印）、中秋（明月浮云 + 天灯）、万圣夜（南瓜灯 + 蝙蝠 + 雾气）、樱花（落樱 + 光斑）、星夜（极光 + 星空流星），支持按节日自动切换与关闭动态效果。
 - 关闭终端标签或应用时通过 Job Object 结束进程树。
+- 命令块证物袋：任意已完成命令块可一键打包为 Markdown 证物（命令、退出码、耗时、分支、目录、Shell 与输出尾部），保存到附件目录并加入待发送附件；`/evidence` 可列表、附加或复制，失败命令的「发给 Agent 排错」会自动附带证物。
+- 终端宏：`/macro rec <名称>` 录制命令块序列（`/macro stop` 保存），`/macro save <名称> [步数]` 从最近命令块快速生成；`/macro run <序号|名称>` 逐条回放并等待上一条完成，失败即停（`--keep-going` 可忽略失败继续），支持 `list / copy / del / cancel`。
+
+### 外部 MCP 服务
+
+- `gitcore --mcp-server [--config <config.json>] [--repo <仓库>]` 以标准 MCP over stdio 对外部 Agent / IDE 暴露能力：仓库状态、Diff、历史、分支、Stash、Worktree、提交详情、文件读取等只读工具（`repo_*`），同步自桌面端终端的最近命令块与证物袋（`terminal_*`），以及本地 ACP 任务派发、等待、查询、权限应答与取消（`agent_*`）。
+- 同时提供 `gitmgr://repos`、`gitmgr://terminal/commands`、`gitmgr://terminal/evidence[/<id>]` 与默认仓库的 `gitmgr://repo/status|diff|history|branches` 资源；默认协议版本 `2024-11-05`，支持协商至 `2025-06-18`。
+- 桌面端通过 `terminal.blocks.sync` / `terminal.evidence.sync` 把命令块与证物袋尽力同步到数据目录供 MCP 服务读取；详见 [MCP 服务文档](docs/MCP_SERVER.md)。
 
 ### 外观与动态背景
 
@@ -183,6 +195,7 @@ release/              发布 ZIP（不提交 Git）
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [本地协议](docs/PROTOCOL.md)
+- [MCP 服务（gitcore --mcp-server）](docs/MCP_SERVER.md)
 - [更新记录（中文）](CHANGELOG.md)
 - [Changelog (English)](CHANGELOG.en.md)
 

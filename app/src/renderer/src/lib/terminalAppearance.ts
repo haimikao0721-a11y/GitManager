@@ -2,6 +2,7 @@ import type { ITheme } from '@xterm/xterm'
 import type { TerminalAppearanceSettings, Theme } from '@/types/api'
 import { normalizeHex } from '@/lib/appearance'
 import { terminalColorScheme, terminalTheme } from '@/lib/terminalTheme'
+import { normalizeTerminalSkinSetting, resolveActiveTerminalSkin } from '@/lib/terminalSkins'
 
 export const FONT_SIZE_MIN = 12
 export const FONT_SIZE_MAX = 24
@@ -26,7 +27,9 @@ export const DEFAULT_TERMINAL_APPEARANCE: TerminalAppearanceSettings = {
   ansiBlue: '',
   ansiMagenta: '',
   ansiCyan: '',
-  backgroundImage: ''
+  backgroundImage: '',
+  skin: 'auto',
+  skinMotion: true
 }
 
 const GENERIC_FONT_FAMILIES = new Set([
@@ -125,7 +128,9 @@ export function normalizeTerminalAppearance(
     ansiBlue: normalizeHex(raw?.ansiBlue),
     ansiMagenta: normalizeHex(raw?.ansiMagenta),
     ansiCyan: normalizeHex(raw?.ansiCyan),
-    backgroundImage: (raw?.backgroundImage ?? '').trim()
+    backgroundImage: (raw?.backgroundImage ?? '').trim(),
+    skin: normalizeTerminalSkinSetting(raw?.skin),
+    skinMotion: raw?.skinMotion !== false
   }
 }
 
@@ -169,14 +174,20 @@ export function resolveTerminalTheme(
   appearance: TerminalAppearanceSettings,
   theme: Theme
 ): ITheme {
+  // A seasonal skin temporarily takes over the base palette. Explicit
+  // per-color overrides on the appearance settings still win below.
+  const skin = resolveActiveTerminalSkin(appearance.skin).definition
+  const skinPalette = skin?.theme ?? null
   const schemePalette = terminalColorScheme(appearance.colorScheme)
-  const base = schemePalette ?? terminalTheme(theme)
+  const base = skinPalette ?? schemePalette ?? terminalTheme(theme)
   const background = appearance.background || base.background || '#0f1013'
-  const palette = schemePalette
-    ? schemePalette
-    : appearance.background
-      ? terminalTheme(isLightColor(background) ? 'light' : 'dark')
-      : base
+  const palette = skinPalette
+    ? skinPalette
+    : schemePalette
+      ? schemePalette
+      : appearance.background
+        ? terminalTheme(isLightColor(background) ? 'light' : 'dark')
+        : base
   const red = appearance.ansiRed || palette.red
   const green = appearance.ansiGreen || palette.green
   const yellow = appearance.ansiYellow || palette.yellow

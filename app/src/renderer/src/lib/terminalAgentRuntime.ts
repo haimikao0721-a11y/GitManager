@@ -42,7 +42,30 @@ import {
 import { attachmentFromPath, mergeAttachments } from '@/lib/agentAttachments'
 import { findConfigOption, flattenOptionValues, formatModelLabel } from '@/lib/agentConfig'
 import { formatAgentTag, resolveAgentModelInfo } from '@/lib/terminalMetrics'
-import { readClipboardText } from '@/lib/clipboard'
+import { readClipboardText, writeClipboardText } from '@/lib/clipboard'
+import {
+  reviewSeverityCounts,
+  type ReviewScope,
+  type ReviewSession
+} from '@/lib/agentReview'
+import { computeMergeGate, type BlueVerdict } from '@/lib/redTeam'
+import type { RaceSession } from '@/lib/race'
+import type { TerminalCommandBlock } from '@/lib/terminalBlocks'
+import {
+  clearEvidencePacks,
+  findEvidencePack,
+  loadEvidencePacks
+} from '@/lib/terminalEvidence'
+import {
+  MAX_MACRO_COMMANDS,
+  deleteTerminalMacro,
+  findTerminalMacro,
+  loadTerminalMacros,
+  markTerminalMacroRun,
+  normalizeMacroName,
+  upsertTerminalMacro,
+  type TerminalMacro
+} from '@/lib/terminalMacros'
 import {
   readBrowserClipboardFiles,
   readClipboardMediaPaths,
@@ -63,8 +86,46 @@ export interface TerminalAgentRuntimeDeps {
   activeRef: MutableRefObject<boolean>
   isDisposed: () => boolean
   isPassthrough: () => boolean
+  isForegroundBusy: () => boolean
+  getLastPtyOutputAt: () => number
+  pollForeground: () => void
   setStagedMedia: (items: AgentAttachment[]) => void
   setMediaTarget: (target: 'agent' | 'shell') => void
+}
+
+function reviewScopeKeyFor(scope: ReviewScope) {
+  if (scope === 'staged') return 'reviewScopeStaged' as const
+  if (scope === 'unstaged') return 'reviewScopeUnstaged' as const
+  return 'reviewScopeAll' as const
+}
+
+function reviewStatusKeyFor(status: ReviewSession['status']) {
+  if (status === 'running') return 'reviewSessionRunning' as const
+  if (status === 'completed') return 'reviewSessionCompleted' as const
+  if (status === 'cancelled') return 'reviewSessionCancelled' as const
+  return 'reviewSessionFailed' as const
+}
+
+function raceSessionStatusKeyFor(status: RaceSession['status']) {
+  if (status === 'running') return 'raceSessionRunning' as const
+  if (status === 'completed') return 'raceSessionCompleted' as const
+  if (status === 'cancelled') return 'raceSessionCancelled' as const
+  return 'raceSessionFailed' as const
+}
+
+function raceRacerStatusKeyFor(status: RaceSession['racers'][number]['status']) {
+  if (status === 'pending') return 'raceRacerPending' as const
+  if (status === 'running') return 'raceRacerRunning' as const
+  if (status === 'completed') return 'raceRacerCompleted' as const
+  if (status === 'cancelled') return 'raceRacerCancelled' as const
+  return 'raceRacerFailed' as const
+}
+
+function formatRaceDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0s'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
 }
 
 export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
@@ -80,6 +141,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     activeRef,
     isDisposed,
     isPassthrough,
+    isForegroundBusy,
+    getLastPtyOutputAt,
+    pollForeground,
     setStagedMedia,
     setMediaTarget
   } = deps
@@ -103,6 +167,20 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   let taskRequestSeq = 0
   let followUpHintShown = false
   let atRouter: ReturnType<typeof createTerminalAtRouter> | null = null
+  let macroRecording: { name: string; commands: string[] } | null = null
+  let macroPlayback: { name: string; cancelled: boolean } | null = null
+  const recentFinishedBlocks: TerminalCommandBlock[] = []
+
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+  const formatClock = (timestamp: number) => {
+    const date = new Date(timestamp)
+    return Number.isNaN(date.getTime())
+      ? '--:--'
+      : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+  const macroPreview = (commands: string[]) =>
+    `${commands.slice(0, 3).join(' ; ')}${commands.length > 3 ? ' ; …' : ''}`
 
   const clearLocalInput = () => {
     const hadContent = atRouter?.clearLine() ?? false
@@ -1436,6 +1514,1161 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     printFollowUpPrompt(target, false)
   }
 
+  const handleBlockFinished = (block: TerminalCommandBlock) => {
+    recentFinishedBlocks.push(block)
+    if (recentFinishedBlocks.length > 60) {
+      recentFinishedBlocks.splice(0, recentFinishedBlocks.length - 60)
+    }
+    if (macroPlayback || !macroRecording) return
+    const command = block.command.replace(/\s+/g, ' ').trim()
+    if (!command || /^\/macro(?:\s|$)/i.test(command)) return
+    if (macroRecording.commands.length >= MAX_MACRO_COMMANDS) return
+    macroRecording.commands.push(command)
+    if (macroRecording.commands.length === 1) {
+      toast('info', t('terminalMacroFirstCaptured'), `${macroRecording.name} · ${command}`)
+    }
+    if (macroRecording.commands.length >= MAX_MACRO_COMMANDS) {
+      const finished = macroRecording
+      macroRecording = null
+      const saved = upsertTerminalMacro({ name: finished.name, commands: finished.commands })
+      if (saved) {
+        toast(
+          'success',
+          t('terminalMacroSaved', {
+            name: saved.name,
+            count: String(saved.commands.length),
+            preview: macroPreview(saved.commands)
+          }),
+          t('terminalMacroMaxCommands', { max: String(MAX_MACRO_COMMANDS) })
+        )
+      }
+    }
+  }
+
+  interface MacroStepOutcome {
+    exitCode: number | null
+    timedOut: boolean
+    cancelled: boolean
+  }
+
+  const runMacroStep = async (
+    command: string,
+    playback: { name: string; cancelled: boolean }
+  ): Promise<MacroStepOutcome> => {
+    const finishedStart = recentFinishedBlocks.length
+    const sentAt = Date.now()
+    writePty(`${command}\r`)
+    pollForeground()
+    let sawBusy = false
+    let idleTicks = 0
+    let tick = 0
+    const startedAt = Date.now()
+    while (!isDisposed() && !playback.cancelled) {
+      await sleep(120)
+      if (isDisposed()) break
+      tick += 1
+      const finished = recentFinishedBlocks
+        .slice(finishedStart)
+        .find((block) => block.finishedAt !== null && block.finishedAt >= sentAt)
+      if (finished) {
+        return { exitCode: finished.exitCode, timedOut: false, cancelled: playback.cancelled }
+      }
+      if (tick % 2 === 0) pollForeground()
+      const busy = isForegroundBusy()
+      if (busy) {
+        sawBusy = true
+        idleTicks = 0
+      } else if (sawBusy) {
+        idleTicks += 1
+      }
+      const now = Date.now()
+      const quietFor = now - getLastPtyOutputAt()
+      if (sawBusy && !busy && idleTicks >= 3 && quietFor > 200) {
+        return { exitCode: null, timedOut: false, cancelled: false }
+      }
+      if (!sawBusy && now - startedAt > 520 && quietFor > 620) {
+        return { exitCode: null, timedOut: false, cancelled: false }
+      }
+      if (now - startedAt > 10 * 60 * 1000) {
+        return { exitCode: null, timedOut: true, cancelled: false }
+      }
+    }
+    return { exitCode: null, timedOut: false, cancelled: true }
+  }
+
+  const runMacro = async (macro: TerminalMacro, keepGoing: boolean) => {
+    if (macroPlayback || macroRecording) return
+    const playback = { name: macro.name, cancelled: false }
+    macroPlayback = playback
+    const total = macro.commands.length
+    writeLocal(
+      `\r\n\x1b[36m▶ ${t('terminalMacroRunStart', {
+        name: macro.name,
+        count: String(total)
+      })}\x1b[0m\r\n`
+    )
+    writePty('\r')
+    await sleep(280)
+    if (isDisposed()) {
+      macroPlayback = null
+      return
+    }
+    let failedStep = -1
+    let failedCommand = ''
+    let failedCode: number | null = null
+    let timedOut = false
+    for (let index = 0; index < total; index += 1) {
+      if (isDisposed() || playback.cancelled) break
+      const command = macro.commands[index]
+      const outcome = await runMacroStep(command, playback)
+      if (isDisposed()) {
+        macroPlayback = null
+        return
+      }
+      if (playback.cancelled || outcome.cancelled) break
+      if (outcome.timedOut) {
+        failedStep = index
+        failedCommand = command
+        timedOut = true
+        break
+      }
+      if (outcome.exitCode !== null && outcome.exitCode !== 0 && !keepGoing) {
+        failedStep = index
+        failedCommand = command
+        failedCode = outcome.exitCode
+        break
+      }
+    }
+    const cancelled = playback.cancelled
+    macroPlayback = null
+    if (cancelled) {
+      writeLocal(
+        `\r\n\x1b[33m[${t('terminalMacroRunCancelled', { name: macro.name })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+    if (failedStep >= 0) {
+      const message = timedOut
+        ? t('terminalMacroRunTimeout', {
+            name: macro.name,
+            step: String(failedStep + 1),
+            total: String(total),
+            command: failedCommand
+          })
+        : t('terminalMacroRunFailed', {
+            name: macro.name,
+            step: String(failedStep + 1),
+            total: String(total),
+            command: failedCommand,
+            code: String(failedCode ?? '?')
+          })
+      writeLocal(`\r\n\x1b[31m[${message}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    markTerminalMacroRun(macro.id)
+    writeLocal(
+      `\r\n\x1b[32m[${t('terminalMacroRunDone', {
+        name: macro.name,
+        count: String(total)
+      })}]\x1b[0m\r\n`
+    )
+    restoreTerminalPrompt()
+  }
+
+  const writeMacroUsage = () => {
+    writeLocal(`\r\n\x1b[2m${t('terminalMacroUsage')}\x1b[0m\r\n`)
+  }
+
+  const handleMacroCommand = (argText: string) => {
+    const text = argText.trim()
+    const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text)
+    const sub = (match?.[1] ?? 'list').toLowerCase()
+    const rest = (match?.[2] ?? '').trim()
+
+    if (sub === '' || sub === 'list' || sub === 'ls') {
+      const macros = loadTerminalMacros()
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalMacroListTitle', {
+          count: String(macros.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (macros.length === 0) {
+        writeLocal(`\x1b[2m${t('terminalMacroListEmpty')}\x1b[0m\r\n`)
+      } else {
+        macros.forEach((macro, index) => {
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${sanitizeTerminalText(macro.name)} \x1b[2m· ${t(
+              'terminalMacroSteps',
+              { count: String(macro.commands.length) }
+            )} · ${t('terminalMacroRuns', {
+              count: String(macro.runCount)
+            })} · ${sanitizeTerminalText(macroPreview(macro.commands))}\x1b[0m\r\n`
+          )
+        })
+      }
+      if (macroRecording) {
+        writeLocal(
+          `\x1b[33m● ${t('terminalMacroRecordingStatus', {
+            name: macroRecording.name,
+            count: String(macroRecording.commands.length)
+          })}\x1b[0m\r\n`
+        )
+      }
+      if (macroPlayback) {
+        writeLocal(
+          `\x1b[36m▶ ${t('terminalMacroPlaybackStatus', {
+            name: macroPlayback.name
+          })}\x1b[0m\r\n`
+        )
+      }
+      writeLocal(`\x1b[2m${t('terminalMacroUsage')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'help' || sub === '?') {
+      writeMacroUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'rec' || sub === 'record' || sub === 'start') {
+      if (macroPlayback) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroPlaybackBusy', {
+            name: macroPlayback.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroRecording) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecBusy', {
+            name: macroRecording.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const name = normalizeMacroName(rest)
+      if (!name) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      macroRecording = { name, commands: [] }
+      writeLocal(`\r\n\x1b[32m[${t('terminalMacroRecStarted', { name })}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'stop') {
+      if (macroRecording) {
+        const finished = macroRecording
+        macroRecording = null
+        if (finished.commands.length === 0) {
+          writeLocal(`\r\n\x1b[33m[${t('terminalMacroRecEmpty')}]\x1b[0m\r\n`)
+        } else {
+          const saved = upsertTerminalMacro({
+            name: finished.name,
+            commands: finished.commands
+          })
+          if (saved) {
+            writeLocal(
+              `\r\n\x1b[32m[${t('terminalMacroSaved', {
+                name: saved.name,
+                count: String(saved.commands.length),
+                preview: macroPreview(saved.commands)
+              })}]\x1b[0m\r\n`
+            )
+          }
+        }
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        macroPlayback.cancelled = true
+        return
+      }
+      writeLocal(`\r\n\x1b[2m[${t('terminalMacroNothingActive')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'cancel') {
+      if (macroRecording) {
+        const discarded = macroRecording
+        macroRecording = null
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecCancelled', {
+            name: discarded.name,
+            count: String(discarded.commands.length)
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        macroPlayback.cancelled = true
+        return
+      }
+      writeLocal(`\r\n\x1b[2m[${t('terminalMacroNothingActive')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'save') {
+      const [rawName = '', rawCount = ''] = rest.split(/\s+/)
+      const name = normalizeMacroName(rawName)
+      if (!name) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const parsedCount = Number.parseInt(rawCount, 10)
+      const limit =
+        Number.isFinite(parsedCount) && parsedCount > 0
+          ? Math.min(MAX_MACRO_COMMANDS, parsedCount)
+          : 1
+      const blocks = useAppStore.getState().terminalBlocksByTab?.[tab.id] ?? []
+      const completed = blocks
+        .filter((block) => block.finishedAt !== null && block.command.trim().length > 0)
+        .slice(-limit)
+      if (completed.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroSaveEmpty')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const saved = upsertTerminalMacro({
+        name,
+        commands: completed.map((block) => block.command)
+      })
+      if (saved) {
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalMacroSaved', {
+            name: saved.name,
+            count: String(saved.commands.length),
+            preview: macroPreview(saved.commands)
+          })}]\x1b[0m\r\n`
+        )
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'run' || sub === 'play') {
+      if (macroRecording) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroRecBusy', {
+            name: macroRecording.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (macroPlayback) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalMacroPlaybackBusy', {
+            name: macroPlayback.name
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const keepGoing = /(?:^|\s)(?:--keep-going|-k)(?=\s|$)/i.test(rest)
+      const target = rest.replace(/(?:^|\s)(?:--keep-going|-k)(?=\s|$)/gi, ' ').trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const macro = findTerminalMacro(target)
+      if (!macro) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      void runMacro(macro, keepGoing)
+      return
+    }
+
+    if (sub === 'copy') {
+      const target = rest.trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const macro = findTerminalMacro(target)
+      if (!macro) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      void writeClipboardText(macro.commands.join('\n'))
+        .then(() => {
+          if (isDisposed()) return
+          writeLocal(
+            `\r\n\x1b[32m[${t('terminalMacroCopied', {
+              name: macro.name,
+              count: String(macro.commands.length)
+            })}]\x1b[0m\r\n`
+          )
+          restoreTerminalPrompt()
+        })
+        .catch(() => {
+          if (isDisposed()) return
+          writeLocal(`\r\n\x1b[31m[${t('terminalCopyFailed')}]\x1b[0m\r\n`)
+          restoreTerminalPrompt()
+        })
+      return
+    }
+
+    if (sub === 'del' || sub === 'rm' || sub === 'delete') {
+      const target = rest.trim()
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNameRequired')}]\x1b[0m\r\n`)
+        writeMacroUsage()
+        restoreTerminalPrompt()
+        return
+      }
+      const removed = deleteTerminalMacro(target)
+      if (removed) {
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalMacroDeleted', { name: removed.name })}]\x1b[0m\r\n`
+        )
+      } else {
+        writeLocal(`\r\n\x1b[33m[${t('terminalMacroNotFound', { target })}]\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    writeLocal(`\r\n\x1b[33m[${t('terminalMacroUnknownSubcommand', { sub })}]\x1b[0m\r\n`)
+    writeMacroUsage()
+    restoreTerminalPrompt()
+  }
+
+  const handleEvidenceCommand = async (argText: string) => {
+    const text = argText.trim()
+    const [rawSub = 'list', rawTarget = 'last'] = text ? text.split(/\s+/) : []
+    const sub = (rawSub || 'list').toLowerCase()
+    const target = rawTarget || 'last'
+    const packs = loadEvidencePacks()
+
+    if (sub === 'list' || sub === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalEvidenceListTitle', {
+          count: String(packs.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (packs.length === 0) {
+        writeLocal(`\x1b[2m${t('terminalEvidenceListEmpty')}\x1b[0m\r\n`)
+      } else {
+        packs.slice(0, 10).forEach((pack, index) => {
+          const code =
+            pack.exitCode === null
+              ? t('terminalEvidenceExitUnknown')
+              : t('terminalBlocksExitCode', { code: pack.exitCode })
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m \x1b[2m${formatClock(pack.capturedAt)} · ${code} ·\x1b[0m ${sanitizeTerminalText(
+              pack.command || '—'
+            )} \x1b[2m· ${sanitizeTerminalText(pack.name)}\x1b[0m\r\n`
+          )
+        })
+      }
+      writeLocal(`\x1b[2m${t('terminalEvidenceUsage')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'clear' || sub === 'reset') {
+      clearEvidencePacks()
+      writeLocal(`\r\n\x1b[32m[${t('terminalEvidenceCleared')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (sub === 'add' || sub === 'attach' || sub === 'stage' || sub === 'copy') {
+      const pack = findEvidencePack(target, packs)
+      if (!pack) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('terminalEvidenceNotFound', { target })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      if (sub === 'copy') {
+        try {
+          await writeClipboardText(pack.markdown)
+        } catch (error) {
+          if (isDisposed()) return
+          writeLocal(
+            `\r\n\x1b[31m[${t('terminalEvidenceCopyFailed', {
+              error: error instanceof Error ? error.message : String(error)
+            })}]\x1b[0m\r\n`
+          )
+          restoreTerminalPrompt()
+          return
+        }
+        if (isDisposed()) return
+        writeLocal(
+          `\r\n\x1b[32m[${t('terminalEvidenceCopiedCli', { name: pack.name })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      const before = pendingAttachments.length
+      assignPending(mergeAttachments(pendingAttachments, [pack.path]))
+      const added = pendingAttachments.length > before
+      writeLocal(
+        `\r\n\x1b[32m[${t(
+          added ? 'terminalEvidenceAdded' : 'terminalEvidenceAlreadyAdded',
+          { name: pack.name }
+        )}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    writeLocal(
+      `\r\n\x1b[33m[${t('terminalEvidenceUnknownSubcommand', { sub })}]\x1b[0m\r\n\x1b[2m${t(
+        'terminalEvidenceUsage'
+      )}\x1b[0m\r\n`
+    )
+    restoreTerminalPrompt()
+  }
+
+  const handleReviewCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const sessions = (state.reviewSessions ?? []) as ReviewSession[]
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('reviewPanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('reviewTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+
+    if (first === 'help' || first === '?') {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'list' || first === 'history' || first === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('reviewHistoryTitle', {
+          count: String(sessions.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (sessions.length === 0) {
+        writeLocal(`\x1b[2m${t('reviewHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        sessions.slice(0, 8).forEach((session, index) => {
+          const counts = reviewSeverityCounts(session.findings)
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(reviewScopeKeyFor(session.scope))} · ${t(
+              reviewStatusKeyFor(session.status)
+            )} · ${t('reviewFindingsCountShort', {
+              count: String(counts.total)
+            })}\x1b[2m${
+              counts.total > 0
+                ? ` (${counts.critical}C/${counts.major}M/${counts.minor}m/${counts.nit}n)`
+                : ''
+            }\x1b[0m\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('reviewTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'open') {
+      if (sessions.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('reviewNoSessions')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: ReviewSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) {
+        target = sessions[Number(targetArg) - 1]
+      } else if (targetArg) {
+        target = sessions.find((session) =>
+          session.id.toLowerCase().startsWith(targetArg.toLowerCase())
+        )
+      } else {
+        target = sessions.find((session) => session.id === state.activeReviewId) ?? sessions[0]
+      }
+      if (!target) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('reviewSessionNotFound', {
+            target: targetArg ?? ''
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      state.openReviewPanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'cancel' || first === 'stop') {
+      const runningSession = sessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('reviewNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelReviewRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('reviewCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let scope: ReviewScope = 'all'
+    const aliases: string[] = []
+    for (const raw of tokens) {
+      const token = raw.toLowerCase()
+      if (token === '--staged' || token === 'staged') scope = 'staged'
+      else if (token === '--unstaged' || token === 'unstaged') scope = 'unstaged'
+      else if (token === '--all' || token === 'all') scope = 'all'
+      else if (raw.startsWith('@') && raw.length > 1) aliases.push(raw.slice(1))
+      else {
+        writeLocal(`\r\n\x1b[33m[${t('reviewUnknownArg', { arg: raw })}]\x1b[0m\r\n`)
+        printUsage()
+        restoreTerminalPrompt()
+        return
+      }
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startReviewRun({
+        repoPath,
+        branch: repo?.branch,
+        scope,
+        aliases
+      })
+      if (isDisposed()) return
+      // Never inject output / a bare CR while the user is typing mid-line or a
+      // foreground process owns the shell. The panel + toast still report results.
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const counts = reviewSeverityCounts(session.findings)
+      const completed = session.agents.filter((agent) => agent.status === 'completed').length
+      writeLocal(
+        `\r\n\x1b[36m⚖ ${t('reviewTerminalDoneHeader', {
+          repo: session.repoName,
+          scope: t(reviewScopeKeyFor(session.scope)),
+          count: String(counts.total),
+          completed: String(completed),
+          total: String(session.agents.length)
+        })}\x1b[0m\r\n`
+      )
+      if (counts.total > 0) {
+        writeLocal(
+          `  \x1b[31m${counts.critical} ${t('reviewSeverityCritical')}\x1b[0m · \x1b[33m${
+            counts.major
+          } ${t('reviewSeverityMajor')}\x1b[0m · \x1b[36m${counts.minor} ${t(
+            'reviewSeverityMinor'
+          )}\x1b[0m · \x1b[2m${counts.nit} ${t('reviewSeverityNit')}\x1b[0m\r\n`
+        )
+        session.findings.slice(0, 8).forEach((finding) => {
+          const color =
+            finding.severity === 'critical'
+              ? 31
+              : finding.severity === 'major'
+                ? 33
+                : finding.severity === 'minor'
+                  ? 36
+                  : 2
+          const severityLabel = t(
+            finding.severity === 'critical'
+              ? 'reviewSeverityCritical'
+              : finding.severity === 'major'
+                ? 'reviewSeverityMajor'
+                : finding.severity === 'minor'
+                  ? 'reviewSeverityMinor'
+                  : 'reviewSeverityNit'
+          )
+          const votes = session.agents.length > 1 ? ` ×${finding.votes}` : ''
+          writeLocal(
+            `  \x1b[${color}m[${severityLabel}]\x1b[0m ${sanitizeTerminalText(finding.file)}${
+              finding.line ? `:${finding.line}` : ''
+            }  ${sanitizeTerminalText(finding.title)}${votes}\r\n`
+          )
+        })
+        if (session.findings.length > 8) {
+          writeLocal(`\x1b[2m  … +${session.findings.length - 8}\x1b[0m\r\n`)
+        }
+      }
+      session.agents
+        .filter(
+          (agent) =>
+            agent.status === 'failed' ||
+            agent.status === 'cancelled' ||
+            (agent.status === 'completed' && Boolean(agent.error))
+        )
+        .forEach((agent) => {
+          writeLocal(
+            `\x1b[33m  @${agent.alias}: ${sanitizeTerminalText(
+              agent.error || agent.status
+            )}\x1b[0m\r\n`
+          )
+        })
+      writeLocal(`\x1b[2m${t('reviewTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
+  const handleRedTeamCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const allSessions = (state.reviewSessions ?? []) as ReviewSession[]
+    const duels = allSessions.filter((session) => session.kind === 'redteam')
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('redTeamPanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('redTeamTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+    const verdictLabel = (verdict: BlueVerdict) =>
+      t(
+        verdict === 'valid'
+          ? 'redTeamVerdictValid'
+          : verdict === 'false_positive'
+            ? 'redTeamVerdictFalsePositive'
+            : 'redTeamVerdictUncertain'
+      )
+    const gateLabelKey = (gate: 'passed' | 'conditional' | 'blocked') =>
+      gate === 'passed'
+        ? ('redTeamGatePassed' as const)
+        : gate === 'conditional'
+          ? ('redTeamGateConditional' as const)
+          : ('redTeamGateBlocked' as const)
+
+    if (first === 'help' || first === '?') {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'list' || first === 'history' || first === 'ls') {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('redTeamHistoryTitle', {
+          count: String(duels.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (duels.length === 0) {
+        writeLocal(`\x1b[2m${t('redTeamHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        duels.slice(0, 8).forEach((session, index) => {
+          const red = session.redTeam
+          const summary = red
+            ? computeMergeGate(red.attacks, red.responses)
+            : null
+          const gateText =
+            session.status === 'completed' && summary
+              ? ` · ${t(gateLabelKey(summary.gate))}`
+              : ''
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(reviewScopeKeyFor(session.scope))} · ${t(
+              reviewStatusKeyFor(session.status)
+            )} · ${t('redTeamAttackCountShort', {
+              count: String(red?.attacks.length ?? 0)
+            })}${gateText}\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('redTeamTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'open') {
+      if (duels.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('reviewNoSessions')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: ReviewSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) {
+        target = duels[Number(targetArg) - 1]
+      } else if (targetArg) {
+        target = duels.find((session) =>
+          session.id.toLowerCase().startsWith(targetArg.toLowerCase())
+        )
+      } else {
+        target = duels.find((session) => session.id === state.activeReviewId) ?? duels[0]
+      }
+      if (!target) {
+        writeLocal(
+          `\r\n\x1b[33m[${t('reviewSessionNotFound', {
+            target: targetArg ?? ''
+          })}]\x1b[0m\r\n`
+        )
+        restoreTerminalPrompt()
+        return
+      }
+      state.openReviewPanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+
+    if (first === 'cancel' || first === 'stop') {
+      const runningSession = allSessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('reviewNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelReviewRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('redTeamCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let scope: ReviewScope = 'all'
+    const redAliases: string[] = []
+    const blueAliases: string[] = []
+    let sawVs = false
+    for (const raw of tokens) {
+      const token = raw.toLowerCase()
+      if (token === '--staged' || token === 'staged') scope = 'staged'
+      else if (token === '--unstaged' || token === 'unstaged') scope = 'unstaged'
+      else if (token === '--all' || token === 'all') scope = 'all'
+      else if (token === 'vs' || token === 'versus') sawVs = true
+      else if (raw.startsWith('@') && raw.length > 1) {
+        if (sawVs) blueAliases.push(raw.slice(1))
+        else redAliases.push(raw.slice(1))
+      } else {
+        writeLocal(`\r\n\x1b[33m[${t('redTeamUnknownArg', { arg: raw })}]\x1b[0m\r\n`)
+        printUsage()
+        restoreTerminalPrompt()
+        return
+      }
+    }
+    const failParse = (messageKey: 'redTeamNeedRedBeforeVs' | 'redTeamNeedBlueAfterVs' | 'redTeamOneBlueOnly') => {
+      writeLocal(`\r\n\x1b[33m[${t(messageKey)}]\x1b[0m\r\n`)
+      printUsage()
+      restoreTerminalPrompt()
+    }
+    if (blueAliases.length > 1) {
+      failParse('redTeamOneBlueOnly')
+      return
+    }
+    if (sawVs && redAliases.length === 0) {
+      failParse('redTeamNeedRedBeforeVs')
+      return
+    }
+    if (sawVs && blueAliases.length === 0) {
+      failParse('redTeamNeedBlueAfterVs')
+      return
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startRedTeamRun({
+        repoPath,
+        branch: repo?.branch,
+        scope,
+        redAliases: redAliases.length > 0 ? redAliases : undefined,
+        blueAlias: blueAliases[0]
+      })
+      if (isDisposed()) return
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const red = session.redTeam
+      if (!red) return
+      const summary = computeMergeGate(red.attacks, red.responses)
+      const gateColor = summary.gate === 'passed' ? 32 : summary.gate === 'conditional' ? 33 : 31
+      writeLocal(
+        `\r\n\x1b[36m⚔ ${t('redTeamTerminalDoneHeader', {
+          repo: session.repoName,
+          scope: t(reviewScopeKeyFor(session.scope)),
+          blue: `@${red.blue.alias}`
+        })}\x1b[0m\r\n`
+      )
+      writeLocal(
+        `  \x1b[${gateColor}m${t(gateLabelKey(summary.gate))}\x1b[0m · ${t('redTeamGateStats', {
+          attacks: String(summary.attacksTotal),
+          unresolved: String(summary.unresolvedTotal),
+          dismissed: String(summary.dismissedTotal),
+          unanswered: String(summary.unansweredTotal)
+        })}\r\n`
+      )
+      red.attacks.slice(0, 8).forEach((attack) => {
+        const color =
+          attack.severity === 'critical'
+            ? 31
+            : attack.severity === 'major'
+              ? 33
+              : attack.severity === 'minor'
+                ? 36
+                : 2
+        const severityLabel = t(
+          attack.severity === 'critical'
+            ? 'reviewSeverityCritical'
+            : attack.severity === 'major'
+              ? 'reviewSeverityMajor'
+              : attack.severity === 'minor'
+                ? 'reviewSeverityMinor'
+                : 'reviewSeverityNit'
+        )
+        const response = red.responses[attack.id]
+        const verdictText = response
+          ? verdictLabel(response.verdict)
+          : t('redTeamVerdictWaiting')
+        writeLocal(
+          `  \x1b[${color}m[${severityLabel}]\x1b[0m ${sanitizeTerminalText(attack.file)}${
+            attack.line ? `:${attack.line}` : ''
+          }  ${sanitizeTerminalText(attack.title)} \x1b[2m· ${t(
+            'redTeamBlueLabel'
+          )}: ${verdictText}\x1b[0m\r\n`
+        )
+      })
+      if (red.attacks.length > 8) {
+        writeLocal(`\x1b[2m  … +${red.attacks.length - 8}\x1b[0m\r\n`)
+      }
+      const failedAgents = [
+        ...session.agents
+          .filter(
+            (agent) =>
+              agent.status === 'failed' ||
+              agent.status === 'cancelled' ||
+              (agent.status === 'completed' && Boolean(agent.error))
+          )
+          .map((agent) => ({ alias: agent.alias, error: agent.error || agent.status })),
+        ...(red.blue.status === 'failed' ||
+        red.blue.status === 'cancelled' ||
+        (red.blue.status === 'completed' && Boolean(red.blue.error))
+          ? [{ alias: red.blue.alias, error: red.blue.error || red.blue.status }]
+          : [])
+      ]
+      failedAgents.forEach((agent) => {
+        writeLocal(`\x1b[33m  @${agent.alias}: ${sanitizeTerminalText(agent.error)}\x1b[0m\r\n`)
+      })
+      writeLocal(`\x1b[2m${t('redTeamTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
+  const handleRaceCommand = async (argText: string) => {
+    const text = argText.trim()
+    const tokens = text ? text.split(/\s+/) : []
+    const first = (tokens[0] ?? '').toLowerCase()
+    const state = useAppStore.getState()
+    const sessions = (state.raceSessions ?? []) as RaceSession[]
+    const printUsage = () => {
+      writeLocal(`\r\n\x1b[36m── ${t('racePanelTitle')} ──\x1b[0m\r\n`)
+      for (const line of t('raceTerminalUsage').split('\n')) {
+        writeLocal(`\x1b[2m${line}\x1b[0m\r\n`)
+      }
+    }
+    if (tokens.length === 0 || ((first === 'help' || first === '?') && tokens.length === 1)) {
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+    if ((first === 'list' || first === 'ls' || first === 'history') && tokens.length === 1) {
+      writeLocal(
+        `\r\n\x1b[36m── ${t('raceHistoryTitle', {
+          count: String(sessions.length)
+        })} ──\x1b[0m\r\n`
+      )
+      if (sessions.length === 0) {
+        writeLocal(`\x1b[2m${t('raceHistoryEmpty')}\x1b[0m\r\n`)
+      } else {
+        sessions.slice(0, 8).forEach((session, index) => {
+          const preview = session.task.replace(/\s+/g, ' ').trim()
+          const shortPreview = preview.length > 36 ? `${preview.slice(0, 36)}…` : preview
+          writeLocal(
+            `\x1b[36m  ${index + 1}.\x1b[0m ${formatClock(session.createdAt)} · ${sanitizeTerminalText(
+              session.repoName
+            )} · ${t(raceSessionStatusKeyFor(session.status))}${
+              session.winnerAlias
+                ? ` · ${t('raceWinnerBanner', { alias: `@${session.winnerAlias}` })}`
+                : ''
+            } · \x1b[2m${sanitizeTerminalText(shortPreview)}\x1b[0m\r\n`
+          )
+        })
+        writeLocal(`\x1b[2m${t('raceTerminalOpenHint')}\x1b[0m\r\n`)
+      }
+      restoreTerminalPrompt()
+      return
+    }
+    if (first === 'open' && (tokens.length === 1 || /^\d+$/.test(tokens[1] ?? ''))) {
+      if (sessions.length === 0) {
+        writeLocal(`\r\n\x1b[33m[${t('raceHistoryEmpty')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      const targetArg = tokens[1]
+      let target: RaceSession | undefined
+      if (targetArg && /^\d+$/.test(targetArg)) target = sessions[Number(targetArg) - 1]
+      else target = sessions.find((session) => session.id === state.activeRaceId) ?? sessions[0]
+      if (!target) {
+        writeLocal(`\r\n\x1b[33m[${t('raceSessionMissing')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.openRacePanel(target.id)
+      restoreTerminalPrompt()
+      return
+    }
+    if ((first === 'cancel' || first === 'stop') && tokens.length === 1) {
+      const runningSession = sessions.find((session) => session.status === 'running')
+      if (!runningSession) {
+        writeLocal(`\r\n\x1b[2m[${t('raceNothingRunning')}]\x1b[0m\r\n`)
+        restoreTerminalPrompt()
+        return
+      }
+      state.cancelRaceRun(runningSession.id)
+      writeLocal(
+        `\r\n\x1b[33m[${t('raceCancelRequested', {
+          repo: runningSession.repoName
+        })}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+      return
+    }
+
+    let aliasEnd = 0
+    const aliases: string[] = []
+    while (
+      aliasEnd < tokens.length &&
+      tokens[aliasEnd].startsWith('@') &&
+      tokens[aliasEnd].length > 1
+    ) {
+      aliases.push(tokens[aliasEnd].slice(1))
+      aliasEnd += 1
+    }
+    const task = tokens.slice(aliasEnd).join(' ').trim()
+    if (!task) {
+      writeLocal(`\r\n\x1b[33m[${t('raceTaskRequired')}]\x1b[0m\r\n`)
+      printUsage()
+      restoreTerminalPrompt()
+      return
+    }
+    const repoPath = tab.repoPath || state.selectedRepoPath || state.system?.cwd || ''
+    if (!repoPath) {
+      writeLocal(`\r\n\x1b[33m[${t('reviewNoRepo')}]\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+      return
+    }
+    const repo = ((state.repos ?? []) as Array<{ path: string; branch: string }>).find(
+      (item) => item.path === repoPath
+    )
+    try {
+      const session = await useAppStore.getState().startRaceRun({
+        repoPath,
+        branch: repo?.branch,
+        task,
+        aliases: aliases.length > 0 ? aliases : undefined
+      })
+      if (isDisposed()) return
+      if (agentModeRef.current || isForegroundBusy() || !(atRouter?.isLineIdle() ?? true)) {
+        return
+      }
+      const baseLabel = `${session.baseBranch || 'HEAD'}${
+        session.baseHead ? ` @ ${session.baseHead.slice(0, 8)}` : ''
+      }`
+      writeLocal(
+        `\r\n\x1b[36m⚑ ${t('raceTerminalDoneHeader', {
+          repo: session.repoName,
+          base: baseLabel
+        })}\x1b[0m\r\n`
+      )
+      const preview = task.replace(/\s+/g, ' ').trim()
+      writeLocal(
+        `\x1b[2m  ${sanitizeTerminalText(preview.length > 60 ? `${preview.slice(0, 60)}…` : preview)}\x1b[0m\r\n`
+      )
+      session.racers.forEach((racer) => {
+        if (racer.status === 'completed') {
+          writeLocal(
+            `  \x1b[32m✓ @${racer.alias}\x1b[0m · ${t('raceStatsFiles', {
+              count: String(racer.filesChanged)
+            })} \x1b[32m+${racer.additions}\x1b[0m \x1b[31m-${racer.deletions}\x1b[0m · ${formatRaceDuration(
+              racer.durationMs
+            )}${racer.branch ? ` \x1b[2m· ${sanitizeTerminalText(racer.branch)}\x1b[0m` : ''}\r\n`
+          )
+        } else {
+          const color = racer.status === 'cancelled' ? 33 : 31
+          writeLocal(
+            `  \x1b[${color}m✗ @${racer.alias}\x1b[0m · ${t(
+              raceRacerStatusKeyFor(racer.status)
+            )}${racer.error ? `：${sanitizeTerminalText(racer.error)}` : ''}\r\n`
+          )
+        }
+      })
+      writeLocal(`\x1b[2m${t('raceTerminalOpenHint')}\x1b[0m\r\n`)
+      restoreTerminalPrompt()
+    } catch (error) {
+      if (isDisposed()) return
+      writeLocal(
+        `\r\n\x1b[31m[${error instanceof Error ? error.message : String(error)}]\x1b[0m\r\n`
+      )
+      restoreTerminalPrompt()
+    }
+  }
+
   const agentCommands = createTerminalAgentCommands({
     t,
     writeLocal,
@@ -1476,6 +2709,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handleCompactCommand,
     handleConfigCommand,
     handleAttachCommand,
+    handleMacroCommand,
+    handleEvidenceCommand,
+    handleReviewCommand,
+    handleRedTeamCommand,
+    handleRaceCommand,
     printTerminalDocs,
     printPendingAttachments,
     writeThought: (task) => writeTerminalThought(task, writeLocal),
@@ -1538,6 +2776,19 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   })
   atRouter = router
+
+  const handleUserInterrupt = () => {
+    if (macroPlayback) macroPlayback.cancelled = true
+  }
+
+  const stageAttachment = (path: string): boolean => {
+    const clean = path.trim()
+    if (!clean) return false
+    const next = mergeAttachments(pendingAttachments, [clean])
+    if (next.length === pendingAttachments.length) return false
+    assignPending(next)
+    return true
+  }
 
   const addAttachmentPaths = (paths: string[]) => {
     const clean = paths.map((item) => item.trim()).filter(Boolean)
@@ -1718,6 +2969,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
 
   const dispose = () => {
     taskRequestSeq += 1
+    if (macroPlayback) macroPlayback.cancelled = true
+    macroPlayback = null
+    macroRecording = null
     taskStreamCleanup?.()
     taskStreamCleanup = null
     fusionCleanup?.()
@@ -1728,6 +2982,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   return {
     router,
     addAttachmentPaths,
+    stageAttachment,
+    handleBlockFinished,
+    handleUserInterrupt,
     mediaActions,
     pasteFromClipboard,
     isPasteBusy: () => pasteBusy,

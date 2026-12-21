@@ -1,0 +1,559 @@
+/*
+ * Seasonal terminal skins. The layer sits between the terminal surface and
+ * the transparent xterm canvas, so text always renders on top and stays crisp.
+ */
+
+.term-skin {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  contain: layout paint style;
+}
+
+.term-skin-tint {
+  position: absolute;
+  inset: 0;
+}
+
+.term-skin-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.term-skin-static *,
+.term-skin-static *::before,
+.term-skin-static *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ---------- Christmas: snowy pines & fairy lights ---------- */
+
+.term-skin[data-skin='christmas'] .term-skin-tint {
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(110, 231, 168, 0.18), transparent 55%),
+    radial-gradient(90% 70% at 88% 108%, rgba(124, 196, 250, 0.1), transparent 60%),
+    linear-gradient(180deg, rgba(3, 14, 10, 0) 40%, rgba(2, 12, 9, 0.36) 100%);
+}
+
+.term-skin-garland {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+}
+
+.term-skin-garland-wire {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.term-skin-bulb {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 999px;
+  background: var(--bulb, #ffd166);
+  box-shadow:
+    0 0 8px 2px var(--bulb, #ffd166),
+    0 0 22px 8px var(--bulb-halo, rgba(255, 209, 102, 0.28));
+  opacity: 0.86;
+  animation: term-skin-twinkle var(--dur, 1.9s) ease-in-out infinite;
+  animation-delay: var(--delay, 0s);
+}
+
+@keyframes term-skin-twinkle {
+  0%,
+  100% {
+    opacity: 0.36;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+}
+
+/* ---------- Spring Festival: swaying lanterns & golden dust ---------- */
+
+.term-skin[data-skin='spring'] .term-skin-tint {
+  background:
+    radial-gradient(120% 70% at 50% -15%, rgba(255, 190, 90, 0.18), transparent 55%),
+    radial-gradient(85% 65% at 50% 116%, rgba(170, 22, 32, 0.36), transparent 70%),
+    linear-gradient(180deg, rgba(28, 4, 6, 0) 45%, rgba(18, 3, 5, 0.42) 100%);
+}
+
+.term-skin-lantern {
+  position: absolute;
+  top: -4px;
+  width: clamp(58px, 8.5vw, 96px);
+  transform-origin: 50% 0;
+  filter: drop-shadow(0 10px 24px rgba(255, 80, 60, 0.28));
+  animation: term-skin-swing 5.6s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.term-skin-lantern-left {
+  left: 3.5%;
+}
+
+.term-skin-lantern-right {
+  right: 3.5%;
+  width: clamp(50px, 7.2vw, 82px);
+  animation-duration: 6.8s;
+  animation-delay: -2.3s;
+  animation-direction: alternate-reverse;
+}
+
+.term-skin-lantern svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+@keyframes term-skin-swing {
+  from {
+    transform: rotate(-4.5deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+
+.term-skin-seal {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 209, 102, 0.7);
+  background: rgba(160, 24, 30, 0.55);
+  color: #ffe4a8;
+  font-family: 'KaiTi', 'STKaiti', 'SimSun', serif;
+  font-size: 20px;
+  line-height: 1;
+  opacity: 0.62;
+  box-shadow: 0 0 18px rgba(255, 120, 80, 0.18);
+  animation: term-skin-breathe 4.8s ease-in-out infinite;
+}
+
+@keyframes term-skin-breathe {
+  0%,
+  100% {
+    opacity: 0.46;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+/* ---------- Mid-Autumn: glowing moon, drifting clouds & sky lanterns ---------- */
+
+.term-skin[data-skin='midautumn'] .term-skin-tint {
+  background:
+    radial-gradient(70% 60% at 82% 12%, rgba(255, 224, 138, 0.22), transparent 60%),
+    radial-gradient(120% 80% at 28% 112%, rgba(64, 96, 180, 0.24), transparent 66%),
+    linear-gradient(180deg, rgba(6, 10, 26, 0) 50%, rgba(4, 8, 20, 0.35) 100%);
+}
+
+.term-skin-moon {
+  position: absolute;
+  top: 7%;
+  right: 8%;
+  width: clamp(62px, 11vw, 128px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 34%, #fffbe9 0%, #ffedb5 42%, #f7cf7a 78%, #e5b25a 100%);
+  box-shadow:
+    0 0 36px 8px rgba(255, 224, 138, 0.38),
+    0 0 120px 44px rgba(255, 224, 138, 0.12);
+  animation: term-skin-moon 6.5s ease-in-out infinite;
+}
+
+.term-skin-moon::before,
+.term-skin-moon::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(190, 140, 60, 0.18);
+}
+
+.term-skin-moon::before {
+  width: 26%;
+  height: 26%;
+  left: 22%;
+  top: 32%;
+}
+
+.term-skin-moon::after {
+  width: 16%;
+  height: 16%;
+  left: 56%;
+  top: 56%;
+  box-shadow: -18px 10px 0 -2px rgba(190, 140, 60, 0.14);
+}
+
+@keyframes term-skin-moon {
+  0%,
+  100% {
+    box-shadow:
+      0 0 32px 6px rgba(255, 224, 138, 0.34),
+      0 0 110px 38px rgba(255, 224, 138, 0.1);
+  }
+  50% {
+    box-shadow:
+      0 0 44px 12px rgba(255, 224, 138, 0.46),
+      0 0 140px 52px rgba(255, 224, 138, 0.16);
+  }
+}
+
+.term-skin-cloud {
+  position: absolute;
+  left: 0;
+  width: 46%;
+  height: 16%;
+  border-radius: 999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(214, 226, 255, 0.22),
+    rgba(214, 226, 255, 0.06) 55%,
+    transparent 72%
+  );
+  filter: blur(6px);
+  animation: term-skin-cloud-drift linear infinite;
+}
+
+.term-skin-cloud-one {
+  top: 13%;
+  animation-duration: 64s;
+  animation-delay: -18s;
+  opacity: 0.8;
+}
+
+.term-skin-cloud-two {
+  top: 27%;
+  width: 34%;
+  height: 12%;
+  animation-duration: 88s;
+  animation-delay: -52s;
+  opacity: 0.55;
+}
+
+@keyframes term-skin-cloud-drift {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(280%);
+  }
+}
+
+/* ---------- Halloween: fog, glowing pumpkin & bats ---------- */
+
+.term-skin[data-skin='halloween'] .term-skin-tint {
+  background:
+    radial-gradient(70% 55% at 12% 105%, rgba(255, 150, 60, 0.2), transparent 65%),
+    radial-gradient(90% 70% at 85% 0%, rgba(160, 100, 255, 0.14), transparent 60%),
+    linear-gradient(180deg, rgba(10, 6, 18, 0) 50%, rgba(8, 5, 14, 0.38) 100%);
+}
+
+.term-skin-fog {
+  position: absolute;
+  left: -20%;
+  bottom: -12%;
+  width: 140%;
+  height: 46%;
+  border-radius: 50%;
+  filter: blur(26px);
+}
+
+.term-skin-fog-one {
+  background:
+    radial-gradient(ellipse at 30% 60%, rgba(160, 110, 220, 0.2), transparent 62%),
+    radial-gradient(ellipse at 75% 55%, rgba(255, 150, 70, 0.12), transparent 60%);
+  animation: term-skin-fog-drift 22s ease-in-out infinite alternate;
+}
+
+.term-skin-fog-two {
+  bottom: -20%;
+  height: 40%;
+  background: radial-gradient(ellipse at 60% 50%, rgba(120, 90, 190, 0.18), transparent 65%);
+  animation: term-skin-fog-drift 31s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes term-skin-fog-drift {
+  from {
+    transform: translateX(-4%) scale(1);
+  }
+  to {
+    transform: translateX(4%) scale(1.06);
+  }
+}
+
+.term-skin-pumpkin {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  width: clamp(58px, 7.5vw, 92px);
+  opacity: 0.92;
+  filter: drop-shadow(0 0 18px rgba(255, 160, 60, 0.25));
+}
+
+.term-skin-pumpkin svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.term-skin-pumpkin-face {
+  animation: term-skin-flicker 3.4s ease-in-out infinite;
+  transform-origin: 60px 70px;
+}
+
+@keyframes term-skin-flicker {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  12% {
+    opacity: 1;
+  }
+  26% {
+    opacity: 0.68;
+  }
+  42% {
+    opacity: 0.95;
+  }
+  57% {
+    opacity: 0.74;
+  }
+  70% {
+    opacity: 1;
+  }
+}
+
+.term-skin-bat {
+  position: absolute;
+  left: 104%;
+  top: var(--bat-top, 14%);
+  width: clamp(30px, 4vw, 54px);
+  color: rgba(202, 180, 238, 0.38);
+  animation: term-skin-bat-fly var(--fly-dur, 19s) linear infinite;
+  animation-delay: var(--fly-delay, 0s);
+  will-change: left, top;
+}
+
+.term-skin-bat svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  animation: term-skin-bat-flap 0.42s ease-in-out infinite alternate;
+  transform-origin: 50% 55%;
+}
+
+.term-skin-bat-one {
+  --bat-top: 11%;
+  --fly-dur: 19s;
+  --fly-delay: -4s;
+}
+
+.term-skin-bat-two {
+  --bat-top: 22%;
+  --fly-dur: 26s;
+  --fly-delay: -13s;
+  width: clamp(22px, 3vw, 40px);
+  opacity: 0.8;
+}
+
+.term-skin-bat-three {
+  --bat-top: 6%;
+  --fly-dur: 32s;
+  --fly-delay: -24s;
+  width: clamp(18px, 2.5vw, 32px);
+  opacity: 0.65;
+}
+
+@keyframes term-skin-bat-fly {
+  0% {
+    left: 104%;
+    top: var(--bat-top, 14%);
+  }
+  25% {
+    left: 72%;
+    top: calc(var(--bat-top, 14%) + 5%);
+  }
+  50% {
+    left: 42%;
+    top: calc(var(--bat-top, 14%) - 3%);
+  }
+  75% {
+    left: 14%;
+    top: calc(var(--bat-top, 14%) + 4%);
+  }
+  100% {
+    left: -18%;
+    top: var(--bat-top, 14%);
+  }
+}
+
+@keyframes term-skin-bat-flap {
+  from {
+    transform: scaleY(0.62) rotate(-8deg);
+  }
+  to {
+    transform: scaleY(1) rotate(8deg);
+  }
+}
+
+/* ---------- Sakura: soft bokeh behind falling petals ---------- */
+
+.term-skin[data-skin='sakura'] .term-skin-tint {
+  background:
+    radial-gradient(100% 70% at 80% -10%, rgba(255, 158, 196, 0.2), transparent 60%),
+    radial-gradient(80% 60% at 10% 112%, rgba(180, 140, 255, 0.1), transparent 65%),
+    linear-gradient(180deg, rgba(20, 10, 16, 0) 50%, rgba(14, 7, 11, 0.34) 100%);
+}
+
+.term-skin-bokeh {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 16% 24%, rgba(255, 190, 215, 0.16) 0 26px, transparent 30px),
+    radial-gradient(circle at 82% 18%, rgba(255, 214, 230, 0.12) 0 18px, transparent 22px),
+    radial-gradient(circle at 68% 72%, rgba(255, 170, 205, 0.11) 0 34px, transparent 38px),
+    radial-gradient(circle at 28% 82%, rgba(255, 205, 225, 0.1) 0 22px, transparent 26px);
+  animation: term-skin-bokeh 7s ease-in-out infinite alternate;
+}
+
+@keyframes term-skin-bokeh {
+  from {
+    opacity: 0.55;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-6px) scale(1.02);
+  }
+}
+
+/* ---------- Starry night: aurora ribbons & meteor canvas ---------- */
+
+.term-skin[data-skin='starry'] .term-skin-tint {
+  background:
+    radial-gradient(80% 60% at 20% 0%, rgba(60, 130, 200, 0.16), transparent 60%),
+    linear-gradient(180deg, rgba(4, 10, 22, 0) 45%, rgba(3, 8, 18, 0.4) 100%);
+}
+
+.term-skin-aurora {
+  position: absolute;
+  left: -15%;
+  right: -15%;
+  top: -18%;
+  height: 62%;
+  filter: blur(26px);
+  mix-blend-mode: screen;
+  opacity: 0.6;
+  will-change: transform, opacity;
+}
+
+.term-skin-aurora-one {
+  background:
+    radial-gradient(60% 55% at 30% 40%, rgba(80, 230, 190, 0.38), transparent 70%),
+    radial-gradient(50% 50% at 68% 32%, rgba(110, 140, 255, 0.32), transparent 72%);
+  transform: skewY(-7deg) rotate(-3deg);
+  animation: term-skin-aurora-one 17s ease-in-out infinite alternate;
+}
+
+.term-skin-aurora-two {
+  top: 4%;
+  height: 48%;
+  background:
+    radial-gradient(55% 50% at 62% 45%, rgba(170, 110, 255, 0.3), transparent 72%),
+    radial-gradient(45% 45% at 24% 50%, rgba(90, 210, 255, 0.22), transparent 72%);
+  transform: skewY(6deg) rotate(2deg);
+  animation: term-skin-aurora-two 23s ease-in-out infinite alternate;
+}
+
+@keyframes term-skin-aurora-one {
+  from {
+    transform: translateX(-6%) skewY(-7deg) rotate(-3deg) scaleY(0.9);
+    opacity: 0.45;
+  }
+  to {
+    transform: translateX(6%) skewY(-4deg) rotate(-1deg) scaleY(1.1);
+    opacity: 0.72;
+  }
+}
+
+@keyframes term-skin-aurora-two {
+  from {
+    transform: translateX(5%) skewY(6deg) rotate(2deg);
+    opacity: 0.35;
+  }
+  to {
+    transform: translateX(-5%) skewY(8deg) rotate(4deg);
+    opacity: 0.6;
+  }
+}
+
+/* ---------- Compact variant (settings preview) ---------- */
+
+.term-skin-compact .term-skin-garland {
+  /* Scale the whole garland uniformly so bulb percentages stay aligned. */
+  width: 138.9%;
+  height: 56px;
+  transform: scale(0.72);
+  transform-origin: top left;
+}
+
+.term-skin-compact .term-skin-garland-wire {
+  width: 100%;
+  height: 100%;
+}
+
+.term-skin-compact .term-skin-bulb {
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+}
+
+.term-skin-compact .term-skin-lantern {
+  width: 42px;
+}
+
+.term-skin-compact .term-skin-lantern-right {
+  width: 36px;
+}
+
+.term-skin-compact .term-skin-seal {
+  right: 8px;
+  bottom: 6px;
+  width: 22px;
+  height: 22px;
+  border-width: 1px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.term-skin-compact .term-skin-moon {
+  width: 46px;
+}
+
+.term-skin-compact .term-skin-pumpkin {
+  right: 8px;
+  bottom: 4px;
+  width: 38px;
+}

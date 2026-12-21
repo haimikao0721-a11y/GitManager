@@ -119,3 +119,17 @@ export async function saveAttachmentFile(file: File): Promise<string> {
   }
   return payload.path
 }
+
+/**
+ * Write a UTF-8 text attachment through the RPC bridge so generated files
+ * (terminal evidence packs, exported macros) work in the native WebView2 host
+ * as well as the HTTP web host.
+ */
+export async function saveTextAttachment(name: string, content: string): Promise<string> {
+  const res = await window.api.invoke<{ ok?: boolean; path?: string; name?: string }>(
+    'terminal.saveTextAttachment',
+    { name, content }
+  )
+  if (!res?.path) throw new Error('save-failed')
+  return res.path
+}

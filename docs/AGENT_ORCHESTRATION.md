@@ -24,6 +24,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 旁路：
 - 桌面 GUI：设置 → 编辑器命令（cursor / code）+「在编辑器打开」
 - MCP 回环：gitcore --mcp-bridge，让大脑 ACP 再调度其它 ACP
+- MCP 反向暴露：gitcore --mcp-server，让外部 Agent / IDE 调用本机仓库与 Agent 能力
 ```
 
 ## 通信约定（打通要点）
@@ -98,6 +99,25 @@ ACP 客户端无法改写各 CLI 内置的 system prompt，但可以通过会话
 - **权限优先 always**：自动接管时优先选 `allow_always`，避免同一工具反复弹窗；命中删除、强推、`git reset --hard`、格式化等破坏性模式时仍会弹窗。
 - **自动续跑**：当一轮以 `end_turn` 结束且最后一行是确认/提问（问号、`would you like`、`需要我` 等）时，复用同一 ACP 会话再发一条“继续执行”指令；缺凭据、删除/覆盖/强推等破坏性请求不会被自动确认。终端会显示“自动续跑第 N 轮”步骤。
 - **可观察**：任务快照新增 `autonomy`、`autoContinues`、`maxAutoContinues`，任务卡会显示自动续跑次数。
+
+## 反向 MCP 服务（外部 Agent / IDE → Git管理器）
+
+与「MCP 回环」（核心里的 ACP 大脑通过命名管道 `--mcp-bridge` 再调度其它 ACP worker）方向相反，`gitcore --mcp-server` 把核心能力通过 **标准 MCP over stdio** 暴露给外部客户：
+
+```text
+外部 Agent / IDE ── stdio (MCP JSON-RPC) ──▶ gitcore.exe --mcp-server
+                                                 ├─ 仓库读取：状态 / Diff / 历史 / 分支 / Stash / Worktree / 提交 / 文件
+                                                 ├─ 终端同步：命令块 / 证物袋（来自桌面端 terminal.blocks.sync / terminal.evidence.sync）
+                                                 └─ ACP 编排：agents_list / agent_dispatch / agent_wait / agent_task_get / agent_permission / agent_cancel
+```
+
+- **默认仓库**：`--repo <path>`；工具参数 `repoPath` 可覆盖。未提供时按参数 → `--repo` → 当前目录最近 `.git` 祖先解析。
+- **资源**：`gitmgr://repos`、`gitmgr://terminal/commands`、`gitmgr://terminal/evidence`、`gitmgr://terminal/evidence/<id>`，以及 `--repo` 存在时的 `gitmgr://repo/status|diff|history|branches`。
+- **任务派发**：`agent_dispatch` 默认 `autonomy=collaborate`（不自动批准权限），遇到 `waiting_permission` 会提前返回 `needsPermission`，由调用方用 `agent_permission` 应答；`agent_wait` 可继续等待。自动续跑、破坏性权限保护与桌面端任务共用同一 `AgentTaskManager` 和审计日志。
+- **终端同步**：前端把最近命令块与证物袋尽力同步到数据目录的 `terminal-blocks.json` / `evidence-packs.json`（对应 RPC `terminal.blocks.sync` / `terminal.evidence.sync`），MCP 服务直接读取这些文件；`localStorage` 仍是前端权威数据源。
+- **协议**：换行分隔 JSON-RPC 2.0，协议版本 `2024-11-05`（可协商 `2025-03-26` / `2025-06-18`），`stdout` 只输出协议帧。
+
+完整工具/资源列表、客户端配置示例与安全说明见 [MCP_SERVER.md](./MCP_SERVER.md)。
 
 ## 数据边界
 

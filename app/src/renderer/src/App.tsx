@@ -63,6 +63,12 @@ const CommandPalette = lazy(() =>
 const EnvSetupDialog = lazy(() =>
   import('@/components/EnvSetupDialog').then((m) => ({ default: m.EnvSetupDialog }))
 )
+const ReviewPanel = lazy(() =>
+  import('@/components/ReviewPanel').then((m) => ({ default: m.ReviewPanel }))
+)
+const RacePanel = lazy(() =>
+  import('@/components/RacePanel').then((m) => ({ default: m.RacePanel }))
+)
 const BackgroundMedia = lazy(() =>
   import('@/components/BackgroundMedia').then((m) => ({ default: m.BackgroundMedia }))
 )
@@ -158,6 +164,8 @@ export default function App() {
   const refreshRepo = useAppStore((state) => state.refreshRepo)
   const envStatus = useAppStore((state) => state.envStatus)
   const envSetupOpen = useAppStore((state) => state.envSetupOpen)
+  const reviewPanelOpen = useAppStore((state) => state.reviewPanelOpen)
+  const racePanelOpen = useAppStore((state) => state.racePanelOpen)
   const envBannerDismissed = useAppStore((state) => state.envBannerDismissed)
   const setEnvSetupOpen = useAppStore((state) => state.setEnvSetupOpen)
   const dismissEnvBanner = useAppStore((state) => state.dismissEnvBanner)
@@ -672,6 +680,16 @@ export default function App() {
       {envSetupOpen ? (
         <Suspense fallback={null}>
           <EnvSetupDialog />
+        </Suspense>
+      ) : null}
+      {reviewPanelOpen ? (
+        <Suspense fallback={null}>
+          <ReviewPanel />
+        </Suspense>
+      ) : null}
+      {racePanelOpen ? (
+        <Suspense fallback={null}>
+          <RacePanel />
         </Suspense>
       ) : null}
       <Dialog

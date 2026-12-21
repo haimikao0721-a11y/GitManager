@@ -489,6 +489,8 @@ json TerminalAppearanceSettings::ToJson() const {
         {"ansiMagenta", ansiMagenta},
         {"ansiCyan", ansiCyan},
         {"backgroundImage", backgroundImage},
+        {"skin", skin},
+        {"skinMotion", skinMotion},
     };
 }
 
@@ -513,6 +515,8 @@ TerminalAppearanceSettings TerminalAppearanceSettings::FromJson(const json& valu
     item.ansiMagenta = SafeString(value, "ansiMagenta", "");
     item.ansiCyan = SafeString(value, "ansiCyan", "");
     item.backgroundImage = SafeString(value, "backgroundImage", "");
+    item.skin = SafeString(value, "skin", "auto");
+    item.skinMotion = SafeBool(value, "skinMotion", true);
     item.Normalize();
     return item;
 }
@@ -550,6 +554,12 @@ void TerminalAppearanceSettings::Normalize() {
     ansiCyan = NormalizeHexColor(ansiCyan);
     backgroundImage = Trim(backgroundImage);
     if (backgroundImage.size() > 2048) backgroundImage.resize(2048);
+    skin = ToLower(Trim(skin));
+    if (!(skin.empty() || skin == "auto" || skin == "christmas" || skin == "spring" ||
+          skin == "midautumn" || skin == "halloween" || skin == "sakura" || skin == "starry")) {
+        skin = "auto";
+    }
+    skinMotion = skinMotion ? true : false;
 }
 
 json ThemeCombo::ToJson() const {

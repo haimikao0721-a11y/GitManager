@@ -16,6 +16,7 @@ import {
 import { TERMINAL_COLOR_SCHEMES, terminalTheme } from '@/lib/terminalTheme'
 import { normalizeHex, backgroundMediaUrl } from '@/lib/appearance'
 import { Button, Card, Field, Input, SectionTitle, Select, Tooltip } from '@/components/ui'
+import { TerminalSkinSettings } from '@/components/TerminalSkinSettings'
 import { cn } from '@/lib/utils'
 
 const FONT_OPTIONS = [
@@ -448,6 +449,8 @@ export function TerminalAppearanceSettings({ onPreview }: { onPreview?: () => vo
               })}
             </div>
           </Field>
+
+          <TerminalSkinSettings />
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <ColorControl

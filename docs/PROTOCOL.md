@@ -59,11 +59,15 @@ Content-Type: application/json
   "foreground": "",
   "background": "",
   "cursor": "",
-  "selectionBackground": ""
+  "selectionBackground": "",
+  "skin": "auto",
+  "skinMotion": true
 }
 ```
 
 `fontSize` 范围为 12-48，`lineHeight` 范围为 1.0-2.0，`opacity` 范围为 0-100；空颜色表示跟随当前主题。
+
+`skin` 为终端季节皮肤：`""`（关闭）、`auto`（按日期在圣诞 12/10–1/3、春节与中秋农历窗口、万圣夜 10/24–11/1、樱花 3/20–4/20、星夜 7/10–8/25 之间自动匹配）或固定值 `christmas` / `spring` / `midautumn` / `halloween` / `sakura` / `starry`；未知值归一化为 `auto`。`skinMotion` 控制是否播放动画（默认 `true`，系统开启“减少动态效果”时前端仍会冻结动画）。皮肤激活时会临时接管终端基础配色与 ANSI 调色板，显式的自定义颜色字段仍然优先。
 
 `settings.appearance.backgroundImage` 支持内置 `preset:*`、本地背景文件名（图片/GIF/MP4/WebM/OGV）或 http(s) 远程 URL。远程 URL 带媒体扩展名时按图片/视频处理，否则按可嵌入网页壁纸处理；本地视频上限 100 MB，图片上限 25 MB，`/api/background` 对视频提供 Range 流式读取。
 
@@ -230,6 +234,15 @@ Content-Type: application/json
 | `GET /terminal/stream?id=...` | – | 兼容的 chunked 输出流 |
 
 Shell 只接受 `auto / pwsh / powershell / cmd`；每个仓库由前端限制终端数量（默认 4，可在设置调整）。
+
+### 终端活动同步（供外部 MCP 服务读取）
+
+| 方法 | 参数 | 说明 |
+| --- | --- | --- |
+| `terminal.blocks.sync` | `{repoPath, tabId, blocks:[…]}` | 把某标签页最近命令块合并写入数据目录 `terminal-blocks.json`（每标签页保留最近 20 条、每仓库 12 个标签页、最多 40 个仓库，最近更新的仓库排最前） |
+| `terminal.evidence.sync` | `{packs:[…]}` | 整体写入 `evidence-packs.json`（最多 30 个证物袋，Markdown 超 65536 字节按 UTF-8 边界截断） |
+
+两个方法均由前端即发即忘调用，失败不影响终端功能；`localStorage` 仍是前端权威数据源。读取方为 `gitcore --mcp-server`（详见 [MCP_SERVER.md](./MCP_SERVER.md)）。
 
 ## 应用辅助接口
 

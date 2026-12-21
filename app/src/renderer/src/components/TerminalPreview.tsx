@@ -4,6 +4,8 @@ import type { TerminalAppearanceSettings, Theme } from '@/types/api'
 import { useI18n } from '@/lib/i18n'
 import { backgroundMediaUrl } from '@/lib/appearance'
 import { colorWithAlpha, resolveTerminalTheme } from '@/lib/terminalAppearance'
+import { resolveActiveTerminalSkin } from '@/lib/terminalSkins'
+import { TerminalSkinLayer } from '@/components/TerminalSkinLayer'
 import { cn } from '@/lib/utils'
 
 const TRANSPARENCY_BACKDROP = {
@@ -34,6 +36,10 @@ export function TerminalPreview({
   const surface = colorWithAlpha(
     resolvedTheme.background || '#0f1013',
     appearance.opacity / 100
+  )
+  const activeSkin = useMemo(
+    () => resolveActiveTerminalSkin(appearance.skin),
+    [appearance.skin]
   )
 
   return (
@@ -74,6 +80,11 @@ export function TerminalPreview({
             style={{ backgroundColor: surface }}
           />
         )}
+        <TerminalSkinLayer
+          skin={activeSkin.id}
+          motion={appearance.skinMotion}
+          compact
+        />
 
         <div
           className="relative z-10 h-full overflow-hidden p-3"
