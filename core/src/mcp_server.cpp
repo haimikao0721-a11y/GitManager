@@ -1,5 +1,7 @@
 #include "mcp_server.hpp"
 
+#include "agent_index.hpp"
+#include "host_ipc.hpp"
 #include "rpc_engine.hpp"
 #include "version.hpp"
 
@@ -173,6 +175,52 @@ struct AgentWaitResult {
     bool needsPermission = false;
 };
 
+// Route task control to the owning host. New tasks prefer the running desktop
+// host (so they appear live in the app); a standalone MCP server executes them
+// itself when no desktop host is available.
+json AgentControlCall(const std::string& method, const json& params) {
+    auto& index = AgentIndex::Instance();
+    const std::string taskId =
+        method == "agent.task.start"
+            ? std::string()
+            : (params.contains("taskId") && params["taskId"].is_string()
+                   ? params["taskId"].get<std::string>()
+                   : (params.contains("id") && params["id"].is_string()
+                          ? params["id"].get<std::string>()
+                          : std::string()));
+    std::string ownerHost;
+    std::string ownerPipe, ownerToken, ownerKind;
+    bool proxy = false;
+    if (!taskId.empty()) {
+        if (index.GetTaskOwnerHost(taskId, ownerHost)) {
+            if (ownerHost != index.HostId()) {
+                proxy = index.GetHostEndpoint(ownerHost, ownerPipe, ownerToken, ownerKind);
+                if (!proxy) {
+                    throw std::runtime_error("task owning host is unavailable: " + ownerHost);
+                }
+            }
+        }
+    } else if (method == "agent.task.start") {
+        proxy = index.FindProxyHost(ownerPipe, ownerToken, ownerKind);
+    }
+    if (proxy) {
+        json response;
+        std::string err;
+        if (HostPipeRpc(ownerPipe, ownerToken, method, params, response, err)) {
+            if (response.value("ok", false)) return response.value("result", json::object());
+            const json e = response.contains("error") && response["error"].is_object()
+                               ? response["error"]
+                               : json::object();
+            throw std::runtime_error(e.value("message", "host proxy error"));
+        }
+        if (method != "agent.task.start" || err.find("read host proxy") != std::string::npos) {
+            throw std::runtime_error(err.empty() ? "host proxy unavailable" : err);
+        }
+        // Connection failed before the request reached the desktop host: fall back locally.
+    }
+    return Dispatch(method, params);
+}
+
 AgentWaitResult WaitForAgentTask(const std::string& taskId, json current, int timeoutMs) {
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(1, timeoutMs));
@@ -190,7 +238,7 @@ AgentWaitResult WaitForAgentTask(const std::string& taskId, json current, int ti
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
         try {
-            const json got = Dispatch("agent.task.get", json{{"id", taskId}});
+            const json got = AgentControlCall("agent.task.get", json{{"id", taskId}});
             if (got.is_object() && got.contains("task") && got["task"].is_object()) {
                 current = got["task"];
             }
@@ -495,7 +543,7 @@ json HandleAgentDispatch(const json& args, const std::string& defaultRepo) {
     const json configValues = args.contains("configValues") && args["configValues"].is_object()
                                   ? args["configValues"]
                                   : json::object();
-    json started = Dispatch("agent.task.start", json{
+    json started = AgentControlCall("agent.task.start", json{
                                                      {"alias", alias},
                                                      {"prompt", prompt},
                                                      {"repoPath", repo},
@@ -531,7 +579,7 @@ json HandleAgentDispatch(const json& args, const std::string& defaultRepo) {
 json HandleAgentWait(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
-    json got = Dispatch("agent.task.get", json{{"id", taskId}});
+    json got = AgentControlCall("agent.task.get", json{{"id", taskId}});
     json task = got.is_object() && got.contains("task") ? got["task"] : json::object();
     const int timeoutMs = static_cast<int>(ClampInt(AInt(args, "timeoutMs", 120000), 1000, 600000));
     const AgentWaitResult waited = WaitForAgentTask(taskId, task, timeoutMs);
@@ -547,7 +595,7 @@ json HandleAgentWait(const json& args) {
 json HandleAgentTaskGet(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
-    json got = Dispatch("agent.task.get", json{{"id", taskId}});
+    json got = AgentControlCall("agent.task.get", json{{"id", taskId}});
     if (got.is_object() && got.contains("task")) got["task"] = SanitizeTask(got["task"]);
     return got;
 }
@@ -564,14 +612,67 @@ json HandleAgentPermission(const json& args) {
         throw std::runtime_error(
             "optionId is required when outcome is selected (inspect task.pendingPermission.options)");
     }
-    return Dispatch("agent.task.permission",
-                    json{{"taskId", taskId}, {"outcome", outcome}, {"optionId", optionId}});
+    return AgentControlCall("agent.task.permission",
+                            json{{"taskId", taskId}, {"outcome", outcome}, {"optionId", optionId}});
 }
 
 json HandleAgentCancel(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
-    return Dispatch("agent.task.cancel", json{{"id", taskId}});
+    return AgentControlCall("agent.task.cancel", json{{"id", taskId}});
+}
+
+json HandleAgentThreads(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    return AgentIndex::Instance().ListThreads(args);
+}
+
+json HandleAgentTimeline(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    std::string threadId = Trim(AString(args, "threadId"));
+    if (threadId.empty()) threadId = Trim(AString(args, "id"));
+    if (threadId.empty()) throw std::runtime_error("threadId is required");
+    const int limit = static_cast<int>(ClampInt(AInt(args, "limit", 200), 1, 1000));
+    return AgentIndex::Instance().Timeline(threadId, limit);
+}
+
+json HandleAgentTaskTranscript(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string taskId = Trim(AString(args, "taskId"));
+    if (taskId.empty()) throw std::runtime_error("taskId is required");
+    const std::string kind = Trim(AString(args, "kind", "output"));
+    const long long offset = std::max<long long>(0, AInt(args, "offset", 0));
+    const long long limit = ClampInt(AInt(args, "limit", 16000), 1, 1024 * 1024);
+    return AgentIndex::Instance().ReadTranscript(taskId, kind, offset, limit);
+}
+
+json HandleAgentGrepSearch(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string query = AString(args, "query");
+    if (query.empty()) throw std::runtime_error("query is required");
+    const std::string mode = AString(args, "mode", "literal");
+    const int limit = static_cast<int>(ClampInt(AInt(args, "limit", 20), 1, 100));
+    const std::string sourceType = Trim(AString(args, "sourceType"));
+    return AgentIndex::Instance().GrepSearch(query, mode, limit, sourceType);
+}
+
+json HandleAgentGlobalState() {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    return AgentIndex::Instance().GlobalState();
+}
+
+json HandleAgentAssets(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    return AgentIndex::Instance().ListSourceAssets(args);
+}
+
+json HandleAgentAssetIndex(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string path = Trim(AString(args, "path"));
+    if (path.empty()) throw std::runtime_error("path is required");
+    return AgentIndex::Instance().IndexSourceAsset(
+        path, AString(args, "ownerType", "attachment"), AString(args, "ownerId"),
+        AString(args, "kind"), AString(args, "authorAlias"), AString(args, "authorModel"));
 }
 
 // ---------------------------------------------------------------------------
@@ -721,6 +822,56 @@ json ToolsList() {
         "agent_cancel",
         "Cancel a running agent task.",
         Schema(json{{"taskId", StrProp("Task id")}}, json::array({"taskId"}))));
+    tools.push_back(Tool(
+        "agent_threads",
+        "List indexed agent threads (sessions) with task/node/artifact counts and archive state.",
+        Schema(json{{"repoPath", StrProp("Optional repository path filter")},
+                    {"includeArchived", BoolProp("Include archived threads (default false)")},
+                    {"limit", IntProp("Maximum threads (default 50, max 500)")}})));
+    tools.push_back(Tool(
+        "agent_timeline",
+        "Get the node timeline (task start/end, permission, checkpoint, restore, ...) for a thread.",
+        Schema(json{{"threadId", StrProp("Thread id returned by agent_threads")},
+                    {"limit", IntProp("Maximum nodes (default 200, max 1000)")}},
+               json::array({"threadId"}))));
+    tools.push_back(Tool(
+        "agent_task_transcript",
+        "Read a bounded window of an indexed task transcript (output, prompt or thought).",
+        Schema(json{{"taskId", StrProp("Task id")},
+                    {"kind", EnumProp("Transcript kind (default output)", {"output", "prompt", "thought"})},
+                    {"offset", IntProp("Byte offset (default 0)")},
+                    {"limit", IntProp("Maximum bytes (default 16000, max 1048576)")}},
+               json::array({"taskId"}))));
+    tools.push_back(Tool(
+        "agent_grep_search",
+        "Search the global 24h agent index cache using literal grep, regex or FTS keyword mode.",
+        Schema(json{{"query", StrProp("Search text or regular expression")},
+                    {"mode", EnumProp("Search mode (default literal)", {"literal", "regex", "fts"})},
+                    {"sourceType", StrProp("Optional source type filter (task, evidence, terminal_command, ...)")},
+                    {"limit", IntProp("Maximum hits (default 20, max 100)")}},
+               json::array({"query"}))));
+    tools.push_back(Tool(
+        "agent_global_state",
+        "Read the shared global state view (index locations, retention policy, hosts, recent threads and key nodes).",
+        Schema(json::object())));
+    tools.push_back(Tool(
+        "agent_assets",
+        "List indexed source assets (images/video/audio/documents) with their storage location metadata.",
+        Schema(json{{"kind", StrProp("Optional kind filter: image/video/audio/document/file")},
+                    {"ownerType", StrProp("Optional owner type filter")},
+                    {"ownerId", StrProp("Optional owner id filter")},
+                    {"includeArchived", BoolProp("Include archived assets (default false)")},
+                    {"limit", IntProp("Maximum assets (default 100, max 500)")}})));
+    tools.push_back(Tool(
+        "agent_asset_index",
+        "Index an existing media/document file by path (path + hash + metadata only; content is never copied into SQLite).",
+        Schema(json{{"path", StrProp("Absolute path to an existing local file")},
+                    {"kind", StrProp("Optional kind override")},
+                    {"ownerType", StrProp("Optional owner type (default attachment)")},
+                    {"ownerId", StrProp("Optional owner id")},
+                    {"authorAlias", StrProp("Optional source alias")},
+                    {"authorModel", StrProp("Optional source model")}},
+               json::array({"path"}))));
     return tools;
 }
 
@@ -732,6 +883,9 @@ bool IsKnownTool(const std::string& name) {
         "repo_file",          "terminal_recent_commands", "terminal_evidence",
         "agents_list",        "agent_dispatch",    "agent_wait",
         "agent_task_get",     "agent_permission",  "agent_cancel",
+        "agent_threads",      "agent_timeline",    "agent_task_transcript",
+        "agent_grep_search",  "agent_global_state", "agent_assets",
+        "agent_asset_index",
     };
     return std::find(names.begin(), names.end(), name) != names.end();
 }
@@ -755,6 +909,13 @@ json CallTool(const std::string& name, const json& args, const std::string& defa
     if (name == "agent_task_get") return HandleAgentTaskGet(args);
     if (name == "agent_permission") return HandleAgentPermission(args);
     if (name == "agent_cancel") return HandleAgentCancel(args);
+    if (name == "agent_threads") return HandleAgentThreads(args);
+    if (name == "agent_timeline") return HandleAgentTimeline(args);
+    if (name == "agent_task_transcript") return HandleAgentTaskTranscript(args);
+    if (name == "agent_grep_search") return HandleAgentGrepSearch(args);
+    if (name == "agent_global_state") return HandleAgentGlobalState();
+    if (name == "agent_assets") return HandleAgentAssets(args);
+    if (name == "agent_asset_index") return HandleAgentAssetIndex(args);
     throw ProtocolError(-32602, "Unknown tool: " + name);
 }
 
@@ -786,6 +947,11 @@ json ListResources(const std::string& defaultRepo) {
         "Command blocks synced from the Git Manager desktop terminal", "application/json");
     add("gitmgr://terminal/evidence", "Terminal evidence packs",
         "Metadata for evidence packs synced from the Git Manager desktop app", "application/json");
+    add("gitmgr://state/global", "Shared global state",
+        "Read-only global agent index state (locations, retention, hosts, recent threads)",
+        "application/json");
+    add("gitmgr://agent/threads", "Agent threads",
+        "Indexed agent session threads", "application/json");
     const json packs = LoadJsonFile(DataFile(L"evidence-packs.json"));
     if (packs.is_array()) {
         size_t count = 0;
@@ -833,6 +999,13 @@ json ReadResource(const std::string& uri, const std::string& defaultRepo) {
         return content("application/json",
                        HandleTerminalEvidence(json{{"limit", 30}, {"includeMarkdown", false}}, "")
                            .dump(2));
+    }
+    if (uri == "gitmgr://state/global") {
+        return content("application/json", HandleAgentGlobalState().dump(2));
+    }
+    if (uri == "gitmgr://agent/threads") {
+        return content("application/json",
+                       HandleAgentThreads(json{{"limit", 50}, {"includeArchived", true}}).dump(2));
     }
     const std::string evidencePrefix = "gitmgr://terminal/evidence/";
     if (uri.rfind(evidencePrefix, 0) == 0) {

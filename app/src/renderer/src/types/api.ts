@@ -432,6 +432,21 @@ export interface SystemInfo {
   cwd: string
   home: string
   git: GitInfo
+  resources?: {
+    tier: 'low' | 'balanced' | 'high' | string
+    totalRamMb: number
+    availRamMb: number
+    commitAvailMb: number
+    vramMb: number
+    lowVram: boolean
+    reduceEffects: boolean
+    maxConcurrentAgents: number
+    outputTailBytes: number
+    thoughtTailBytes: number
+    stepsTail: number
+    maxQueuedTasks: number
+    [key: string]: unknown
+  }
 }
 
 export interface RepoInfo {

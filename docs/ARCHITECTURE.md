@@ -41,7 +41,10 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/main.cpp` | RPC 分发、stdio 模式、HTTP 服务、终端接口、浏览器拉起、单实例与心跳退出 |
 | `core/src/acp.hpp/cpp` | ACP stdio 子进程、authenticate 握手、后台任务调度与权限回调 |
 | `core/src/mcp_bridge.hpp/cpp` | 命名管道 MCP 桥，供「大脑」ACP 再调度其它 ACP |
-| `core/src/mcp_server.hpp/cpp` | `--mcp-server` 标准 MCP over stdio 服务：对外暴露仓库读取、终端同步数据与 ACP 编排 |
+| `core/src/mcp_server.hpp/cpp` | `--mcp-server` 标准 MCP over stdio 服务：对外暴露仓库读取、终端同步数据、SQLite 索引与 ACP 编排 |
+| `core/src/agent_index.hpp/cpp` | SQLite 索引与生命周期：线程/任务/节点/上下文/产物/用量/保留策略/24h grep/全局状态/资源档位与跨进程槽位 |
+| `core/src/host_ipc.hpp/cpp` | 桌面宿主命名管道 RPC 代理与 MCP 客户端转发（多进程任务归属路由） |
+| `core/third_party/sqlite/` | 静态编译的 SQLite amalgamation 3.49.1（WAL + FTS5，公有领域） |
 | `app/.../SchedulerPage.tsx` | 任务看板、方案串行编排、大脑调度、智能路由 |
 | `docs/AGENT_ORCHESTRATION.md` | CLI ACP / 桌面 GUI / 调度分层说明 |
 | `core/src/launcher.cpp` | Win32 GUI 启动器（打包为 `dist/Git管理器.exe`） |
@@ -109,6 +112,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 
 ## 安全边界
 
+- **Agent 索引与资源治理**：`<dataDir>/gitmanager.db`（SQLite WAL + FTS5）只存索引/生命周期元数据，正文按路径写入 `storage/`，grep 热缓存强制 24h 过期并按配额淘汰。载荷过期只清重内容，保留 Fusion 式骨架；归档永久保护。硬件档位（8 GB 内存/2 GB 显存自动 `low`）限制并发、尾部缓冲与任务内存阈值，低档位关闭皮肤动画、背景视频循环与模糊效果。详见 [AGENT_INDEX_ARCHITECTURE.md](AGENT_INDEX_ARCHITECTURE.md)。
 - HTTP 服务仅监听 `127.0.0.1`，无外网暴露；Tauri 与 WebView2 均配置 CSP。
 - 所有 Git / SSH 进程调用使用 `CreateProcessW` 参数数组，杜绝 shell 注入；分支/签出/合并参数拒绝 leading `-` 和控制字符。
 - Git 凭据页面在前端过滤仅显示 Git / 代码托管相关条目，默认遮挡敏感 Token。

@@ -2,6 +2,8 @@
 #include "rpc_methods.generated.hpp"
 #include "rpc_params.generated.hpp"
 #include "mcp_bridge.hpp"
+#include "agent_index.hpp"
+#include "host_ipc.hpp"
 #include "acp.hpp"
 #include "version.hpp"
 
@@ -779,6 +781,14 @@ json Dispatch(const std::string& method, const json& params) {
             {"cwd", PathToUtf8(fs::current_path())},
             {"home", HomeDir()},
             {"git", CheckGitVersion(false)},
+            {"resources", ResourceProfileJson()},
+        };
+    }
+    if (method == "system.resources") {
+        return json{
+            {"profile", ResourceProfileJson()},
+            {"retention", AgentIndex::Instance().GetRetention()},
+            {"index", AgentIndex::Instance().Status()},
         };
     }
     if (method == "system.diagnostics") {
@@ -892,6 +902,7 @@ json Dispatch(const std::string& method, const json& params) {
             throw std::runtime_error(
                 UiText("写入终端命令块缓存失败。", "Failed to write terminal command cache."));
         }
+        AgentIndex::Instance().IndexTerminalBlocks(repoPath, tabId, blocks);
         return json{{"ok", true}, {"reposStored", nextRepos.size()}, {"blocksStored", blocks.size()}};
     }
     if (method == "terminal.evidence.sync") {
@@ -935,6 +946,7 @@ json Dispatch(const std::string& method, const json& params) {
             throw std::runtime_error(
                 UiText("写入证物袋缓存失败。", "Failed to write evidence pack cache."));
         }
+        AgentIndex::Instance().IndexEvidencePacks(packs);
         return json{{"ok", true}, {"count", packs.size()}};
     }
 
@@ -1886,6 +1898,228 @@ json Dispatch(const std::string& method, const json& params) {
         return result;
     }
 
+    // Agent index / retention / timeline / grep / shared state -------------
+    auto readLongLong = [&](const char* key, long long fallback) -> long long {
+        if (!params.contains(key)) return fallback;
+        const json& value = params[key];
+        if (value.is_number_unsigned()) return static_cast<long long>(value.get<unsigned long long>());
+        if (value.is_number_integer()) return value.get<long long>();
+        if (value.is_number_float()) return static_cast<long long>(value.get<double>());
+        return fallback;
+    };
+    if (method == "agent.index.status") {
+        return AgentIndex::Instance().Status();
+    }
+    if (method == "agent.host.status") {
+        return json{{"index", AgentIndex::Instance().Status()},
+                    {"hosts", AgentIndex::Instance().Hosts()}};
+    }
+    if (method == "agent.hosts.list") {
+        return json{{"hosts", AgentIndex::Instance().Hosts()}};
+    }
+    if (method == "agent.retention.get") {
+        return json{{"retention", AgentIndex::Instance().GetRetention()}};
+    }
+    if (method == "agent.retention.set") {
+        json patch = params;
+        if (params.contains("patch") && params["patch"].is_object()) patch = params["patch"];
+        return json{{"retention", AgentIndex::Instance().SetRetention(patch)}};
+    }
+    if (method == "agent.index.sweep") {
+        long long now = readLongLong("now", 0);
+        const bool includeGrep = B(params, "includeGrep", true);
+        return json{{"ok", true}, {"result", AgentIndex::Instance().Sweep(now, includeGrep)}};
+    }
+    if (method == "agent.context.sync") {
+        return AgentIndex::Instance().SyncContext(params);
+    }
+    if (method == "agent.context.get") {
+        std::string threadId = Trim(S(params, "threadId"));
+        if (threadId.empty()) throw std::runtime_error(UiText("缺少 threadId。", "Missing threadId."));
+        return AgentIndex::Instance().GetContext(threadId);
+    }
+    if (method == "agent.compaction.record") {
+        return AgentIndex::Instance().RecordCompaction(params);
+    }
+    if (method == "agent.thread.list") {
+        return AgentIndex::Instance().ListThreads(params);
+    }
+    if (method == "agent.thread.get") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少会话 id。", "Missing thread id."));
+        return AgentIndex::Instance().GetThread(id);
+    }
+    if (method == "agent.thread.timeline") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少会话 id。", "Missing thread id."));
+        const int limit = static_cast<int>(std::clamp<long long>(readLongLong("limit", 200), 1, 1000));
+        return AgentIndex::Instance().Timeline(id, limit);
+    }
+    if (method == "agent.thread.archive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少会话 id。", "Missing thread id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("thread", id, true, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}, {"thread", AgentIndex::Instance().GetThread(id)}};
+    }
+    if (method == "agent.thread.unarchive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少会话 id。", "Missing thread id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("thread", id, false, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}, {"thread", AgentIndex::Instance().GetThread(id)}};
+    }
+    if (method == "agent.thread.delete") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少会话 id。", "Missing thread id."));
+        std::string error;
+        if (!AgentIndex::Instance().DeleteThread(id, B(params, "force", false), &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.task.records") {
+        return AgentIndex::Instance().ListTasks(params);
+    }
+    if (method == "agent.task.archive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少任务 id。", "Missing task id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("task", id, true, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.task.unarchive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少任务 id。", "Missing task id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("task", id, false, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.task.delete") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少任务 id。", "Missing task id."));
+        std::string error;
+        if (!AgentIndex::Instance().DeleteEntity("task", id, B(params, "force", false), &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.task.transcript") {
+        std::string taskId = Trim(S(params, "taskId"));
+        if (taskId.empty()) throw std::runtime_error(UiText("缺少 taskId。", "Missing taskId."));
+        const std::string kind = Trim(S(params, "kind", "output"));
+        const long long offset = std::max<long long>(0, readLongLong("offset", 0));
+        const long long limit = readLongLong("limit", 16000);
+        return AgentIndex::Instance().ReadTranscript(taskId, kind, offset, limit);
+    }
+    if (method == "agent.node.list") {
+        return AgentIndex::Instance().ListNodes(params);
+    }
+    if (method == "agent.node.restore") {
+        std::string nodeId = Trim(S(params, "nodeId"));
+        if (nodeId.empty()) nodeId = Trim(S(params, "id"));
+        if (nodeId.empty()) throw std::runtime_error(UiText("缺少节点 id。", "Missing node id."));
+        return AgentIndex::Instance().RestoreNode(nodeId);
+    }
+    if (method == "agent.artifact.list") {
+        return AgentIndex::Instance().ListArtifacts(params);
+    }
+    if (method == "agent.artifact.sync") {
+        return AgentIndex::Instance().SyncFrontendArtifacts(params);
+    }
+    if (method == "agent.artifact.archive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少产物 id。", "Missing artifact id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("artifact", id, true, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.artifact.unarchive") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少产物 id。", "Missing artifact id."));
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity("artifact", id, false, &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.artifact.delete") {
+        std::string id = Trim(S(params, "id"));
+        if (id.empty()) throw std::runtime_error(UiText("缺少产物 id。", "Missing artifact id."));
+        std::string error;
+        if (!AgentIndex::Instance().DeleteEntity("artifact", id, B(params, "force", false), &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.record.archive") {
+        std::string entityType = Trim(S(params, "entityType"));
+        std::string id = Trim(S(params, "id"));
+        if (entityType.empty() || id.empty()) {
+            throw std::runtime_error(UiText("缺少 entityType 或 id。", "Missing entityType or id."));
+        }
+        std::string error;
+        if (!AgentIndex::Instance().ArchiveEntity(entityType, id, B(params, "archived", true), &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.record.delete") {
+        std::string entityType = Trim(S(params, "entityType"));
+        std::string id = Trim(S(params, "id"));
+        if (entityType.empty() || id.empty()) {
+            throw std::runtime_error(UiText("缺少 entityType 或 id。", "Missing entityType or id."));
+        }
+        std::string error;
+        if (!AgentIndex::Instance().DeleteEntity(entityType, id, B(params, "force", false), &error)) {
+            throw std::runtime_error(error);
+        }
+        return json{{"ok", true}};
+    }
+    if (method == "agent.grep.index") {
+        std::string sourceType = Trim(S(params, "sourceType", "manual"));
+        std::string sourceId = Trim(S(params, "sourceId"));
+        std::string title = Trim(S(params, "title"));
+        std::string text = S(params, "text");
+        if (text.empty()) throw std::runtime_error(UiText("缺少 text。", "Missing text."));
+        std::string mime = Trim(S(params, "mime", "text/plain"));
+        return AgentIndex::Instance().GrepIndex(sourceType, sourceId, title, text, mime);
+    }
+    if (method == "agent.grep.search") {
+        std::string query = S(params, "query");
+        if (query.empty()) throw std::runtime_error(UiText("缺少 query。", "Missing query."));
+        std::string mode = S(params, "mode", "literal");
+        const int limit = static_cast<int>(std::clamp<long long>(readLongLong("limit", 20), 1, 100));
+        std::string sourceType = Trim(S(params, "sourceType"));
+        return AgentIndex::Instance().GrepSearch(query, mode, limit, sourceType);
+    }
+    if (method == "agent.grep.stats") {
+        return AgentIndex::Instance().GrepStats();
+    }
+    if (method == "agent.asset.index") {
+        std::string path = Trim(S(params, "path"));
+        if (path.empty()) throw std::runtime_error(UiText("缺少 path。", "Missing path."));
+        return AgentIndex::Instance().IndexSourceAsset(
+            path, S(params, "ownerType", "attachment"), S(params, "ownerId"),
+            S(params, "kind"), S(params, "authorAlias"), S(params, "authorModel"));
+    }
+    if (method == "agent.asset.list") {
+        return AgentIndex::Instance().ListSourceAssets(params);
+    }
+    if (method == "agent.globalState.get") {
+        return AgentIndex::Instance().GlobalState();
+    }
+
     throw RpcError("method_not_found",
                    UiText("未知方法：" + method, "Unknown method: " + method));
 }
@@ -2287,7 +2521,7 @@ bool OpenEditorSafe(const std::string& targetRaw, const std::string& editorRaw) 
 }
 
 
-void InitBackendState(const std::string& configPathOverride) {
+void InitBackendState(const std::string& configPathOverride, const std::string& hostKind) {
     if (!configPathOverride.empty()) g_configPath = configPathOverride;
     if (g_configPath.empty()) g_configPath = GetEnvUtf8("GIT_SWITCHER_V2_CONFIG");
     if (g_configPath.empty()) g_configPath = Config::DefaultConfigPath();
@@ -2300,6 +2534,8 @@ void InitBackendState(const std::string& configPathOverride) {
     g_config = Config::Load(g_configPath);
     if (!existed) g_config.Save(g_configPath);
     Log("core started, config=" + g_configPath);
+    AgentIndex::Instance().Init(hostKind.empty() ? "core" : hostKind);
+    StartHostIpcService();
     AgentTaskManager::Instance().RestoreTasks(
         PathToUtf8(PathFromUtf8(g_dataDir) / L"agent-tasks.json"), g_config);
     McpBridge::Instance().Start();

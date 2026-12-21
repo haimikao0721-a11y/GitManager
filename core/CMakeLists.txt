@@ -1,9 +1,21 @@
 cmake_minimum_required(VERSION 3.20)
-project(GitAccountSwitcherV2Core LANGUAGES CXX RC)
+project(GitAccountSwitcherV2Core LANGUAGES C CXX RC)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_library(gmsqlite STATIC
+    third_party/sqlite/sqlite3.c
+)
+target_include_directories(gmsqlite PUBLIC third_party/sqlite)
+target_compile_definitions(gmsqlite PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_DQS=0
+    SQLITE_ENABLE_FTS5
+    SQLITE_DEFAULT_WAL_SYNCHRONOUS=1
+)
 
 add_executable(gitcore
     src/main.cpp
@@ -11,6 +23,8 @@ add_executable(gitcore
     src/acp.cpp
     src/mcp_bridge.cpp
     src/mcp_server.cpp
+    src/agent_index.cpp
+    src/host_ipc.cpp
     src/config.cpp
     src/git.cpp
     src/platform.cpp
@@ -23,7 +37,7 @@ target_include_directories(gitcore PRIVATE src)
 target_compile_definitions(gitcore PRIVATE UNICODE _UNICODE
     CPPHTTPLIB_THREAD_POOL_COUNT=24
 )
-target_link_libraries(gitcore PRIVATE advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp)
+target_link_libraries(gitcore PRIVATE gmsqlite advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp psapi)
 
 if(MINGW)
     target_link_options(gitcore PRIVATE -static -static-libgcc -static-libstdc++)
@@ -70,6 +84,8 @@ add_executable(gitnative WIN32
     src/rpc_engine.cpp
     src/acp.cpp
     src/mcp_bridge.cpp
+    src/agent_index.cpp
+    src/host_ipc.cpp
     src/config.cpp
     src/git.cpp
     src/platform.cpp
@@ -85,8 +101,9 @@ add_custom_command(TARGET gitnative POST_BUILD
 target_include_directories(gitnative PRIVATE src)
 target_compile_definitions(gitnative PRIVATE UNICODE _UNICODE)
 target_link_libraries(gitnative PRIVATE
+    gmsqlite
     d2d1 dwrite dwmapi imm32 windowscodecs
-    advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp
+    advapi32 bcrypt winhttp wininet ole32 shell32 user32 ws2_32 comdlg32 uuid gdi32 dbghelp psapi
 )
 if(MINGW)
     target_link_options(gitnative PRIVATE -mwindows -static -static-libgcc -static-libstdc++)

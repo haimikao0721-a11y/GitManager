@@ -476,6 +476,18 @@ export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, Ra
 
 let toastId = 1
 
+function applyPerformanceProfile(resources: SystemInfo['resources'] | undefined): void {
+  if (typeof document === 'undefined' || !resources) return
+  const root = document.documentElement
+  const tier = resources.tier || 'balanced'
+  root.dataset.performanceTier = tier
+  if (resources.reduceEffects) root.dataset.reduceEffects = '1'
+  else delete root.dataset.reduceEffects
+  if (tier === 'low') root.dataset.lowSpec = '1'
+  else delete root.dataset.lowSpec
+  window.dispatchEvent(new CustomEvent('gitmgr:performance-profile'))
+}
+
 export const useAppStore = create<AppState>()((set, get) => {
   const setLoading = (key: LoadingKey, value: boolean): void => {
     set((state) => ({ loading: { ...state.loading, [key]: value } }))
@@ -595,6 +607,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           version,
           bootError: ''
         })
+        applyPerformanceProfile(system.resources)
         applyTheme(normalizedConfig.settings.theme, normalizedConfig.settings.appearance)
         applyLanguage(normalizedConfig.settings.language)
         if (isTabsClosedPreference()) {

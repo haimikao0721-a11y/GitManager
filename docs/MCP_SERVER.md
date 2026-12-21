@@ -80,6 +80,26 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 | `agent_task_get` | `{taskId}` | 任务快照（状态、步骤、输出文本） |
 | `agent_permission` | `{taskId, outcome?, optionId?}` | 应答待处理权限；`outcome` 为 `selected`（默认，需 `optionId`）/ `cancelled` / `auto` |
 | `agent_cancel` | `{taskId}` | 取消任务 |
+| `agent_threads` | `{repoPath?, includeArchived?, limit?}` | 列出 SQLite 索引中的 Agent 会话线程及任务/节点/产物计数 |
+| `agent_timeline` | `{threadId, limit?}` | 返回线程节点时间线（任务起止、权限、检查点、恢复等） |
+| `agent_task_transcript` | `{taskId, kind?, offset?, limit?}` | 按窗口读取流式 transcript（`output` / `prompt` / `thought`） |
+| `agent_grep_search` | `{query, mode?, sourceType?, limit?}` | 搜索全局 grep 索引：`literal`（默认）、`regex` 或 `fts`，结果带来源与缓存位置 |
+| `agent_global_state` | – | 读取共享全局状态文件内容（索引位置、保留策略、宿主、近期线程关键节点） |
+| `agent_assets` | `{kind?, ownerType?, ownerId?, includeArchived?, limit?}` | 列出源数据索引（图片/视频/音频/文档等文件的位置与元数据） |
+| `agent_asset_index` | `{path, kind?, ownerType?, ownerId?, authorAlias?, authorModel?}` | 将已存在的本地媒体/文档文件登记为源数据索引，不复制或移动内容 |
+
+### 任务代理与独立运行
+
+- 桌面宿主（`gitcore --serve` 或 `GitNative.exe`）运行时会启动本地命名管道代理并登记到 `hosts` 表（带随机 token）。
+- `gitcore --mcp-server` 派发新任务时优先通过该管道代理给桌面宿主执行，使任务与实时事件出现在桌面端；管道不可达时回退到 MCP 进程本地执行。
+- 已存在任务的控制（`agent_task_get` / `agent_wait` / `agent_permission` / `agent_cancel`）按任务 `owner_host_id` 路由到所属宿主；所属宿主失联会返回明确错误。
+- 没有桌面宿主时，MCP 进程独立执行任务并注册为 `kind=mcp` 宿主；全局并发槽位通过 SQLite `task_slots` 租约跨进程限制。
+
+### 全局 grep 与索引数据
+
+- 任务完成输出、证物袋 Markdown、终端命令块会自动进入 24 小时强制过期的 grep 热缓存；也可用 RPC `agent.grep.index` 手动加入。
+- 搜索返回命中文档的来源（`sourceType`/`sourceId`）、缓存相对路径与行片段；过期后索引行、FTS 条目与缓存文件一起删除。
+- 任务节点、线程、产物归档与保留策略数据直接读自 `<dataDir>/gitmanager.db`，不依赖旧 JSON 缓存（旧文件继续写入用于兼容）。
 
 权限请求返回示例：`agent_dispatch` / `agent_wait` 会返回 `needsPermission: true`，此时检查 `task.pendingPermission.options`，再用 `agent_permission` 传入选中的 `optionId`。`auto` 结果会把该任务后续权限设为自动同意（破坏性请求仍可能继续等待）。
 
@@ -91,6 +111,8 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 | `gitmgr://terminal/commands` | `application/json` | 最近 50 条同步的终端命令块 |
 | `gitmgr://terminal/evidence` | `application/json` | 最多 30 个证物袋的元数据（不含 Markdown） |
 | `gitmgr://terminal/evidence/<id>` | `text/markdown` | 指定证物袋的 Markdown 内容 |
+| `gitmgr://state/global` | `application/json` | 共享全局状态视图（索引位置、保留策略、宿主、近期线程与关键节点） |
+| `gitmgr://agent/threads` | `application/json` | SQLite 索引中的 Agent 会话线程列表 |
 | `gitmgr://repo/status` | `application/json` | 默认仓库状态（需配置 `--repo` 或当前目录可解析仓库） |
 | `gitmgr://repo/diff` | `application/json` | 默认仓库未暂存 Diff |
 | `gitmgr://repo/history` | `application/json` | 默认仓库最近 40 条提交 |
@@ -110,6 +132,9 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 - `terminal.blocks.sync`：前端按 `repoPath + tabId` 防抖 250ms 合并发送，只保留最近 20 个命令块；核心按仓库保留最近 12 个标签页、最多 40 个仓库，最近更新的仓库排在前面，原子写入文件。
 - `terminal.evidence.sync`：每次证物袋列表变化时整体同步（最多 30 个），单个 Markdown 超过 65536 字节会在 UTF-8 边界截断并追加 `… [truncated]`。
 - 同步是即发即忘（`catch` 忽略失败），前端 `localStorage` 仍是权威数据源；若同步失败不会影响终端功能。
+
+- 桌面端/独立模式切换：`gitcore --mcp-server` 在发现运行中的桌面宿主（`desktop` / `native-desktop`）时会把新任务代理给桌面宿主执行；没有桌面宿主或管道连接失败时在自己进程内执行。任务所属宿主记录在 SQLite `tasks.owner_host_id`，后续 `agent_task_get` / `agent_wait` / `agent_permission` / `agent_cancel` 按 owner 路由到对应宿主命名管道。
+- 多进程并发：并发槽位由 SQLite `task_slots` 租约跨进程共享，所有入口（桌面、MCP、评审/赛马/Fusion 子任务）共用同一并发上限；owner 宿主失联时其他进程可接管槽位，但不会自动重放已中断任务。
 
 ## 安全说明
 

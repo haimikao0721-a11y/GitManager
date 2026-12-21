@@ -2,6 +2,20 @@
 
 > 分支：`refactor/opencode-architecture`。本文是进入实现前的设计基线，覆盖 SQLite 索引层、TTL/归档、上下文骨架、节点快照与回溯、全局 grep、跨 Bot 共享状态、多进程宿主模型以及低配机器（8 GB 内存 / 2 GB 显存）的资源治理。
 
+## 实现状态（v1，已落地）
+
+- **核心模块**：`core/src/agent_index.{hpp,cpp}`（SQLite 表/迁移/保留策略/线程-任务-节点-上下文-产物/用量/grep/全局状态/资源档位/并发槽位）、`core/src/host_ipc.{hpp,cpp}`（桌面宿主命名管道代理 + MCP 客户端转发）、`core/src/acp.cpp`（transcript 流式落盘、尾部有界、事件 100ms 合并、子进程 stdout 有界队列/背压/单行上限、任务内存 Watchdog、全局并发槽位与内存准入、任务快照入库）、`core/third_party/sqlite/`（SQLite 3.49.1 amalgamation，WAL + FTS5，`gmsqlite` 静态库同时链接 `gitcore` 与 `GitNative`）。
+- **落盘位置**：`<dataDir>/gitmanager.db`、`storage/transcripts/`、`storage/context/`、`storage/evidence/`、`cache/grep/<yyyymmdd>/`、`state/global-state.json`；旧 `agent-tasks.json` 在新库为空时自动导入，`terminal-blocks.json` / `evidence-packs.json` 继续写入兼容旧 MCP 路径并同步索引。
+- **已实现行为**：
+  - 子代理载荷 30 分钟 / 主代理载荷 48 小时 / 骨架 30 天 / 宽限 10 分钟（RPC 可调，任务级默认按 main/subagent 角色）；过期清理只删载荷与索引文件，保留 task/node 骨架；归档级联保护，取消归档不复活已删载荷，删除归档需 `force=true`。
+  - 任务完成创建 `task_start`/`task_end` 节点、用量原始与日聚合；`agent.node.restore` 以新线程 + `restore` 节点 + `restored_from` 关系 Fork，并克隆最新上下文快照。
+  - 24h 强制过期 grep 缓存（单文档/总配额 + 最旧淘汰 + FTS5/contentless；literal/regex 行级扫描、fts 关键词召回）；任务输出、证物袋、终端命令自动入缓存。
+  - 源数据索引 `source_assets`：`/app/attachment` 上传与 `agent.asset.index`（MCP `agent_asset_index`）只记录位置/哈希/MIME/大小/归属，不复制内容也不删除源文件；过期或删除只清理索引行。
+  - 前端评审/红蓝对抗/赛马历史自动通过 `agent.artifact.sync` 镜像到 `artifacts` 与 `tags`（kind/repo/status/alias/verdict/verify），记录作者别名、模型与验证/门禁标签；`agent.artifact.list` 可查询来源与验证结论。
+  - 桌面宿主导入 `hosts` 并启动命名管道；MCP 新任务优先代理给桌面宿主，控制操作按 `tasks.owner_host_id` 路由，无桌面宿主时本地执行；`task_slots` 跨进程并发槽位。
+  - 8 GB/2 GB 显存档位（`low`）：并发 2、输出尾部 128 KB、思考尾部 32 KB、单任务内存阈值 2 GB、SQLite 缓存 8 MB；前端低档位关闭皮肤动画/过渡、毛玻璃模糊、背景视频循环并跳过网页壁纸 iframe。
+- **后续阶段**（设计已保留）：稀疏 Git 检查点与 patch 恢复 UI（已保留 `checkpoints` 表与节点恢复 Fork，尚未写入前端 Git 基线）、后台 FTS 清理限速与用量报表界面、MCP 任务事件跨宿主实时镜像（当前代理模式下新任务由桌面宿主执行，独立 MCP 任务以数据库状态为准）。
+
 ## 1. 目标与非目标
 
 ### 目标

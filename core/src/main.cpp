@@ -2,6 +2,7 @@
 #include <ws2tcpip.h>
 
 #include "rpc_engine.hpp"
+#include "agent_index.hpp"
 #include "mcp_bridge.hpp"
 #include "mcp_server.hpp"
 #include "version.hpp"
@@ -536,6 +537,12 @@ int RunWebMode(const std::string& webRoot, int preferredPort, bool openBrowser) 
             std::string name = PercentDecodeUtf8(req.get_header_value("X-File-Name"));
             std::string saved = SaveAttachmentFile(g_dataDir, req.body, ext, name);
             fs::path savedPath = PathFromUtf8(saved);
+            try {
+                AgentIndex::Instance().IndexSourceAsset(saved, "attachment",
+                                                        PathToUtf8(savedPath.filename()), "", "user", "");
+            } catch (...) {
+                // Source indexing is best-effort; attachment upload already succeeded.
+            }
             JsonReply(res, json{
                 {"ok", true},
                 {"path", saved},
@@ -1145,7 +1152,7 @@ int main(int argc, char** argv) {
         return RunMcpBridgeClient(mcpPipe, mcpToken, mcpCoordinator, mcpRepo);
     }
 
-    InitBackendState();
+    InitBackendState({}, mcpServer ? "mcp" : "desktop");
 
     if (mcpServer) return RunMcpServer(mcpRepo);
 

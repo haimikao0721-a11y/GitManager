@@ -160,7 +160,7 @@ void PostJsonToWindow(HWND hwnd, const json& payload) {
 WebView2Host::WebView2Host(bool secondary, std::string profileSuffix)
     : secondary_(secondary), profileSuffix_(std::move(profileSuffix)) {
     g_windowCount.fetch_add(1);
-    if (!secondary_) InitBackendState();
+    if (!secondary_) InitBackendState({}, "native-desktop");
     theme_ = g_config.settings.theme;
     accentHex_ = g_config.settings.appearance.accentColor;
     termOpThread_ = std::thread([this]() { TerminalOpLoop(); });

@@ -35,17 +35,23 @@ function hexToRgba(hex: string, alpha: number): string {
 }
 
 function usePrefersReducedMotion(): boolean {
+  const profileReduced = () =>
+    typeof document !== 'undefined' && document.documentElement.dataset.reduceEffects === '1'
   const [reduced, setReduced] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches || profileReduced()
   })
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
     const query = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const onChange = () => setReduced(query.matches)
+    const onChange = () => setReduced(query.matches || profileReduced())
     query.addEventListener('change', onChange)
-    return () => query.removeEventListener('change', onChange)
+    window.addEventListener('gitmgr:performance-profile', onChange)
+    return () => {
+      query.removeEventListener('change', onChange)
+      window.removeEventListener('gitmgr:performance-profile', onChange)
+    }
   }, [])
 
   return reduced

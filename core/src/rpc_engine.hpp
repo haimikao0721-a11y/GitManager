@@ -31,7 +31,8 @@ extern std::string g_configPath;
 extern std::string g_dataDir;
 extern std::atomic<bool> g_shuttingDown;
 
-void InitBackendState(const std::string& configPathOverride = {});
+void InitBackendState(const std::string& configPathOverride = {},
+                      const std::string& hostKind = "core");
 void Log(const std::string& message);
 Config SnapshotConfig();
 void SaveConfigLockedOrThrow();

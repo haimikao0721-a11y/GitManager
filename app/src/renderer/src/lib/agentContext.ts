@@ -90,6 +90,15 @@ function persistSnapshots(snapshots: Record<string, ThreadSnapshot>): void {
   } catch {
     // Ignore quota / serialization failures; compaction still works in-memory.
   }
+  try {
+    if (typeof window !== 'undefined' && typeof window.api?.invoke === 'function') {
+      void window.api
+        .invoke('agent.context.sync', { snapshots: Object.values(snapshots) })
+        .catch(() => {})
+    }
+  } catch {
+    // Mirroring context snapshots into the core index is best-effort.
+  }
 }
 
 export function getThreadSnapshot(threadId: string): ThreadSnapshot | null {

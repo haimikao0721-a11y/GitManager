@@ -1,9 +1,11 @@
 #include "acp.hpp"
+#include "agent_index.hpp"
 #include "git.hpp"
 #include "version.hpp"
 
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <future>
 #include <unordered_set>
 
@@ -539,16 +541,30 @@ public:
     bool NextLine(std::string& outLine, bool& eof, int timeoutMs) {
         std::unique_lock<std::mutex> lock(queueMutex_);
         cv_.wait_for(lock, std::chrono::milliseconds(std::max(10, timeoutMs)), [this]() {
-            return eof_ || !lines_.empty();
+            return closed_ || eof_ || !lines_.empty();
         });
         if (!lines_.empty()) {
             outLine = std::move(lines_.front());
             lines_.pop_front();
+            if (queuedBytes_ >= outLine.size()) queuedBytes_ -= outLine.size();
+            else queuedBytes_ = 0;
             eof = false;
+            spaceCv_.notify_one();
             return true;
         }
-        eof = eof_;
+        eof = eof_ || closed_;
         return false;
+    }
+
+    unsigned long long PeakMemoryBytes() const {
+        HANDLE job = job_;
+        if (!job) return 0;
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+        if (!QueryInformationJobObject(job, JobObjectExtendedLimitInformation, &info,
+                                       sizeof(info), nullptr)) {
+            return 0;
+        }
+        return static_cast<unsigned long long>(info.PeakJobMemoryUsed);
     }
 
     void Close() {
@@ -560,6 +576,12 @@ public:
             std::lock_guard<std::mutex> wlock(writeMutex_);
             inW = stdinWrite_;
             stdinWrite_ = nullptr;
+        }
+        {
+            std::lock_guard<std::mutex> qlock(queueMutex_);
+            closed_ = true;
+            cv_.notify_all();
+            spaceCv_.notify_all();
         }
         outR = stdoutRead_;
         stdoutRead_ = nullptr;
@@ -593,7 +615,15 @@ private:
     void ReadLoop() {
         std::string carry;
         char buf[8192];
+        bool skippingLine = false;
         while (true) {
+            {
+                std::unique_lock<std::mutex> lock(queueMutex_);
+                spaceCv_.wait(lock, [this]() {
+                    return closed_ || queuedBytes_ < kMaxQueuedBytes;
+                });
+                if (closed_) break;
+            }
             HANDLE h = stdoutRead_;
             if (!h) break;
             DWORD read = 0;
@@ -602,29 +632,58 @@ private:
             size_t pos = 0;
             while (true) {
                 size_t nl = carry.find('\n', pos);
-                if (nl == std::string::npos) break;
+                if (nl == std::string::npos) {
+                    if (carry.size() - pos > kMaxSingleLineBytes) {
+                        pos = carry.size();
+                        skippingLine = true;
+                    }
+                    break;
+                }
                 std::string line = carry.substr(pos, nl - pos);
                 if (!line.empty() && line.back() == '\r') line.pop_back();
                 pos = nl + 1;
-                if (!line.empty()) {
-                    std::lock_guard<std::mutex> lock(queueMutex_);
+                if (skippingLine) {
+                    skippingLine = false;
+                    continue;
+                }
+                if (line.size() > kMaxSingleLineBytes || line.empty()) continue;
+                {
+                    std::unique_lock<std::mutex> lock(queueMutex_);
+                    spaceCv_.wait(lock, [this]() {
+                        return closed_ || queuedBytes_ < kMaxQueuedBytes;
+                    });
+                    if (closed_) break;
+                    queuedBytes_ += line.size();
                     lines_.push_back(std::move(line));
                     cv_.notify_one();
                 }
             }
             if (pos > 0) carry.erase(0, pos);
+            if (carry.size() > kMaxSingleLineBytes) {
+                carry.clear();
+                skippingLine = true;
+            }
+            {
+                std::lock_guard<std::mutex> lock(queueMutex_);
+                if (closed_) break;
+            }
         }
-        if (!carry.empty()) {
+        if (!carry.empty() && !skippingLine && carry.size() <= kMaxSingleLineBytes) {
             std::lock_guard<std::mutex> lock(queueMutex_);
+            queuedBytes_ += carry.size();
             lines_.push_back(std::move(carry));
+            cv_.notify_one();
         }
         {
             std::lock_guard<std::mutex> lock(queueMutex_);
             eof_ = true;
             cv_.notify_all();
+            spaceCv_.notify_all();
         }
     }
 
+    static constexpr size_t kMaxQueuedBytes = 8 * 1024 * 1024;
+    static constexpr size_t kMaxSingleLineBytes = 16 * 1024 * 1024;
     HANDLE job_ = nullptr;
     HANDLE proc_ = nullptr;
     HANDLE stdinWrite_ = nullptr;
@@ -632,8 +691,11 @@ private:
     std::mutex writeMutex_;
     std::mutex queueMutex_;
     std::condition_variable cv_;
+    std::condition_variable spaceCv_;
     std::deque<std::string> lines_;
+    size_t queuedBytes_ = 0;
     bool eof_ = false;
+    bool closed_ = false;
     std::thread readerThread_;
 };
 
@@ -1768,6 +1830,8 @@ struct AgentTaskManager::TaskState {
     std::condition_variable permCv;
     std::mutex permMutex;
     std::thread worker;
+    std::ofstream transcriptOut;
+    std::ofstream transcriptThought;
 };
 
 AgentTaskManager& AgentTaskManager::Instance() {
@@ -1927,6 +1991,17 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     json snapshot;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        const ResourceProfile& profile = GetResourceProfile();
+        size_t queuedCount = 0;
+        for (const auto& id : order_) {
+            auto found = tasks_.find(id);
+            if (found != tasks_.end() && found->second->status == "queued") ++queuedCount;
+        }
+        if (queuedCount >= static_cast<size_t>(std::max(1, profile.maxQueuedTasks))) {
+            throw std::runtime_error(UiText(
+                "排队任务过多，请等待当前任务完成或取消部分任务。",
+                "Too many queued tasks; wait for running tasks or cancel some before dispatching more."));
+        }
         constexpr size_t kMaxRetainedTasks = 200;
         while (order_.size() >= kMaxRetainedTasks) {
             bool removed = false;
@@ -1958,6 +2033,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                  " autoApprove=" + (autoApprove ? "true" : "false") +
                  " attachments=" + std::to_string(task->attachments.size()));
     PersistTasks();
+    AgentIndex::Instance().SyncTaskSnapshot(snapshot, false);
     activeWorkers_.fetch_add(1);
     try {
         task->worker = std::thread([this, task]() { RunTaskWorker(task); });
@@ -2304,58 +2380,149 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     auto interruptedStatus = [&]() {
         return task->cancelRequested.load() ? "cancelled" : "paused";
     };
+    const ResourceProfile& profile = GetResourceProfile();
+    auto trimTaskMemory = [&]() {
+        if (task->outputText.size() > static_cast<size_t>(profile.outputTailBytes)) {
+            task->outputText.erase(0, task->outputText.size() - static_cast<size_t>(profile.outputTailBytes));
+        }
+        if (task->thoughtText.size() > static_cast<size_t>(profile.thoughtTailBytes)) {
+            task->thoughtText.erase(0, task->thoughtText.size() - static_cast<size_t>(profile.thoughtTailBytes));
+        }
+        if (task->steps.is_array() && task->steps.size() > static_cast<size_t>(profile.stepsTail)) {
+            json trimmed = json::array();
+            const size_t start = task->steps.size() - static_cast<size_t>(profile.stepsTail);
+            for (size_t i = start; i < task->steps.size(); ++i) trimmed.push_back(task->steps[i]);
+            task->steps = std::move(trimmed);
+        }
+    };
+    auto closeTranscripts = [&]() {
+        if (task->transcriptOut.is_open()) {
+            task->transcriptOut.flush();
+            task->transcriptOut.close();
+        }
+        if (task->transcriptThought.is_open()) {
+            task->transcriptThought.flush();
+            task->transcriptThought.close();
+        }
+    };
+    auto appendTranscript = [&](const std::string& kind, const std::string& chunk) {
+        std::ofstream& stream = kind == "thought" ? task->transcriptThought : task->transcriptOut;
+        if (!stream.is_open() || chunk.empty()) return;
+        stream.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        if (!stream) stream.clear();
+    };
+    long long lastStreamEmitTick = 0;
     auto updateAndEmit = [&](const std::string& eventName, const std::function<void()>& fn) {
+        const bool terminalEvent = eventName == "completed" || eventName == "failed" ||
+                                   eventName == "cancelled" || eventName == "paused";
+        const bool streamEvent = eventName == "chunk" || eventName == "thought";
         json snap;
+        bool emitEvent = true;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             fn();
+            trimTaskMemory();
             task->updatedAt = IsoNow();
             task->durationMs = static_cast<long long>(GetTickCount64()) - task->startedTick;
-            snap = TaskToJsonLocked(*task);
+            const long long nowTick = static_cast<long long>(GetTickCount64());
+            if (streamEvent && lastStreamEmitTick > 0 && nowTick - lastStreamEmitTick < 100) {
+                // Coalesce streaming updates: still update bounded in-memory state,
+                // but skip snapshot serialization/emission until the next window.
+                emitEvent = false;
+            } else {
+                if (streamEvent) lastStreamEmitTick = nowTick;
+                snap = TaskToJsonLocked(*task);
+                if (terminalEvent) {
+                    // Persist the terminal snapshot before releasing the task lock so
+                    // any client observing the final status also sees the index row,
+                    // transcript refs and usage data atomically.
+                    closeTranscripts();
+                    AgentIndex::Instance().SyncTaskSnapshot(snap, true);
+                }
+            }
         }
+        if (!emitEvent) return;
         EmitEvent(eventName, snap);
-        if (eventName == "completed" || eventName == "failed" || eventName == "cancelled" || eventName == "paused") {
+        if (terminalEvent) {
             AuditLog("task." + eventName, task->id,
                      "status=" + task->status + " stop=" + task->stopReason +
                          " autoContinues=" + std::to_string(task->autoContinues) +
                          " error=" + task->error);
             PersistTasks();
+        } else if (eventName == "permission_required") {
+            AgentIndex::Instance().SyncTaskSnapshot(snap, false);
         }
     };
 
+    int maxConcurrent = std::max(1, profile.maxConcurrentAgents);
+    try {
+        const json retention = AgentIndex::Instance().GetRetention();
+        maxConcurrent = std::clamp(retention.value("effectiveMaxConcurrentAgents", maxConcurrent), 1, 8);
+    } catch (...) {
+    }
+    bool slotReady = false;
     {
         std::unique_lock<std::mutex> lock(queueMutex_);
-        queueCv_.wait(lock, [&]() {
-            return stopRequested() || activeRuns_ < kMaxConcurrentRuns;
-        });
-        if (stopRequested()) {
-            const bool paused = task->pauseRequested.load() && !task->cancelRequested.load();
-            updateAndEmit(paused ? "paused" : "cancelled", [&]() {
-                task->status = paused ? "paused" : "cancelled";
-                task->pendingPermission = nullptr;
-                if (paused) {
-                    task->stopReason = "paused";
-                } else if (task->error.empty()) {
-                    task->error = UiText("任务在排队时被取消。", "Task cancelled while queued.");
+        while (!stopRequested()) {
+            if (activeRuns_ < maxConcurrent) {
+                bool admitted = true;
+                if (AgentIndex::Instance().Ready()) {
+                    admitted = AgentIndex::Instance().AdmissionAllows();
+                    if (admitted) {
+                        const TaskSlotLease lease =
+                            AgentIndex::Instance().AcquireTaskSlot(task->id, maxConcurrent);
+                        admitted = lease.acquired;
+                    }
                 }
-            });
-            return;
+                if (admitted) {
+                    ++activeRuns_;
+                    slotReady = true;
+                    break;
+                }
+            }
+            queueCv_.wait_for(lock, std::chrono::milliseconds(250));
         }
-        ++activeRuns_;
+    }
+    if (!slotReady) {
+        const bool paused = task->pauseRequested.load() && !task->cancelRequested.load();
+        closeTranscripts();
+        updateAndEmit(paused ? "paused" : "cancelled", [&]() {
+            task->status = paused ? "paused" : "cancelled";
+            task->pendingPermission = nullptr;
+            if (paused) {
+                task->stopReason = "paused";
+            } else if (task->error.empty()) {
+                task->error = UiText("任务在排队时被取消。", "Task cancelled while queued.");
+            }
+        });
+        return;
     }
     struct RunSlot {
         std::mutex* mutex;
         std::condition_variable* cv;
         int* active;
+        std::string taskId;
         ~RunSlot() {
+            AgentIndex::Instance().ReleaseTaskSlot(taskId);
             {
                 std::lock_guard<std::mutex> lock(*mutex);
                 --(*active);
             }
             cv->notify_one();
         }
-    } runSlot{&queueMutex_, &queueCv_, &activeRuns_};
+    } runSlot{&queueMutex_, &queueCv_, &activeRuns_, task->id};
     updateAndEmit("update", [&]() { task->status = "starting"; });
+
+    // Stream output/thought to transcript files; memory only keeps bounded tails.
+    try {
+        if (AgentIndex::Instance().Ready()) {
+            task->transcriptOut.open(PathFromUtf8(AgentIndex::Instance().TranscriptPath(task->id, "output")),
+                                     std::ios::binary | std::ios::trunc);
+            task->transcriptThought.open(PathFromUtf8(AgentIndex::Instance().TranscriptPath(task->id, "thought")),
+                                         std::ios::binary | std::ios::trunc);
+        }
+    } catch (...) {
+    }
 
     ResolvedExe resolved = ResolveCommandTarget(task->extension.command);
     if (resolved.path.empty()) {
@@ -2378,10 +2545,33 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return;
     }
 
+    int taskMemoryLimitMb = profile.taskMemoryLimitMb;
+    try {
+        const json retention = AgentIndex::Instance().GetRetention();
+        taskMemoryLimitMb =
+            retention.value("effectiveTaskMemoryLimitMb", taskMemoryLimitMb);
+    } catch (...) {
+    }
+    auto memoryExceeded = [&]() -> bool {
+        if (taskMemoryLimitMb <= 0) return false;
+        const unsigned long long peak = proc.PeakMemoryBytes();
+        return peak > static_cast<unsigned long long>(taskMemoryLimitMb) * 1024ULL * 1024ULL;
+    };
+    auto memoryLimitError = [&]() {
+        return UiText("任务内存占用超过限制（" + std::to_string(taskMemoryLimitMb) +
+                          " MB），已终止以保护系统稳定。",
+                      "Task memory usage exceeded the limit (" + std::to_string(taskMemoryLimitMb) +
+                          " MB); terminated to protect system stability.");
+    };
+
     auto waitResponse = [&](int reqId, std::string& errOut, json& resultOut,
                             int timeoutSec = 25) -> bool {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSec);
         while (!stopRequested() && std::chrono::steady_clock::now() < deadline) {
+            if (memoryExceeded()) {
+                errOut = memoryLimitError();
+                return false;
+            }
             std::string line;
             bool eof = false;
             if (!proc.NextLine(line, eof, 200)) {
@@ -2757,6 +2947,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         bool continueTurn = false;
 
         while (!stopRequested() && !continueTurn) {
+            if (memoryExceeded()) {
+                updateAndEmit("failed", [&]() {
+                    task->status = "failed";
+                    task->error = memoryLimitError();
+                });
+                return;
+            }
             std::string line;
             bool eof = false;
             if (!proc.NextLine(line, eof, 500)) {
@@ -2811,6 +3008,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                         task->stopReason = stopReason;
                         task->status = "running";
                         task->outputText += "\n\n";
+                        appendTranscript("output", "\n\n");
                         task->steps.push_back(json{
                             {"toolCallId", "auto-continue-" + std::to_string(nextCount)},
                             {"title", UiText("自动续跑第 " + std::to_string(nextCount) + " 轮",
@@ -2838,7 +3036,9 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     std::string chunk = ExtractTextContent(upd.value("content", json()));
                     if (!chunk.empty()) {
                         const long long streamGapMs = takeStreamGapMs();
+                        appendTranscript("output", chunk);
                         turnOutput += chunk;
+                        if (turnOutput.size() > 65536) turnOutput.erase(0, turnOutput.size() - 65536);
                         updateAndEmit("chunk", [&]() {
                             task->generationMs += streamGapMs;
                             task->outputText += chunk;
@@ -2848,6 +3048,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     std::string chunk = ExtractTextContent(upd.value("content", json()));
                     if (!chunk.empty()) {
                         const long long streamGapMs = takeStreamGapMs();
+                        appendTranscript("thought", chunk);
                         updateAndEmit("thought", [&]() {
                             task->generationMs += streamGapMs;
                             task->thoughtText += chunk;
