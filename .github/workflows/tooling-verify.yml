@@ -1,0 +1,60 @@
+name: Tooling & UI verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Tooling, schema and UI checks
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Verify RPC schema generation
+        shell: pwsh
+        run: python tools/pipeline/rpc_schema.py --check
+
+      - name: Run tooling tests
+        shell: pwsh
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python tools/pipeline/test_tooling.py
+
+      - name: Install UI dependencies
+        shell: pwsh
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Typecheck UI
+        shell: pwsh
+        run: pnpm --dir app typecheck
+
+      - name: Lint UI
+        shell: pwsh
+        run: pnpm --dir app lint --quiet

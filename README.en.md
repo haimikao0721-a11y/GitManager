@@ -141,7 +141,7 @@ pnpm --dir app install
 python tools/pipeline/build.py
 ```
 
-The portable build is written to `dist\`; launch it with `dist\start.ps1`.
+The portable build is written to `dist\`; launch it with `dist\start.ps1`. The build runs the RPC schema check, tooling unit tests (`tools/pipeline/test_tooling.py` covering mock ACP permission/steps/fallback auth and generated-file sync), the core selftest, full core integration tests and UI typecheck/lint/build. CI also runs the fast schema/tooling/UI checks in `.github/workflows/tooling-verify.yml`.
 
 ### Build components separately
 
