@@ -2025,6 +2025,66 @@ def main() -> int:
                 "grep cache reports forced 24h TTL and quota stats",
             )
 
+            ops_diag = core.rpc("agent.index.diagnostics", {"deep": True})
+            ops_backup = core.rpc("agent.index.backup", {})
+            backup_path = Path(ops_backup.get("path") or "")
+            backups_list = core.rpc("agent.index.backups", {}).get("backups", [])
+            check(
+                ops_diag.get("ok") is True
+                and ops_diag.get("integrity", {}).get("ok") is True
+                and ops_diag.get("dbSizeBytes", 0) > 0
+                and ops_diag.get("counts", {}).get("contentFiles", 0) >= 1
+                and ops_backup.get("ok") is True
+                and backup_path.exists()
+                and backup_path.stat().st_size > 0
+                and any(item.get("name") == backup_path.name for item in backups_list)
+                and ops_diag.get("pendingExpiry", {}).get("payloadClearedPending") is not None,
+                "agent.index diagnostics, integrity check, backup and backup list work",
+            )
+            core.rpc(
+                "agent.grep.index",
+                {"sourceType": "manual", "sourceId": "restore-probe", "text": "RESTORE_PROBE_TOKEN"},
+            )
+            restore_confirm_required = False
+            try:
+                core.rpc("agent.index.restore", {"path": str(backup_path), "confirm": False})
+            except Exception:
+                restore_confirm_required = True
+            restore_res = core.rpc("agent.index.restore", {"path": str(backup_path), "confirm": True})
+            restored_dummy = core.rpc("agent.grep.search", {"query": "RESTORE_PROBE_TOKEN"})
+            check(
+                restore_confirm_required
+                and restore_res.get("ok") is True
+                and Path(restore_res.get("preRestoreBackup") or "").exists()
+                and restored_dummy.get("count") == 0,
+                "agent.index.restore requires confirm, snapshots current DB and rolls back state",
+            )
+            orphan_candidates = [
+                core.config.parent / "storage" / "transcripts" / "orphan-e2e.bin",
+                core.config.parent / "cache" / "grep" / "orphan-e2e.txt",
+            ]
+            for orphan_file in orphan_candidates:
+                orphan_file.parent.mkdir(parents=True, exist_ok=True)
+                orphan_file.write_bytes(b"ORPHAN_BYTES")
+            orphan_preview = core.rpc("agent.index.orphans", {"apply": False})
+            check(
+                orphan_preview.get("ok") is True
+                and orphan_preview.get("dryRun") is True
+                and orphan_preview.get("orphanFileCount", 0) >= len(orphan_candidates)
+                and all(orphan_file.exists() for orphan_file in orphan_candidates),
+                "agent.index.orphans dry-run reports generated orphan files without deleting",
+            )
+            orphan_apply = core.rpc("agent.index.orphans", {"apply": True})
+            check(
+                orphan_apply.get("ok") is True
+                and orphan_apply.get("applied") is True
+                and orphan_apply.get("deletedFiles", 0) >= len(orphan_candidates)
+                and not any(orphan_file.exists() for orphan_file in orphan_candidates)
+                and blocks_cache.exists()
+                and evidence_cache.exists(),
+                "agent.index.orphans apply deletes only generated orphan files",
+            )
+
             # Context snapshot sync mirrors the frontend thread snapshot for cross-bot handoff.
             context_sync = core.rpc(
                 "agent.context.sync",

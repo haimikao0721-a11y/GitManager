@@ -40,6 +40,73 @@ long long NowMs() {
         .count();
 }
 
+long long FileSizeSafe(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec) || !fs::is_regular_file(path, ec)) return 0;
+    const auto size = fs::file_size(path, ec);
+    return ec ? 0 : static_cast<long long>(size);
+}
+
+long long FileMtimeMs(const fs::path& path) {
+    std::error_code ec;
+    const auto ftime = fs::last_write_time(path, ec);
+    if (ec) return 0;
+    const auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+        ftime - fs::file_time_type::clock::now() + std::chrono::system_clock::now());
+    return std::chrono::duration_cast<std::chrono::milliseconds>(sctp.time_since_epoch()).count();
+}
+
+bool SqliteBackupTo(sqlite3* source, const fs::path& target, std::string& error) {
+    if (!source) {
+        error = "source database is not open";
+        return false;
+    }
+    if (target.has_parent_path()) EnsureDirectory(target.parent_path());
+    std::error_code ec;
+    if (fs::is_directory(target, ec)) {
+        error = "backup target is a directory";
+        return false;
+    }
+    fs::path temp = target;
+    temp += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + Utf8ToWide(RandomId());
+    sqlite3* dest = nullptr;
+    const std::string tempUtf8 = PathToUtf8(temp);
+    if (sqlite3_open_v2(tempUtf8.c_str(), &dest,
+                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+                        nullptr) != SQLITE_OK) {
+        error = std::string("cannot create backup file: ") + (dest ? sqlite3_errmsg(dest) : "open failed");
+        if (dest) sqlite3_close(dest);
+        fs::remove(temp, ec);
+        return false;
+    }
+    bool ok = false;
+    sqlite3_backup* backup = sqlite3_backup_init(dest, "main", source, "main");
+    if (backup) {
+        const int step = sqlite3_backup_step(backup, -1);
+        const int finish = sqlite3_backup_finish(backup);
+        ok = step == SQLITE_DONE && finish == SQLITE_OK;
+        if (!ok) error = std::string("sqlite backup failed: ") + sqlite3_errmsg(dest);
+    } else {
+        error = std::string("sqlite backup init failed: ") + sqlite3_errmsg(dest);
+    }
+    const int closeRc = sqlite3_close(dest);
+    if (ok && closeRc != SQLITE_OK) {
+        ok = false;
+        error = "failed to close backup file";
+    }
+    if (!ok) {
+        fs::remove(temp, ec);
+        return false;
+    }
+    if (!MoveFileExW(temp.c_str(), target.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        error = "failed to move backup into place (Win32 " + std::to_string(GetLastError()) + ")";
+        fs::remove(temp, ec);
+        return false;
+    }
+    return true;
+}
+
 std::string JStr(const json& obj, const char* key, const std::string& fallback = {}) {
     if (!obj.is_object() || !obj.contains(key) || !obj[key].is_string()) return fallback;
     return obj[key].get<std::string>();
@@ -2033,6 +2100,8 @@ struct AgentIndex::Impl {
              "OR (entity_type='node' AND entity_id NOT IN (SELECT id FROM nodes)) "
              "OR (entity_type='artifact' AND entity_id NOT IN (SELECT id FROM artifacts)) "
              "OR (entity_type='thread' AND entity_id NOT IN (SELECT id FROM threads))");
+        SetSetting("last_sweep_at", std::to_string(now));
+        SetSetting("last_sweep_json", stats.dump());
         if (writeState) WriteGlobalStateLocked();
         return stats;
     }
@@ -2420,6 +2489,10 @@ json AgentIndex::Status() {
         {"resourceProfile", ResourceProfileJson()},
     };
     if (!d.ready) return out;
+    const fs::path dbFile = PathFromUtf8(d.dataDir) / L"gitmanager.db";
+    out["dbSizeBytes"] = FileSizeSafe(dbFile);
+    out["walSizeBytes"] = FileSizeSafe(fs::path(dbFile.wstring() + L"-wal"));
+    out["shmSizeBytes"] = FileSizeSafe(fs::path(dbFile.wstring() + L"-shm"));
     out["retention"] = d.RetentionJson(d.LoadRetention());
     out["counts"] = json{
         {"threads", d.ScalarInt("SELECT COUNT(*) FROM threads")},
@@ -2452,6 +2525,360 @@ json AgentIndex::Status() {
     }
     out["hosts"] = Hosts();
     return out;
+}
+
+json AgentIndex::Diagnostics(bool deep) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    json out{{"ok", true}, {"ready", d.ready}, {"generatedAt", NowMs()}};
+    if (!d.ready) return out;
+    const fs::path dataRoot = PathFromUtf8(d.dataDir);
+    const fs::path dbFile = dataRoot / L"gitmanager.db";
+    out["dbPath"] = PathToUtf8(dbFile);
+    out["dataDir"] = d.dataDir;
+    out["dbSizeBytes"] = FileSizeSafe(dbFile);
+    out["walSizeBytes"] = FileSizeSafe(fs::path(dbFile.wstring() + L"-wal"));
+    out["shmSizeBytes"] = FileSizeSafe(fs::path(dbFile.wstring() + L"-shm"));
+    out["pageSize"] = d.ScalarInt("PRAGMA page_size");
+    out["pageCount"] = d.ScalarInt("PRAGMA page_count");
+    out["freelistCount"] = d.ScalarInt("PRAGMA freelist_count");
+    out["userVersion"] = d.ScalarInt("PRAGMA user_version");
+    {
+        SqliteStmt jm;
+        if (d.Prepare("PRAGMA journal_mode", jm) && sqlite3_step(jm.stmt) == SQLITE_ROW) {
+            out["journalMode"] = RowStr(jm.stmt, 0);
+        }
+    }
+    const long long now = NowMs();
+    auto countNow = [&](const std::string& sql) -> long long {
+        SqliteStmt st;
+        if (!d.Prepare(sql, st)) return 0;
+        BindInt64(st.stmt, 1, now);
+        if (sqlite3_step(st.stmt) == SQLITE_ROW) return RowInt(st.stmt, 0);
+        return 0;
+    };
+    out["counts"] = json{
+        {"threads", d.ScalarInt("SELECT COUNT(*) FROM threads")},
+        {"tasks", d.ScalarInt("SELECT COUNT(*) FROM tasks")},
+        {"nodes", d.ScalarInt("SELECT COUNT(*) FROM nodes")},
+        {"artifacts", d.ScalarInt("SELECT COUNT(*) FROM artifacts")},
+        {"sourceAssets", d.ScalarInt("SELECT COUNT(*) FROM source_assets")},
+        {"contentFiles", d.ScalarInt("SELECT COUNT(*) FROM content_index")},
+        {"contentLinks", d.ScalarInt("SELECT COUNT(*) FROM content_links")},
+        {"grepDocs", d.ScalarInt("SELECT COUNT(*) FROM grep_docs")},
+        {"taskEvents", d.ScalarInt("SELECT COUNT(*) FROM task_events")},
+        {"checkpoints", d.ScalarInt("SELECT COUNT(*) FROM checkpoints")},
+        {"contextSnapshots", d.ScalarInt("SELECT COUNT(*) FROM context_snapshots")},
+        {"usageRecords", d.ScalarInt("SELECT COUNT(*) FROM usage_records")},
+        {"usageDaily", d.ScalarInt("SELECT COUNT(*) FROM usage_daily")},
+        {"hosts", d.ScalarInt("SELECT COUNT(*) FROM hosts")},
+        {"taskSlots", d.ScalarInt("SELECT COUNT(*) FROM task_slots")},
+        {"archivedThreads", d.ScalarInt("SELECT COUNT(*) FROM threads WHERE archived_at IS NOT NULL")},
+        {"archivedTasks", d.ScalarInt("SELECT COUNT(*) FROM tasks WHERE archived_at IS NOT NULL")},
+        {"archivedArtifacts", d.ScalarInt("SELECT COUNT(*) FROM artifacts WHERE archived_at IS NOT NULL")},
+        {"activeTasks", d.ScalarInt("SELECT COUNT(*) FROM tasks WHERE status IN ('queued','starting','running','waiting_permission')")},
+    };
+    out["storage"] = json{
+        {"contentBytes", d.ScalarInt("SELECT COALESCE(SUM(size_bytes),0) FROM content_index")},
+        {"grepBytes", d.ScalarInt("SELECT COALESCE(SUM(bytes),0) FROM grep_docs")},
+        {"orphanContentRows", d.ScalarInt("SELECT COUNT(*) FROM content_index WHERE id NOT IN (SELECT DISTINCT content_id FROM content_links)")},
+    };
+    out["pendingExpiry"] = json{
+        {"payloadClearedPending", countNow("SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL AND payload_state='full' AND payload_expires_at IS NOT NULL AND payload_expires_at <= ?")},
+        {"skeletonsExpiredPending", countNow("SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?")},
+        {"grepExpiredPending", countNow("SELECT COUNT(*) FROM grep_docs WHERE expires_at <= ?")},
+        {"eventsExpiredPending", countNow("SELECT COUNT(*) FROM task_events WHERE expires_at IS NOT NULL AND expires_at <= ?")},
+        {"sourceAssetsExpiredPending", countNow("SELECT COUNT(*) FROM source_assets WHERE archived_at IS NULL AND expires_at IS NOT NULL AND expires_at <= ?")},
+    };
+    {
+        const std::string lastAt = d.GetSetting("last_sweep_at");
+        const std::string lastJson = d.GetSetting("last_sweep_json");
+        if (!lastAt.empty()) {
+            try {
+                out["lastSweepAt"] = std::stoll(lastAt);
+            } catch (...) {
+            }
+        }
+        if (!lastJson.empty()) {
+            const json parsed = json::parse(lastJson, nullptr, false);
+            if (!parsed.is_discarded()) out["lastSweep"] = parsed;
+        }
+    }
+    {
+        ULARGE_INTEGER freeAvail{};
+        ULARGE_INTEGER total{};
+        ULARGE_INTEGER totalFree{};
+        if (GetDiskFreeSpaceExW(dataRoot.c_str(), &freeAvail, &total, &totalFree)) {
+            out["disk"] = json{{"freeBytes", static_cast<unsigned long long>(freeAvail.QuadPart)},
+                               {"totalBytes", static_cast<unsigned long long>(total.QuadPart)}};
+        }
+    }
+    out["backups"] = ListBackups();
+    const std::string checkSql = deep ? "PRAGMA integrity_check" : "PRAGMA quick_check";
+    json checkRows = json::array();
+    bool checkOk = false;
+    SqliteStmt chk;
+    if (d.Prepare(checkSql, chk)) {
+        while (sqlite3_step(chk.stmt) == SQLITE_ROW && checkRows.size() < 20) {
+            checkRows.push_back(RowStr(chk.stmt, 0));
+        }
+        checkOk = checkRows.size() == 1 && checkRows[0] == "ok";
+    }
+    out["integrity"] = json{{"deep", deep}, {"ok", checkOk}, {"messages", checkRows}};
+    return out;
+}
+
+json AgentIndex::BackupDatabase(const std::string& pathIn, std::string* error) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return json{{"ok", false}, {"error", message}};
+    };
+    if (!d.ready) return fail("agent index not ready");
+    const fs::path dataRoot = PathFromUtf8(d.dataDir);
+    fs::path target;
+    const std::string raw = Trim(pathIn);
+    if (raw.empty()) {
+        const fs::path backupsDir = dataRoot / L"backups";
+        EnsureDirectory(backupsDir);
+        target = backupsDir / Utf8ToWide("gitmanager-" + TimestampForFile() + "-" + RandomId().substr(0, 6) + ".db");
+    } else {
+        fs::path requested = PathFromUtf8(raw);
+        target = requested.is_absolute() ? requested : (dataRoot / requested);
+    }
+    d.Exec("PRAGMA wal_checkpoint(PASSIVE)");
+    std::string backupError;
+    if (!SqliteBackupTo(d.db, target, backupError)) return fail(backupError);
+    const json backup{{"name", PathToUtf8(target.filename())},
+                      {"path", PathToUtf8(target)},
+                      {"sizeBytes", FileSizeSafe(target)},
+                      {"createdAt", FileMtimeMs(target)}};
+    return json{{"ok", true}, {"path", PathToUtf8(target)}, {"backup", backup}};
+}
+
+json AgentIndex::ListBackups() {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    json backups = json::array();
+    if (d.dataDir.empty()) return backups;
+    const fs::path dir = PathFromUtf8(d.dataDir) / L"backups";
+    std::error_code ec;
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return backups;
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const fs::path& file = it->path();
+        if (LowerAscii(PathToUtf8(file.extension())) != ".db") continue;
+        backups.push_back(json{{"name", PathToUtf8(file.filename())},
+                               {"path", PathToUtf8(file)},
+                               {"sizeBytes", FileSizeSafe(file)},
+                               {"modifiedAt", FileMtimeMs(file)}});
+    }
+    std::sort(backups.begin(), backups.end(), [](const json& left, const json& right) {
+        return left.value("modifiedAt", 0LL) > right.value("modifiedAt", 0LL);
+    });
+    if (backups.size() > 60) backups.erase(backups.begin() + 60, backups.end());
+    return backups;
+}
+
+json AgentIndex::RestoreDatabase(const std::string& pathOrName, bool confirm, std::string* error) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return json{{"ok", false}, {"error", message}};
+    };
+    if (!confirm) return fail("restore requires confirm=true");
+    if (!d.ready) return fail("agent index not ready");
+    const std::string raw = Trim(pathOrName);
+    if (raw.empty()) return fail("backup path or name is required");
+    fs::path sourcePath = PathFromUtf8(raw);
+    std::error_code ec;
+    if (!fs::exists(sourcePath, ec)) {
+        const fs::path candidate = PathFromUtf8(d.dataDir) / L"backups" / PathFromUtf8(raw);
+        if (fs::exists(candidate, ec)) sourcePath = candidate;
+    }
+    if (!fs::exists(sourcePath, ec) || !fs::is_regular_file(sourcePath, ec)) {
+        return fail("backup file not found: " + raw);
+    }
+    if (PathToUtf8(sourcePath) == PathToUtf8(PathFromUtf8(d.dataDir) / L"gitmanager.db")) {
+        return fail("cannot restore the live database file onto itself");
+    }
+    sqlite3* source = nullptr;
+    if (sqlite3_open_v2(PathToUtf8(sourcePath).c_str(), &source, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+        const std::string message = source ? sqlite3_errmsg(source) : "open failed";
+        if (source) sqlite3_close(source);
+        return fail("cannot open backup: " + message);
+    }
+    bool validBackup = false;
+    {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(source,
+                               "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='threads'",
+                               -1, &st, nullptr) == SQLITE_OK && st) {
+            if (sqlite3_step(st) == SQLITE_ROW) validBackup = sqlite3_column_int64(st, 0) > 0;
+            sqlite3_finalize(st);
+        }
+    }
+    if (!validBackup) {
+        sqlite3_close(source);
+        return fail("file is not a Git Manager index backup: " + raw);
+    }
+    const fs::path backupsDir = PathFromUtf8(d.dataDir) / L"backups";
+    EnsureDirectory(backupsDir);
+    const fs::path preRestore =
+        backupsDir / Utf8ToWide("pre-restore-" + TimestampForFile() + "-" + RandomId().substr(0, 4) + ".db");
+    std::string backupError;
+    if (!SqliteBackupTo(d.db, preRestore, backupError)) {
+        sqlite3_close(source);
+        return fail("failed to snapshot current database before restore: " + backupError);
+    }
+    sqlite3_backup* backup = sqlite3_backup_init(d.db, "main", source, "main");
+    if (!backup) {
+        const std::string message = sqlite3_errmsg(d.db);
+        sqlite3_close(source);
+        return fail("restore init failed: " + message);
+    }
+    const int stepRc = sqlite3_backup_step(backup, -1);
+    const int finishRc = sqlite3_backup_finish(backup);
+    sqlite3_close(source);
+    if (stepRc != SQLITE_DONE || finishRc != SQLITE_OK) {
+        return fail("restore failed: " + std::string(sqlite3_errmsg(d.db)));
+    }
+    d.Exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    d.Exec(kSchemaSql);
+    d.EnsureRoots();
+    d.RecomputeResourceProfileLocked();
+    d.WriteGlobalStateLocked();
+    return json{{"ok", true},
+                {"restoredFrom", PathToUtf8(sourcePath)},
+                {"preRestoreBackup", PathToUtf8(preRestore)},
+                {"restoredAt", NowMs()}};
+}
+
+json AgentIndex::CleanupOrphans(bool apply) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const fs::path dataRoot = PathFromUtf8(d.dataDir);
+    std::set<std::string> referenced;
+    auto addReferenced = [&](const std::string& rel) {
+        std::string key = rel;
+        std::replace(key.begin(), key.end(), '\\', '/');
+        referenced.insert(LowerAscii(key));
+    };
+    {
+        SqliteStmt st;
+        if (d.Prepare("SELECT rel_path FROM content_index", st)) {
+            while (sqlite3_step(st.stmt) == SQLITE_ROW) addReferenced(RowStr(st.stmt, 0));
+        }
+    }
+    {
+        SqliteStmt st;
+        if (d.Prepare("SELECT rel_path FROM grep_docs", st)) {
+            while (sqlite3_step(st.stmt) == SQLITE_ROW) addReferenced(RowStr(st.stmt, 0));
+        }
+    }
+    const std::vector<std::string> allowedDirs{
+        "storage/transcripts", "storage/evidence", "storage/context",
+        "storage/checkpoints", "cache/grep",
+    };
+    auto isAllowedRel = [&](const std::string& rel) {
+        const std::string lower = LowerAscii(rel);
+        for (const auto& prefix : allowedDirs) {
+            if (StartsWithText(lower, prefix + "/")) return true;
+        }
+        return false;
+    };
+    struct OrphanFile {
+        std::string relPath;
+        long long bytes = 0;
+        fs::path fullPath;
+    };
+    std::vector<OrphanFile> orphanFiles;
+    long long orphanFileBytes = 0;
+    for (const auto& dirRel : allowedDirs) {
+        const fs::path dir = dataRoot / PathFromUtf8(dirRel);
+        std::error_code ec;
+        if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
+        for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            if (!it->is_regular_file(ec)) continue;
+            const fs::path& file = it->path();
+            const std::string rel = dirRel + "/" + PathToUtf8(fs::relative(file, dir, ec));
+            if (ec) continue;
+            std::string normalized = rel;
+            std::replace(normalized.begin(), normalized.end(), '\\', '/');
+            if (referenced.count(LowerAscii(normalized))) continue;
+            orphanFiles.push_back(OrphanFile{normalized, FileSizeSafe(file), file});
+            orphanFileBytes += FileSizeSafe(file);
+        }
+    }
+    struct OrphanRow {
+        std::string id;
+        std::string relPath;
+        long long bytes = 0;
+    };
+    std::vector<OrphanRow> orphanRows;
+    long long orphanRowBytes = 0;
+    {
+        SqliteStmt st;
+        if (d.Prepare("SELECT id, rel_path, size_bytes FROM content_index "
+                      "WHERE id NOT IN (SELECT DISTINCT content_id FROM content_links) LIMIT 5000",
+                      st)) {
+            while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+                OrphanRow row{RowStr(st.stmt, 0), RowStr(st.stmt, 1), RowInt(st.stmt, 2)};
+                orphanRowBytes += row.bytes;
+                orphanRows.push_back(std::move(row));
+            }
+        }
+    }
+    json filesSample = json::array();
+    for (size_t i = 0; i < orphanFiles.size() && i < 100; ++i) {
+        filesSample.push_back(json{{"path", orphanFiles[i].relPath}, {"bytes", orphanFiles[i].bytes}});
+    }
+    json rowsSample = json::array();
+    for (size_t i = 0; i < orphanRows.size() && i < 100; ++i) {
+        rowsSample.push_back(json{{"id", orphanRows[i].id}, {"path", orphanRows[i].relPath}, {"bytes", orphanRows[i].bytes}});
+    }
+    int deletedFiles = 0;
+    long long deletedBytes = 0;
+    int deletedRows = 0;
+    if (apply) {
+        for (const auto& orphan : orphanFiles) {
+            std::string normalized = LowerAscii(orphan.relPath);
+            std::replace(normalized.begin(), normalized.end(), '\\', '/');
+            if (!isAllowedRel(normalized)) continue;
+            std::error_code ec;
+            if (fs::exists(orphan.fullPath, ec) && fs::remove(orphan.fullPath, ec)) {
+                ++deletedFiles;
+                deletedBytes += orphan.bytes;
+            }
+        }
+        for (const auto& row : orphanRows) {
+            const int removed = d.DeleteContentRowLocked(row.id);
+            if (removed) {
+                ++deletedRows;
+                deletedBytes += row.bytes;
+            }
+        }
+        d.WriteGlobalStateLocked();
+    }
+    return json{
+        {"ok", true},
+        {"applied", apply},
+        {"dryRun", !apply},
+        {"orphanFileCount", orphanFiles.size()},
+        {"orphanFileBytes", orphanFileBytes},
+        {"orphanFiles", filesSample},
+        {"orphanContentRowCount", orphanRows.size()},
+        {"orphanContentBytes", orphanRowBytes},
+        {"orphanContentRows", rowsSample},
+        {"deletedFiles", deletedFiles},
+        {"deletedContentRows", deletedRows},
+        {"deletedBytes", deletedBytes},
+    };
 }
 
 json AgentIndex::GetRetention() {

@@ -254,6 +254,11 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | --- | --- | --- |
 | `system.resources` | – | 当前硬件档位（`low` / `balanced` / `high`）、内存/显存检测、并发/尾部缓冲预算与索引状态 |
 | `agent.index.status` | – | 索引就绪状态、库路径、宿主、计数、内存与占用配置 |
+| `agent.index.diagnostics` | `{deep?}` | 运维诊断：DB/WAL/SHM 大小、页数/空闲页、表计数、存储占用、待过期数量、最近清理结果、备份列表、磁盘剩余与 SQLite `quick_check` / `integrity_check` |
+| `agent.index.backup` | `{path?}` | 通过 SQLite Backup API 生成一致快照；默认写入 `dataDir/backups/gitmanager-<时间>-<随机>.db` |
+| `agent.index.backups` | – | 列出最近备份（名称、路径、大小、修改时间） |
+| `agent.index.restore` | `{path\|name, confirm}` | 校验备份后先自动保存 `pre-restore-*.db`，再通过 SQLite Backup API 恢复主库并重建全局状态；必须 `confirm=true` |
+| `agent.index.orphans` | `{apply?}` | 扫描/清理 `storage/transcripts|evidence|context|checkpoints` 与 `cache/grep` 下未被索引引用的孤儿文件及无引用 `content_index` 行；`apply=false` 为预览，绝不触碰源数据与原始附件 |
 | `agent.retention.get` / `set` | `set`: `{subagentPayloadMs?, mainPayloadMs?, skeletonMs?, graceMs?, grepMaxDocBytes?, grepQuotaBytes?, maxConcurrentAgents?, admissionMinFreeMb?, taskMemoryLimitMb?, profileOverride?}` | 读取/调整保留策略；grep TTL 固定 24h 不可改 |
 | `agent.index.sweep` | `{now?, includeGrep?}` | 执行过期清理：载荷 TTL → 骨架、过期骨架/产物/上下文删除、内容文件 GC、24h grep 清理；`now` 用于测试虚拟时钟 |
 | `agent.context.sync` | `{snapshots:[{threadId, pinned?, digest?, coveredIds?, turns?, tokenEstimate?, createdAt?}]}` | 同步前端线程上下文快照（`agentContext.ts` 自动镜像）；支持跨 Bot 交接 |

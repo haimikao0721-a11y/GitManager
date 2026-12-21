@@ -2034,6 +2034,33 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.index.status") {
         return AgentIndex::Instance().Status();
     }
+    if (method == "agent.index.diagnostics") {
+        return AgentIndex::Instance().Diagnostics(B(params, "deep", false));
+    }
+    if (method == "agent.index.backup") {
+        std::string error;
+        json result = AgentIndex::Instance().BackupDatabase(S(params, "path"), &error);
+        if (!result.value("ok", false)) {
+            throw std::runtime_error(error.empty() ? "database backup failed" : error);
+        }
+        return result;
+    }
+    if (method == "agent.index.backups") {
+        return json{{"ok", true}, {"backups", AgentIndex::Instance().ListBackups()}};
+    }
+    if (method == "agent.index.restore") {
+        std::string path = Trim(S(params, "path", S(params, "name")));
+        if (path.empty()) throw std::runtime_error(UiText("缺少备份路径。", "Missing backup path."));
+        std::string error;
+        json result = AgentIndex::Instance().RestoreDatabase(path, B(params, "confirm", false), &error);
+        if (!result.value("ok", false)) {
+            throw std::runtime_error(error.empty() ? "database restore failed" : error);
+        }
+        return result;
+    }
+    if (method == "agent.index.orphans") {
+        return AgentIndex::Instance().CleanupOrphans(B(params, "apply", false));
+    }
     if (method == "agent.host.status") {
         return json{{"index", AgentIndex::Instance().Status()},
                     {"hosts", AgentIndex::Instance().Hosts()}};

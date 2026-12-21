@@ -15,7 +15,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { useI18n } from '@/lib/i18n'
-import { Badge, Button, Card, EmptyState, Select, Spinner } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Input, Select, Spinner } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useAppStore } from '@/store/app'
 
@@ -68,6 +68,20 @@ export function IndexPanel() {
   const [assets, setAssets] = useState<JsonObj[]>([])
   const [grepStats, setGrepStats] = useState<JsonObj | null>(null)
   const [retention, setRetention] = useState<JsonObj | null>(null)
+  const [diagnostics, setDiagnostics] = useState<JsonObj | null>(null)
+  const [backups, setBackups] = useState<JsonObj[]>([])
+  const [orphanPreview, setOrphanPreview] = useState<JsonObj | null>(null)
+  const [opsBusy, setOpsBusy] = useState('')
+  const [retentionForm, setRetentionForm] = useState({
+    subagentPayloadMinutes: '30',
+    mainPayloadHours: '48',
+    skeletonDays: '30',
+    graceMinutes: '10',
+    maxConcurrentAgents: '0',
+    admissionMinFreeMb: '0',
+    taskMemoryLimitMb: '0',
+    profileOverride: ''
+  })
   const [globalState, setGlobalState] = useState<JsonObj | null>(null)
   const [timeline, setTimeline] = useState<TimelineState | null>(null)
   const [busyKey, setBusyKey] = useState('')
@@ -96,7 +110,9 @@ export function IndexPanel() {
         assetsRes,
         grepRes,
         retentionRes,
-        globalRes
+        globalRes,
+        diagnosticsRes,
+        backupsRes
       ] = await Promise.all([
         window.api.invoke<JsonObj>('agent.index.status', {}),
         window.api.invoke<JsonObj>('agent.thread.list', { includeArchived: true, limit: 100 }),
@@ -105,7 +121,9 @@ export function IndexPanel() {
         window.api.invoke<JsonObj>('agent.asset.list', { includeArchived: true, limit: 150 }),
         window.api.invoke<JsonObj>('agent.grep.stats', {}),
         window.api.invoke<JsonObj>('agent.retention.get', {}),
-        window.api.invoke<JsonObj>('agent.globalState.get', {})
+        window.api.invoke<JsonObj>('agent.globalState.get', {}),
+        window.api.invoke<JsonObj>('agent.index.diagnostics', {}),
+        window.api.invoke<JsonObj>('agent.index.backups', {})
       ])
       setStatus(statusRes)
       setThreads(threadsRes.threads ?? [])
@@ -113,8 +131,23 @@ export function IndexPanel() {
       setArtifacts(artifactsRes.artifacts ?? [])
       setAssets(assetsRes.assets ?? [])
       setGrepStats(grepRes)
-      setRetention(retentionRes.retention ?? null)
+      const nextRetention = (retentionRes.retention as JsonObj) ?? null
+      setRetention(nextRetention)
+      if (nextRetention) {
+        setRetentionForm({
+          subagentPayloadMinutes: String(Math.round(Number(nextRetention.subagentPayloadMs ?? 0) / 60000)),
+          mainPayloadHours: String(Number((Number(nextRetention.mainPayloadMs ?? 0) / 3600000).toFixed(1))),
+          skeletonDays: String(Number((Number(nextRetention.skeletonMs ?? 0) / 86400000).toFixed(1))),
+          graceMinutes: String(Math.round(Number(nextRetention.graceMs ?? 0) / 60000)),
+          maxConcurrentAgents: String(Number(nextRetention.maxConcurrentAgents ?? 0)),
+          admissionMinFreeMb: String(Number(nextRetention.admissionMinFreeMb ?? 0)),
+          taskMemoryLimitMb: String(Number(nextRetention.taskMemoryLimitMb ?? 0)),
+          profileOverride: String(nextRetention.profileOverride ?? '')
+        })
+      }
       setGlobalState(globalRes)
+      setDiagnostics(diagnosticsRes)
+      setBackups(backupsRes.backups ?? [])
     } catch (error) {
       toast('error', en ? 'Failed to load index' : '索引数据加载失败', errorText(error))
     } finally {
@@ -429,6 +462,164 @@ export function IndexPanel() {
     }
   }
 
+  const saveRetention = async () => {
+    setOpsBusy('retention')
+    try {
+      const subMinutes = Number(retentionForm.subagentPayloadMinutes)
+      const mainHours = Number(retentionForm.mainPayloadHours)
+      const skeletonDays = Number(retentionForm.skeletonDays)
+      const graceMinutes = Number(retentionForm.graceMinutes)
+      if (
+        !Number.isFinite(subMinutes) || subMinutes <= 0 ||
+        !Number.isFinite(mainHours) || mainHours <= 0 ||
+        !Number.isFinite(skeletonDays) || skeletonDays <= 0 ||
+        !Number.isFinite(graceMinutes) || graceMinutes < 0
+      ) {
+        toast('error', en ? 'Invalid retention values' : '保留参数无效', en ? 'Payload/skeleton values must be positive; grace must be >= 0.' : '载荷/骨架时间必须大于 0，宽限期不能为负。')
+        return
+      }
+      await window.api.invoke('agent.retention.set', {
+        subagentPayloadMs: Math.round(subMinutes * 60000),
+        mainPayloadMs: Math.round(mainHours * 3600000),
+        skeletonMs: Math.round(skeletonDays * 86400000),
+        graceMs: Math.round(graceMinutes * 60000),
+        maxConcurrentAgents: Math.max(0, Math.round(Number(retentionForm.maxConcurrentAgents) || 0)),
+        admissionMinFreeMb: Math.max(0, Math.round(Number(retentionForm.admissionMinFreeMb) || 0)),
+        taskMemoryLimitMb: Math.max(0, Math.round(Number(retentionForm.taskMemoryLimitMb) || 0)),
+        profileOverride: retentionForm.profileOverride
+      })
+      toast('success', en ? 'Retention policy saved' : '保留策略已保存', en ? 'Applied to new sweeps and future task records.' : '将应用于后续清理与新任务记录。')
+      await refresh()
+    } catch (error) {
+      toast('error', en ? 'Save failed' : '保存失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
+  const runDeepDiagnostics = async () => {
+    setOpsBusy('integrity')
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.index.diagnostics', { deep: true })
+      setDiagnostics(res)
+      const ok = Boolean(res.integrity?.ok)
+      toast(
+        ok ? 'success' : 'error',
+        ok ? (en ? 'Integrity check passed' : '完整性检查通过') : en ? 'Integrity check issues' : '完整性检查异常',
+        ok ? (en ? 'SQLite integrity_check returned ok.' : 'SQLite integrity_check 返回 ok。') : JSON.stringify(res.integrity?.messages ?? [])
+      )
+    } catch (error) {
+      toast('error', en ? 'Integrity check failed' : '完整性检查失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
+  const backupDatabase = async () => {
+    setOpsBusy('backup')
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.index.backup', {})
+      const b = (res.backup as JsonObj) ?? {}
+      toast(
+        'success',
+        en ? 'Database backup created' : '数据库备份完成',
+        `${String(b.name ?? '')} · ${formatBytes(Number(b.sizeBytes ?? 0))}`
+      )
+      setOrphanPreview(null)
+      await refresh()
+    } catch (error) {
+      toast('error', en ? 'Backup failed' : '备份失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
+  const restoreBackup = async (backup: JsonObj) => {
+    const name = String(backup.name ?? '')
+    if (
+      !window.confirm(
+        en
+          ? `Restore database from backup "${name}"?\nThe current database will be snapshotted to backups/pre-restore-*.db first.`
+          : `从备份「${name}」恢复数据库？\n恢复前会先自动备份当前数据库到 backups/pre-restore-*.db。`
+      )
+    ) {
+      return
+    }
+    setOpsBusy(`restore:${name}`)
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.index.restore', {
+        path: String(backup.path ?? name),
+        confirm: true
+      })
+      toast(
+        'success',
+        en ? 'Database restored' : '数据库已恢复',
+        en ? `Pre-restore backup: ${String(res.preRestoreBackup ?? '')}` : `恢复前备份：${String(res.preRestoreBackup ?? '')}`
+      )
+      setTaskViewer(null)
+      setTimeline(null)
+      setOrphanPreview(null)
+      await refresh()
+    } catch (error) {
+      toast('error', en ? 'Restore failed' : '恢复失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
+  const scanOrphans = async () => {
+    setOpsBusy('orphans-scan')
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.index.orphans', { apply: false })
+      setOrphanPreview(res)
+      toast(
+        'info',
+        en ? 'Orphan scan complete' : '孤儿文件扫描完成',
+        en
+          ? `${res.orphanFileCount ?? 0} files (${formatBytes(Number(res.orphanFileBytes ?? 0))}), ${res.orphanContentRowCount ?? 0} DB rows`
+          : `${res.orphanFileCount ?? 0} 个文件（${formatBytes(Number(res.orphanFileBytes ?? 0))}），${res.orphanContentRowCount ?? 0} 条孤立索引`
+      )
+    } catch (error) {
+      toast('error', en ? 'Orphan scan failed' : '孤儿扫描失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
+  const applyOrphans = async () => {
+    const count = Number(orphanPreview?.orphanFileCount ?? 0) + Number(orphanPreview?.orphanContentRowCount ?? 0)
+    if (!count) {
+      toast('info', en ? 'Nothing to clean' : '没有可清理项目', '')
+      return
+    }
+    if (
+      !window.confirm(
+        en
+          ? `Delete ${count} orphaned generated files/index rows? Source assets and originals are never touched.`
+          : `删除 ${count} 个孤儿生成文件/索引行？不会触碰源数据与原始文件。`
+      )
+    ) {
+      return
+    }
+    setOpsBusy('orphans-apply')
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.index.orphans', { apply: true })
+      toast(
+        'success',
+        en ? 'Orphans cleaned' : '孤儿清理完成',
+        en
+          ? `deleted ${res.deletedFiles ?? 0} files / ${res.deletedContentRows ?? 0} rows (${formatBytes(Number(res.deletedBytes ?? 0))})`
+          : `已删除 ${res.deletedFiles ?? 0} 个文件 / ${res.deletedContentRows ?? 0} 条索引（${formatBytes(Number(res.deletedBytes ?? 0))}）`
+      )
+      setOrphanPreview(null)
+      await refresh()
+    } catch (error) {
+      toast('error', en ? 'Orphan cleanup failed' : '孤儿清理失败', errorText(error))
+    } finally {
+      setOpsBusy('')
+    }
+  }
+
   const counts = (status?.counts as JsonObj) ?? {}
   const profile = (status?.resourceProfile as JsonObj) ?? {}
   const filteredTasks = tasks.filter((task) => {
@@ -556,6 +747,196 @@ export function IndexPanel() {
           </div>
         </Card>
       </div>
+
+      <Card className="p-3.5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-strong)]">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+            {en ? 'Operations: diagnostics, backup, restore & retention' : '运维：诊断、备份恢复、孤儿清理与保留策略'}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button size="sm" variant="secondary" onClick={() => void runDeepDiagnostics()} loading={opsBusy === 'integrity'}>
+              {en ? 'Integrity check' : '完整性检查'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void backupDatabase()} loading={opsBusy === 'backup'}>
+              {en ? 'Backup DB' : '备份数据库'}
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => void scanOrphans()} loading={opsBusy === 'orphans-scan'}>
+              {en ? 'Scan orphans' : '扫描孤儿'}
+            </Button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+              {[
+                {
+                  label: en ? 'DB / WAL' : '主库 / WAL',
+                  value: `${formatBytes(Number(diagnostics?.dbSizeBytes ?? status?.dbSizeBytes ?? 0))} / ${formatBytes(Number(diagnostics?.walSizeBytes ?? status?.walSizeBytes ?? 0))}`,
+                  sub: `${diagnostics?.counts?.contentFiles ?? counts.contentFiles ?? 0} content rows`
+                },
+                {
+                  label: en ? 'Content / grep' : '正文 / grep',
+                  value: `${formatBytes(Number(diagnostics?.storage?.contentBytes ?? 0))} / ${formatBytes(Number(diagnostics?.storage?.grepBytes ?? grepStats?.bytes ?? 0))}`,
+                  sub: `${diagnostics?.counts?.grepDocs ?? grepStats?.count ?? 0} grep docs`
+                },
+                {
+                  label: en ? 'Integrity' : '完整性',
+                  value: diagnostics?.integrity?.ok ? (en ? 'OK' : '正常') : en ? 'Unknown' : '未检查',
+                  sub: diagnostics?.integrity?.deep ? 'integrity_check' : 'quick_check'
+                },
+                {
+                  label: en ? 'Last sweep' : '最近清理',
+                  value: diagnostics?.lastSweepAt ? new Date(Number(diagnostics.lastSweepAt)).toLocaleTimeString() : '—',
+                  sub: `${diagnostics?.pendingExpiry?.payloadClearedPending ?? 0} payload / ${diagnostics?.pendingExpiry?.skeletonsExpiredPending ?? 0} skeleton pending`
+                }
+              ].map((item) => (
+                <div key={item.label} className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 px-2.5 py-2">
+                  <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{item.label}</div>
+                  <div className="mt-0.5 truncate text-xs font-semibold text-[var(--text-strong)]">{item.value}</div>
+                  <div className="truncate text-[10px] text-[var(--muted)]">{item.sub}</div>
+                </div>
+              ))}
+            </div>
+
+            {diagnostics?.disk ? (
+              <div className="text-[10px] text-[var(--muted)]">
+                {en ? 'Disk free' : '磁盘可用'}: {formatBytes(Number(diagnostics.disk.freeBytes ?? 0))} / {formatBytes(Number(diagnostics.disk.totalBytes ?? 0))}
+                {' · '}
+                {en ? 'orphan rows' : '孤立索引行'}: {diagnostics?.storage?.orphanContentRows ?? 0}
+                {' · '}
+                {en ? 'events' : '事件'}: {diagnostics?.counts?.taskEvents ?? 0}
+                {' · '}
+                {en ? 'active slots' : '占用槽位'}: {diagnostics?.counts?.taskSlots ?? 0}
+              </div>
+            ) : null}
+
+            {orphanPreview ? (
+              <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 p-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {en ? 'Orphan preview: ' : '孤儿预览：'}
+                    <span className="text-[var(--text-strong)]">
+                      {Number(orphanPreview.orphanFileCount ?? 0)} {en ? 'generated files' : '个生成文件'} ({formatBytes(Number(orphanPreview.orphanFileBytes ?? 0))}) ·{' '}
+                      {Number(orphanPreview.orphanContentRowCount ?? 0)} {en ? 'DB rows' : '条孤立索引'} ({formatBytes(Number(orphanPreview.orphanContentBytes ?? 0))})
+                    </span>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    loading={opsBusy === 'orphans-apply'}
+                    disabled={
+                      Number(orphanPreview.orphanFileCount ?? 0) + Number(orphanPreview.orphanContentRowCount ?? 0) === 0
+                    }
+                    onClick={() => void applyOrphans()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {en ? 'Clean orphans' : '清理孤儿'}
+                  </Button>
+                </div>
+                <div className="mt-1.5 max-h-24 space-y-0.5 overflow-y-auto text-[10px] text-[var(--muted)]">
+                  {((orphanPreview.orphanFiles as JsonObj[] | undefined) ?? []).slice(0, 40).map((file) => (
+                    <div key={String(file.path)} className="truncate">
+                      {String(file.path)} · {formatBytes(Number(file.bytes ?? 0))}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-[10px] uppercase tracking-wide text-[var(--faint)]">
+                <span>{en ? 'Backups' : '数据库备份'}</span>
+                <span>{backups.length}</span>
+              </div>
+              {backups.length === 0 ? (
+                <div className="text-[11px] text-[var(--muted)]">
+                  {en ? 'No backups yet. Click “Backup DB” to create a consistent SQLite snapshot.' : '还没有备份；点击「备份数据库」生成一致的 SQLite 快照。'}
+                </div>
+              ) : (
+                <div className="max-h-28 space-y-1 overflow-y-auto">
+                  {backups.slice(0, 8).map((backup) => {
+                    const name = String(backup.name ?? '')
+                    return (
+                      <div key={name} className="flex items-center gap-2 rounded border border-[var(--border)] px-2 py-1 text-[10px]">
+                        <span className="min-w-0 flex-1 truncate text-[var(--text)]" title={String(backup.path ?? name)}>
+                          {name}
+                        </span>
+                        <span className="shrink-0 tabular-nums text-[var(--faint)]">{formatBytes(Number(backup.sizeBytes ?? 0))}</span>
+                        <span className="shrink-0 text-[var(--faint)]">{backup.modifiedAt ? new Date(Number(backup.modifiedAt)).toLocaleString() : '—'}</span>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          loading={opsBusy === `restore:${name}`}
+                          onClick={() => void restoreBackup(backup)}
+                        >
+                          {en ? 'Restore' : '恢复'}
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded border border-[var(--border)] p-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-[11px] font-semibold text-[var(--text-strong)]">
+                {en ? 'Retention & resource guard' : '保留策略与资源阈值'}
+              </div>
+              <Button size="sm" variant="primary" loading={opsBusy === 'retention'} onClick={() => void saveRetention()}>
+                {en ? 'Save policy' : '保存策略'}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[10px] text-[var(--muted)]">
+              {[
+                { key: 'subagentPayloadMinutes', label: en ? 'Subagent payload (min)' : '子代理载荷（分钟）' },
+                { key: 'mainPayloadHours', label: en ? 'Main payload (hours)' : '主代理载荷（小时）' },
+                { key: 'skeletonDays', label: en ? 'Skeleton retention (days)' : '骨架保留（天）' },
+                { key: 'graceMinutes', label: en ? 'Grace before delete (min)' : '删除宽限（分钟）' },
+                { key: 'maxConcurrentAgents', label: en ? 'Max concurrent agents (0=auto)' : '最大并发 Agent（0=自动）' },
+                { key: 'admissionMinFreeMb', label: en ? 'Min free RAM before admit (MB, 0=auto)' : '准入最低可用内存（MB，0=自动）' },
+                { key: 'taskMemoryLimitMb', label: en ? 'Task memory watchdog (MB, 0=auto)' : '任务内存看门狗（MB，0=自动）' }
+              ].map((field) => (
+                <label key={field.key} className="space-y-1">
+                  <span>{field.label}</span>
+                  <Input
+                    type="number"
+                    step="any"
+                    value={(retentionForm as Record<string, string>)[field.key]}
+                    onChange={(event) =>
+                      setRetentionForm((current) => ({ ...current, [field.key]: event.target.value }))
+                    }
+                    className="h-7 text-[11px]"
+                  />
+                </label>
+              ))}
+              <label className="space-y-1">
+                <span>{en ? 'Profile override' : '资源档位覆盖'}</span>
+                <Select
+                  value={retentionForm.profileOverride}
+                  onChange={(event) =>
+                    setRetentionForm((current) => ({ ...current, profileOverride: event.target.value }))
+                  }
+                  className="h-7 text-[11px]"
+                >
+                  <option value="">{en ? 'Auto detect' : '自动检测'}</option>
+                  <option value="low">low</option>
+                  <option value="balanced">balanced</option>
+                  <option value="high">high</option>
+                </Select>
+              </label>
+            </div>
+            <div className="text-[10px] leading-4 text-[var(--faint)]">
+              {en
+                ? `Effective: concurrency ${retention?.effectiveMaxConcurrentAgents ?? '—'}, admission ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB, watchdog ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB · grep TTL fixed 24h · archived records never expire.`
+                : `当前生效：并发 ${retention?.effectiveMaxConcurrentAgents ?? '—'}，内存准入 ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB，任务阈值 ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB · grep 固定 24h · 归档永久。`}
+            </div>
+          </div>
+        </div>
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <Card className="overflow-hidden">
