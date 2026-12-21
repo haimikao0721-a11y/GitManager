@@ -290,6 +290,16 @@ export interface AgentTask {
     cost?: { amount?: number; currency?: string }
   } | null
   gitCheckpoint?: AgentTaskGitCheckpoint | null
+  summary?: string
+  payloadState?: 'full' | 'skeleton'
+  archivedAt?: number | null
+  expiresAt?: number | null
+  payloadExpiresAt?: number | null
+  transcriptAvailable?: boolean
+  outputTruncated?: boolean
+  thoughtTruncated?: boolean
+  indexed?: boolean
+  role?: string
 }
 
 export interface AgentUsageRecord {

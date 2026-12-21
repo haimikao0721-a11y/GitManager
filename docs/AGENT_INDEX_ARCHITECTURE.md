@@ -14,7 +14,8 @@
   - 前端评审/红蓝对抗/赛马历史自动通过 `agent.artifact.sync` 镜像到 `artifacts` 与 `tags`（kind/repo/status/alias/verdict/verify），记录作者别名、模型与验证/门禁标签；`agent.artifact.list` 可查询来源与验证结论。
   - 前端 Git 基线/改动快照通过 `agent.checkpoint.sync` 写入 `checkpoints` 与 `storage/checkpoints/<task>.json`（内容链接受载荷 TTL/归档保护），节点恢复会带出最新检查点元数据；`agent.checkpoint.validate` 校验仓库/基线提交/快照路径，`agent.checkpoint.restore` 从基线提交创建新分支与 worktree 并回写基线文件快照，不改动原工作区。
   - 跨宿主任务事件：任务控制/状态事件写入 `task_events`（不含流式 chunk，载荷有界、30 分钟清理）；桌面宿主后台线程按 `seq` 轮询其它宿主事件并通过 `AgentTaskManager::EmitMirroredEvent` 推送到 WebView2/事件接收端，`agent.events.poll` 提供诊断与测试；双宿主测试验证第二个宿主可读取另一宿主任务事件。
-  - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复、检查点校验/恢复（显示校验项与恢复 worktree 路径）、产物与源数据的归档/删除以及过期清理；「用量与额度」页新增 SQLite 持久化用量报表（7 天/30 天/1 年切换、按 Agent、按日柱状图、Token 与成本汇总）。
+  - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复、检查点校验/恢复（显示校验项与恢复 worktree 路径）、任务记录与正文读取（输出/提示词/思考）、产物与源数据的归档/删除以及过期清理；「用量与额度」页重构为统一 SQLite 持久化报表：以 `usage_daily` 日聚合保证原始记录过期后计数不缺失，补充按 Agent/模型/日统计、任务状态/上下文用量/成本，并可读取近期任务正文。
+  - 统一 Agent 任务读取：`agent.task.list` / `agent.task.get` 合并实时任务管理器与 SQLite 索引历史；本地管理器清空或重启后仍可列出历史任务并加载输出/思考尾部与提示词，骨架任务明确标记且显示摘要；Agent 工作台、抽屉、任务卡展示归档/骨架状态与内容截断提示并周期刷新（5s），用量页 15s 自动刷新。
   - 全类别产物索引：评审、红蓝对抗、赛马历史自动镜像为 `artifacts` 并打上模型/别名/门禁/验证标签；证物 Markdown 与终端命令块同步入库。
 - **后续可选增强**：FTS 清理限速细化（当前按小批次在 sweep 中执行）、用量报表导出/CSV、MCP 对外暴露检查点恢复工具、更多跨宿主事件订阅策略；当前设计闭环项均已实现并通过测试。
 

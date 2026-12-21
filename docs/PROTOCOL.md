@@ -262,13 +262,16 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.checkpoint.sync` | `{taskId, threadId?, repoPath?, baseHeadOid?, baseBranch?, baseDirtyPaths?, baseFileSnapshots?, afterHeadOid?, headMoved?, changedFiles?, capturedAt?, completedAt?}` | 前端 Git 基线/改动快照入库为检查点（写入 `storage/checkpoints/<task>.json` 并链接节点；节点恢复可携带检查点元数据） |
 | `agent.checkpoint.validate` | `{checkpointId}` | 校验仓储是否存在、基线提交是否可用、快照文件/路径是否安全，返回逐项 checks 与 `valid` |
 | `agent.checkpoint.restore` | `{checkpointId, branch?, targetPath?, accountId?, applySnapshots?}` | 基于检查点基线提交新建分支/worktree，并回写基线脏文件快照（`baseFileSnapshots`），不改动原工作区 |
-| `agent.usage.report` | `{days?, fromMs?}` | 从 SQLite 聚合持久化用量：totals（任务/成功失败/耗时/Token/成本）、按 Agent/模型/日统计与近期记录 |
+| `agent.usage.report` | `{days?, fromMs?}` | 统一用量报表：以 `usage_daily` 长期日聚合为主、`usage_records` 补充近期明细/上下文峰值，返回 `totals`、`byAgent`、`byModel`、`daily`、`recent`（含 `payloadState`/`transcriptAvailable`）以及 `activeTasks`/`indexedTasks`；原始记录过期后计数仍保留 |
 | `agent.events.poll` | `{afterSeq?, limit?, includeSelf?}` | 轮询跨进程任务事件表（默认只返回其它宿主事件，用于跨宿主实时镜像与诊断） |
 | `agent.thread.list` / `get` / `timeline` | `list`: `{repoPath?, includeArchived?, limit?}`；`get`/`timeline`: `{id, limit?}` | 线程列表、详情与节点时间线（节点/任务/产物/检查点/上下文/压缩） |
 | `agent.thread.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 线程归档/取消归档/删除；归档级联保护子树；删除归档需 `force=true` |
 | `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录列表 |
 | `agent.task.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 单任务归档/取消归档/删除 |
+| `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并实时任务管理器与 SQLite 索引历史的统一列表（`indexed` 任务自动加载输出/思考尾部与提示词，骨架任务带 `payloadState`/`summary`/`archivedAt`）；返回 `tasks` 与 `indexedTotal` |
+| `agent.task.get` | `{id}` | 优先实时任务快照，管理器清空/重启后回退 SQLite 索引读取历史任务与可读正文 |
 | `agent.task.transcript` | `{taskId, kind?, offset?, limit?}` | 窗口读取流式 transcript（`output` / `prompt` / `thought`） |
+| `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录原始列表（含 `payloadState`、`summary`、`outputRef` 等） |
 | `agent.node.list` / `restore` | `restore`: `{nodeId}` | 节点列表；从节点 Fork 新线程与 `restore` 节点并克隆上下文/检查点引用 |
 | `agent.artifact.list` / `sync` / `archive` / `unarchive` / `delete` | `list`: `{kind?, threadId?, taskId?, includeArchived?, limit?}`；`sync`: `{artifacts:[{id, kind, title, summary, status, verdict, authorAlias?, authorExtensionId?, authorModel?, repoPath?, tags?:[{namespace,value}]}]}` | 产物（评审/红蓝对抗/赛马/证物/终端命令等）列表、前端历史镜像与生命周期管理；来源模型、验证结果写入标签 |
 | `agent.record.archive` / `delete` | `{entityType, id, archived? / force?}` | 通用实体归档/删除（`thread` / `task` / `node` / `artifact` / `context_snapshot` / `checkpoint` / `compaction_record`） |

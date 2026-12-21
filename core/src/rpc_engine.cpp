@@ -20,6 +20,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 
 namespace gs {
 
@@ -1855,7 +1856,47 @@ json Dispatch(const std::string& method, const json& params) {
                        UiText("未找到扩展 @" + idOrAlias, "Extension not found: @" + idOrAlias));
     }
     if (method == "agent.task.list") {
-        return json{{"tasks", AgentTaskManager::Instance().ListTasks()}};
+        json liveTasks = AgentTaskManager::Instance().ListTasks();
+        json merged = json::array();
+        std::unordered_set<std::string> seen;
+        if (liveTasks.is_array()) {
+            for (const auto& task : liveTasks) {
+                if (!task.is_object()) continue;
+                const std::string id = task.value("id", std::string{});
+                if (!id.empty()) seen.insert(id);
+                merged.push_back(task);
+            }
+        }
+        json indexedTotal = nullptr;
+        try {
+            if (AgentIndex::Instance().Ready()) {
+                json indexParams = params;
+                if (!indexParams.is_object()) indexParams = json::object();
+                if (!indexParams.contains("limit")) indexParams["limit"] = 160;
+                const json indexed = AgentIndex::Instance().TasksForUi(indexParams);
+                indexedTotal = indexed.value("total", json(nullptr));
+                const json rows = indexed.is_object() && indexed.contains("tasks") && indexed["tasks"].is_array()
+                                      ? indexed["tasks"]
+                                      : json::array();
+                for (const auto& task : rows) {
+                    if (!task.is_object()) continue;
+                    const std::string id = task.value("id", std::string{});
+                    if (!id.empty() && seen.count(id)) continue;
+                    if (!id.empty()) seen.insert(id);
+                    merged.push_back(task);
+                }
+            }
+        } catch (...) {
+        }
+        std::sort(merged.begin(), merged.end(), [](const json& left, const json& right) {
+            const std::string lt = left.value("updatedAt", std::string{});
+            const std::string rt = right.value("updatedAt", std::string{});
+            if (lt != rt) return lt > rt;
+            return left.value("id", std::string{}) > right.value("id", std::string{});
+        });
+        json result{{"tasks", merged}};
+        if (!indexedTotal.is_null()) result["indexedTotal"] = indexedTotal;
+        return result;
     }
     if (method == "agent.task.clear") {
         std::string repoPath = S(params, "repoPath");
@@ -1865,6 +1906,13 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.task.get") {
         std::string id = S(params, "id");
         json task = AgentTaskManager::Instance().GetTask(id);
+        if (task.is_null()) {
+            try {
+                if (AgentIndex::Instance().Ready()) task = AgentIndex::Instance().GetTaskForUi(id);
+            } catch (...) {
+                task = nullptr;
+            }
+        }
         if (task.is_null()) throw RpcError("task_not_found", UiText("任务不存在。", "Task not found."));
         return json{{"task", task}};
     }

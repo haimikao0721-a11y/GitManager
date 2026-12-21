@@ -2193,7 +2193,8 @@ def main() -> int:
                 and any(item.get("alias") == "mock" and item.get("tasks", 0) >= 2 for item in usage_report.get("byAgent", []))
                 and len(usage_report.get("daily", [])) >= 1
                 and len(usage_report.get("recent", [])) >= 1
-                and len(usage_report.get("storedDaily", [])) >= 1,
+                and len(usage_report.get("storedDaily", [])) >= 1
+                and any(item.get("taskId") == started["id"] and item.get("payloadState") == "full" for item in usage_report.get("recent", [])),
                 "agent.usage.report aggregates persisted per-agent/model/daily usage",
             )
             task_events = core.rpc("agent.events.poll", {"afterSeq": 0, "limit": 200, "includeSelf": True})
@@ -3261,6 +3262,28 @@ def main() -> int:
                 persisted_tasks.exists()
                 and started["id"] in persisted_tasks.read_text(encoding="utf-8"),
                 "agent task history is persisted beside the config",
+            )
+
+            # Unified task read fallback: with the local manager cleared (e.g.
+            # after restart), agent.task.get/list still return indexed history
+            # and readable output loaded from SQLite/content files.
+            core.rpc("agent.task.clear", {"repoPath": str(repo)})
+            indexed_task_get = core.rpc("agent.task.get", {"id": started["id"]})["task"]
+            indexed_task_list = core.rpc("agent.task.list", {})
+            listed_task = next(
+                (item for item in indexed_task_list.get("tasks", []) if item.get("id") == started["id"]),
+                None,
+            )
+            check(
+                indexed_task_get.get("indexed") is True
+                and indexed_task_get.get("payloadState") == "full"
+                and indexed_task_get.get("transcriptAvailable") is True
+                and "Completed the remaining work." in indexed_task_get.get("outputText", "")
+                and listed_task is not None
+                and listed_task.get("indexed") is True
+                and "Completed the remaining work." in listed_task.get("outputText", "")
+                and indexed_task_list.get("indexedTotal", 0) >= 2,
+                "agent.task.get/list merge indexed history and load readable output after local manager clear",
             )
 
             # Verify app/quit completes promptly while /repo/events stream is still open.

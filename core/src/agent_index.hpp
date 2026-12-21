@@ -103,6 +103,8 @@ public:
     json GetThread(const std::string& id);
     json Timeline(const std::string& threadId, int limit = 200);
     json ListTasks(const json& params);
+    json TasksForUi(const json& params);
+    json GetTaskForUi(const std::string& taskId);
     json ListArtifacts(const json& params);
     json ListNodes(const json& params);
     json ReadTranscript(const std::string& taskId, const std::string& kind,

@@ -125,6 +125,14 @@ function Workbench() {
     return () => window.removeEventListener('gitmanager:focus-agent-composer', focusComposer)
   }, [])
 
+  useEffect(() => {
+    void refreshAgentTasks()
+    const timer = window.setInterval(() => {
+      void refreshAgentTasks()
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [refreshAgentTasks])
+
   const filteredTasks = useMemo(() => {
     return agentTasks.filter((task) => {
       if (filter === 'running') {

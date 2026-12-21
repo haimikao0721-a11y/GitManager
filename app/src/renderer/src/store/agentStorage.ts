@@ -43,7 +43,7 @@ export function persistAgentUsage(records: AgentUsageRecord[]): void {
   }
 }
 
-export const AGENT_TASK_HISTORY_LIMIT = 60
+export const AGENT_TASK_HISTORY_LIMIT = 120
 const AGENT_TASK_TEXT_LIMIT = 16000
 
 export function loadAgentTaskHistory(): AgentTask[] {

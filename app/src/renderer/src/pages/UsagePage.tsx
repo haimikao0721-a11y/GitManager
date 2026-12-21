@@ -1,28 +1,94 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Activity, BarChart3, Clock3, Coins, Database, ExternalLink, Gauge, RefreshCw } from 'lucide-react'
+import {
+  Activity,
+  BarChart3,
+  Clock3,
+  Coins,
+  Database,
+  ExternalLink,
+  FileText,
+  Gauge,
+  RefreshCw,
+  X
+} from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import { Badge, Button, Card } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Spinner } from '@/components/ui'
 import { formatModelLabel } from '@/lib/agentConfig'
-import { cn } from '@/lib/utils'
+import { cn, shortPath } from '@/lib/utils'
 
-type UsageReportData = {
+type UsageAgentRow = {
+  alias?: string
+  extensionId?: string
+  tasks?: number
+  completed?: number
+  failed?: number
+  durationMs?: number
+  totalTokens?: number
+  contextUsed?: number
+  maxContext?: number
+  costAmount?: number
+  currency?: string
+}
+
+type UsageModelRow = UsageAgentRow & { model?: string }
+
+type UsageDailyRow = {
+  day?: string
+  tasks?: number
+  completed?: number
+  failed?: number
+  durationMs?: number
+  totalTokens?: number
+  contextUsed?: number
+  maxContext?: number
+  costAmount?: number
+  currency?: string
+}
+
+type UsageRecentRow = {
+  id?: string
+  taskId?: string
+  alias?: string
+  extensionId?: string
+  model?: string
+  repoPath?: string
+  status?: string
+  durationMs?: number
+  totalTokens?: number
+  contextUsed?: number
+  contextSize?: number
+  costAmount?: number
+  currency?: string
+  createdAt?: number
+  payloadState?: string
+  archivedAt?: number | null
+  threadId?: string
+  transcriptAvailable?: boolean
+}
+
+type UsageReport = {
+  ok?: boolean
   windowDays?: number
+  fromMs?: number
+  generatedAt?: number
+  activeTasks?: number
+  indexedTasks?: number
   totals?: {
     tasks?: number
     completed?: number
     failed?: number
     durationMs?: number
     totalTokens?: number
+    contextUsed?: number
     maxContext?: number
     costAmount?: number
     currency?: string
   }
-  byAgent?: Array<Record<string, any>>
-  byModel?: Array<Record<string, any>>
-  daily?: Array<Record<string, any>>
-  storedDaily?: Array<Record<string, any>>
-  recent?: Array<Record<string, any>>
+  byAgent?: UsageAgentRow[]
+  byModel?: UsageModelRow[]
+  daily?: UsageDailyRow[]
+  recent?: UsageRecentRow[]
 }
 
 const USAGE_LINKS = [
@@ -35,160 +101,128 @@ const USAGE_LINKS = [
   { id: 'codex', name: 'OpenAI Codex', url: 'https://platform.openai.com/usage' }
 ]
 
+const RANGE_OPTIONS = [
+  { days: 7, zh: '近 7 天', en: '7 days' },
+  { days: 30, zh: '近 30 天', en: '30 days' },
+  { days: 365, zh: '近 1 年', en: '1 year' }
+]
+
 function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '—'
   if (ms < 1000) return `${ms}ms`
   if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-  return `${(ms / 60000).toFixed(1)}m`
+  if (ms < 3600000) return `${(ms / 60000).toFixed(1)}m`
+  return `${(ms / 3600000).toFixed(1)}h`
 }
 
-function formatCost(cost: number): string {
-  if (cost <= 0) return '—'
-  return cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)
+function formatCost(cost: number, currency?: string): string {
+  if (!Number.isFinite(cost) || cost <= 0) return '—'
+  const value = cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2)
+  return currency ? `${value} ${currency}` : value
 }
 
-function dayKey(timestamp: number): string {
-  const date = new Date(timestamp)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-    date.getDate()
-  ).padStart(2, '0')}`
+function formatTime(ms: number): string {
+  if (!ms) return '—'
+  return new Date(ms).toLocaleString()
+}
+
+function statusTone(status: string): 'success' | 'danger' | 'warning' | 'muted' {
+  if (status === 'completed') return 'success'
+  if (status === 'failed' || status === 'cancelled') return 'danger'
+  if (status === 'waiting_permission') return 'warning'
+  return 'muted'
 }
 
 export function UsagePage({ embedded = false }: { embedded?: boolean }) {
   const { language } = useI18n()
   const en = language === 'en'
-  const config = useAppStore((state) => state.config)
-  const records = useAppStore((state) => state.agentUsageHistory)
-  const tasks = useAppStore((state) => state.agentTasks)
-  const [reportDays, setReportDays] = useState(7)
-  const [report, setReport] = useState<UsageReportData | null>(null)
-  const [reportLoading, setReportLoading] = useState(false)
-  const [reportError, setReportError] = useState('')
+  const toast = useAppStore((state) => state.toast)
+  const [days, setDays] = useState(7)
+  const [report, setReport] = useState<UsageReport | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [viewerBusy, setViewerBusy] = useState('')
+  const [viewer, setViewer] = useState<{
+    record: UsageRecentRow
+    kind: 'output' | 'prompt' | 'thought'
+    content: string
+    size: number
+    truncated: boolean
+    available: boolean
+  } | null>(null)
+  const [viewerError, setViewerError] = useState('')
 
-  const loadReport = useCallback(async (days: number) => {
-    setReportLoading(true)
-    setReportError('')
+  const loadReport = useCallback(async (rangeDays: number) => {
+    setLoading(true)
+    setError('')
     try {
-      const res = await window.api.invoke<UsageReportData>('agent.usage.report', { days })
+      const res = await window.api.invoke<UsageReport>('agent.usage.report', {
+        days: rangeDays
+      })
       setReport(res)
-    } catch (error) {
-      setReportError(error instanceof Error ? error.message : String(error))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setReportLoading(false)
+      setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    void loadReport(reportDays)
-  }, [loadReport, reportDays])
+    void loadReport(days)
+    const timer = window.setInterval(() => {
+      void loadReport(days)
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [days, loadReport])
 
-  const backendTotals = report?.totals ?? {}
-  const backendDaily = useMemo(
+  const totals = report?.totals ?? {}
+  const dailyAscending = useMemo(
     () => (report?.daily ?? []).slice().reverse(),
     [report]
   )
-  const maxBackendDaily = Math.max(1, ...backendDaily.map((day) => Number(day.tasks ?? 0)))
+  const chartDays = useMemo(
+    () => (dailyAscending.length > 31 ? dailyAscending.slice(-31) : dailyAscending),
+    [dailyAscending]
+  )
+  const maxDaily = Math.max(1, ...chartDays.map((day) => Number(day.tasks ?? 0)))
+  const byAgent = report?.byAgent ?? []
+  const byModel = report?.byModel ?? []
+  const recent = report?.recent ?? []
 
-  const now = Date.now()
-  const weekStart = now - 7 * 24 * 60 * 60 * 1000
-  const lastWeek = records.filter((record) => record.timestamp >= weekStart)
-  const extensions = config?.agentExtensions ?? []
-  const running = tasks.filter(
-    (task) =>
-      task.status === 'queued' || task.status === 'starting' ||
-      task.status === 'running' ||
-      task.status === 'waiting_permission'
-  ).length
-
-  const totals = useMemo(() => {
-    const completed = lastWeek.filter((record) => record.status === 'completed').length
-    const failed = lastWeek.filter(
-      (record) => record.status === 'failed' || record.status === 'cancelled'
-    ).length
-    const duration = lastWeek.reduce((sum, record) => sum + record.durationMs, 0)
-    const cost = lastWeek.reduce((sum, record) => sum + record.costAmount, 0)
-    const currency = lastWeek.find((record) => record.currency)?.currency || 'USD'
-    const maxContext = lastWeek.reduce((max, record) => Math.max(max, record.used), 0)
-    return { completed, failed, duration, cost, currency, maxContext }
-  }, [lastWeek])
-
-  const perExtension = useMemo(() => {
-    const map = new Map<
-      string,
-      { alias: string; tasks: number; completed: number; failed: number; duration: number; cost: number }
-    >()
-    for (const record of lastWeek) {
-      const current = map.get(record.extensionId) ?? {
-        alias: record.alias,
-        tasks: 0,
-        completed: 0,
-        failed: 0,
-        duration: 0,
-        cost: 0
+  const readTranscript = useCallback(
+    async (record: UsageRecentRow, kind: 'output' | 'prompt' | 'thought') => {
+      const taskId = String(record.taskId || record.id || '')
+      if (!taskId) return
+      setViewerError('')
+      setViewerBusy(`${taskId}:${kind}`)
+      try {
+        const res = await window.api.invoke<{
+          available?: boolean
+          content?: string
+          size?: number
+          truncated?: boolean
+        }>('agent.task.transcript', { taskId, kind, offset: 0, limit: 64 * 1024 })
+        setViewer({
+          record,
+          kind,
+          content: res.content ?? '',
+          size: Number(res.size ?? 0),
+          truncated: Boolean(res.truncated),
+          available: Boolean(res.available)
+        })
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        setViewerError(message)
+        toast('error', en ? 'Failed to read transcript' : '读取任务正文失败', message)
+      } finally {
+        setViewerBusy('')
       }
-      current.tasks += 1
-      if (record.status === 'completed') current.completed += 1
-      if (record.status === 'failed' || record.status === 'cancelled') current.failed += 1
-      current.duration += record.durationMs
-      current.cost += record.costAmount
-      map.set(record.extensionId, current)
-    }
-    return Array.from(map.entries())
-      .map(([id, value]) => ({ id, ...value }))
-      .sort((a, b) => b.tasks - a.tasks)
-  }, [lastWeek])
-
-  const perModel = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        alias: string
-        model: string
-        tasks: number
-        completed: number
-        failed: number
-        duration: number
-        cost: number
-      }
-    >()
-    for (const record of lastWeek) {
-      const model = record.model?.trim() || ''
-      const key = `${record.alias}\u0000${model}`
-      const current = map.get(key) ?? {
-        alias: record.alias,
-        model,
-        tasks: 0,
-        completed: 0,
-        failed: 0,
-        duration: 0,
-        cost: 0
-      }
-      current.tasks += 1
-      if (record.status === 'completed') current.completed += 1
-      if (record.status === 'failed' || record.status === 'cancelled') current.failed += 1
-      current.duration += record.durationMs
-      current.cost += record.costAmount
-      map.set(key, current)
-    }
-    return Array.from(map.values()).sort((a, b) => b.tasks - a.tasks)
-  }, [lastWeek])
-
-  const daily = useMemo(() => {    const days: Array<{ key: string; label: string; count: number }> = []
-    for (let i = 6; i >= 0; i--) {
-      const date = new Date(now - i * 24 * 60 * 60 * 1000)
-      const key = dayKey(date.getTime())
-      days.push({
-        key,
-        label: date.toLocaleDateString(en ? 'en' : 'zh-CN', { weekday: 'short' }),
-        count: records.filter((record) => dayKey(record.timestamp) === key).length
-      })
-    }
-    return days
-  }, [en, now, records])
-
-  const maxDaily = Math.max(1, ...daily.map((day) => day.count))
+    },
+    [en, toast]
+  )
 
   return (
-    <div className={cn('mx-auto flex flex-col gap-4', embedded ? 'max-w-none p-0' : 'max-w-[1400px] p-5')}>
+    <div className={cn('mx-auto flex flex-col gap-4', embedded ? 'max-w-none p-0' : 'max-w-[1440px] p-5')}>
       {!embedded ? (
         <div>
           <div className="flex items-center gap-2">
@@ -199,137 +233,136 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
           </div>
           <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
             {en
-              ? 'Local task, context and cost statistics from ACP usage updates. Weekly account quota is not a standard ACP field, so official provider pages are linked below.'
-              : '这里统计 ACP 上报的本地任务、上下文和成本数据。各家账户周额度没有统一 ACP 字段，因此下方提供官方额度入口。'}
+              ? 'Unified local usage report from SQLite persisted task records and daily aggregates across desktop/MCP hosts, plus official provider quota links.'
+              : '统一来自 SQLite 持久化任务记录与日聚合的本地用量报表，覆盖桌面与 MCP 宿主；各家周额度通过官方页面查看。'}
           </p>
         </div>
       ) : null}
 
-      <Card className="grid grid-cols-2 divide-y divide-[var(--border)] md:grid-cols-4 md:divide-x md:divide-y-0">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          {RANGE_OPTIONS.map((option) => (
+            <Button
+              key={option.days}
+              size="sm"
+              variant={days === option.days ? 'primary' : 'secondary'}
+              onClick={() => setDays(option.days)}
+            >
+              {en ? option.en : option.zh}
+            </Button>
+          ))}
+          <span className="ml-1 text-[10px] text-[var(--faint)]">
+            {report?.generatedAt ? formatTime(report.generatedAt) : ''}
+          </span>
+        </div>
+        <Button size="sm" variant="secondary" onClick={() => void loadReport(days)} disabled={loading}>
+          {loading ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />}
+          {en ? 'Refresh' : '刷新'}
+        </Button>
+      </div>
+
+      {error ? (
+        <Card className="border border-[var(--danger-border)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]">
+          {error}
+        </Card>
+      ) : null}
+
+      <Card className="grid grid-cols-2 divide-x divide-y divide-[var(--border)] md:grid-cols-4 xl:grid-cols-7">
         {[
           {
-            label: en ? 'Tasks · 7 days' : '近 7 天任务',
-            value: lastWeek.length,
-            sub: `${totals.completed} ${en ? 'completed' : '成功'} · ${totals.failed} ${en ? 'failed' : '失败/取消'}`,
+            label: en ? 'Indexed tasks' : '索引任务',
+            value: String(report?.indexedTasks ?? totals.tasks ?? 0),
+            sub: `${totals.tasks ?? 0} in window`,
+            icon: Database
+          },
+          {
+            label: en ? 'Active now' : '正在执行',
+            value: String(report?.activeTasks ?? 0),
+            sub: en ? 'queued/running/waiting' : '排队 / 运行 / 等待权限',
             icon: Activity
           },
           {
-            label: en ? 'Runtime · 7 days' : '近 7 天耗时',
-            value: formatDuration(totals.duration),
-            sub: en ? 'Sum of task durations' : '所有任务耗时之和',
+            label: en ? 'Completed' : '已完成',
+            value: String(totals.completed ?? 0),
+            sub: `${totals.failed ?? 0} ${en ? 'failed/cancelled' : '失败/取消'}`,
+            icon: Gauge
+          },
+          {
+            label: en ? 'Runtime' : '累计耗时',
+            value: formatDuration(Number(totals.durationMs ?? 0)),
+            sub: `${en ? 'window' : '窗口'} ${report?.windowDays ?? days}d`,
             icon: Clock3
           },
           {
-            label: en ? 'Context peak' : '上下文峰值',
-            value: totals.maxContext ? `${Math.round(totals.maxContext / 1000)}k` : '0k',
-            sub: en ? 'Highest context window used' : '单次任务最高上下文占用',
+            label: en ? 'Context tokens used' : '上下文已用 Tokens',
+            value: String(totals.contextUsed ?? totals.totalTokens ?? 0),
+            sub: en ? 'ACP usage_update.used' : 'ACP usage_update.used 汇总',
             icon: BarChart3
           },
           {
-            label: en ? 'Reported cost · 7 days' : '近 7 天上报成本',
-            value: totals.cost > 0 ? `${formatCost(totals.cost)} ${totals.currency}` : '—',
-            sub: en ? 'Only agents that report cost' : '仅统计主动上报 cost 的 Agent',
+            label: en ? 'Context peak' : '上下文峰值',
+            value: totals.maxContext
+              ? `${Math.round(Number(totals.maxContext) / 1000)}k`
+              : '—',
+            sub: en ? 'highest used in window' : '窗口内单次最高占用',
+            icon: BarChart3
+          },
+          {
+            label: en ? 'Reported cost' : '上报成本',
+            value: formatCost(Number(totals.costAmount ?? 0), totals.currency || undefined),
+            sub: en ? 'only when reported' : '仅统计 Agent 上报的 cost',
             icon: Coins
           }
         ].map((item) => {
           const Icon = item.icon
           return (
-            <div key={item.label} className="min-w-0 px-3.5 py-2.5">
+            <div key={item.label} className="min-w-0 bg-[var(--panel)] px-3.5 py-2.5">
               <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-[var(--faint)]">
-                <span>{item.label}</span>
-                <Icon className="h-3.5 w-3.5" />
+                <span className="truncate">{item.label}</span>
+                <Icon className="h-3.5 w-3.5 shrink-0" />
               </div>
-              <div className="mt-0.5 text-xl font-semibold text-[var(--text-strong)]">
+              <div className="mt-0.5 truncate text-lg font-semibold tabular-nums text-[var(--text-strong)]">
                 {item.value}
               </div>
-              <div className="mt-0.5 truncate text-[10px] text-[var(--muted)]">{item.sub}</div>
+              <div className="truncate text-[10px] text-[var(--muted)]">{item.sub}</div>
             </div>
           )
         })}
       </Card>
 
-      <Card className="p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
-            <Database className="h-4 w-4 text-[var(--accent)]" />
-            {en ? 'Persisted index usage report' : 'SQLite 持久化用量报表'}
-          </div>
-          <div className="flex items-center gap-1.5">
-            {[7, 30, 365].map((days) => (
-              <Button
-                key={days}
-                size="sm"
-                variant={reportDays === days ? 'primary' : 'secondary'}
-                onClick={() => setReportDays(days)}
-              >
-                {days === 365 ? (en ? '1y' : '1年') : `${days}d`}
-              </Button>
-            ))}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void loadReport(reportDays)}
-              disabled={reportLoading}
-            >
-              <RefreshCw className={cn('h-3.5 w-3.5', reportLoading && 'animate-spin')} />
-            </Button>
-          </div>
-        </div>
-        {reportError ? (
-          <div className="mt-2 text-xs text-[var(--danger)]">{reportError}</div>
-        ) : null}
-        <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-5">
-          {[
-            {
-              label: en ? 'Indexed tasks' : '索引任务',
-              value: String(backendTotals.tasks ?? 0),
-              sub: `${backendTotals.completed ?? 0} ok · ${backendTotals.failed ?? 0} failed`
-            },
-            {
-              label: en ? 'Total runtime' : '累计耗时',
-              value: formatDuration(Number(backendTotals.durationMs ?? 0)),
-              sub: `window ${report?.windowDays ?? reportDays}d`
-            },
-            {
-              label: en ? 'Total tokens' : '累计 Tokens',
-              value: String(backendTotals.totalTokens ?? 0),
-              sub: 'used / total context'
-            },
-            {
-              label: en ? 'Peak context' : '上下文峰值',
-              value: backendTotals.maxContext ? `${Math.round(Number(backendTotals.maxContext) / 1000)}k` : '0k',
-              sub: 'context size'
-            },
-            {
-              label: en ? 'Reported cost' : '上报成本',
-              value: backendTotals.costAmount ? `${formatCost(Number(backendTotals.costAmount))} ${backendTotals.currency ?? ''}` : '—',
-              sub: 'persisted records'
-            }
-          ].map((item) => (
-            <div key={item.label} className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 px-2.5 py-2">
-              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{item.label}</div>
-              <div className="mt-0.5 text-base font-semibold tabular-nums text-[var(--text-strong)]">{item.value}</div>
-              <div className="truncate text-[10px] text-[var(--muted)]">{item.sub}</div>
-            </div>
-          ))}
-        </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-          <div>
-            <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
-              {en ? 'Indexed daily tasks' : '索引按日任务量'}
-            </div>
-            {backendDaily.length === 0 ? (
-              <div className="flex h-20 items-center justify-center text-[11px] text-[var(--faint)]">
-                {en ? 'No persisted usage in this window.' : '该时间窗口内没有持久化用量。'}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-4">
+          <Card className="p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
+                <BarChart3 className="h-4 w-4 text-[var(--accent)]" />
+                {en ? 'Tasks per day' : '按日任务量'}
               </div>
+              <span className="text-[10px] text-[var(--faint)]">
+                {dailyAscending.length} {en ? 'days with data' : '天有记录'}
+                {dailyAscending.length > 31 ? (en ? ' · showing last 31' : ' · 仅展示最近 31 天') : ''}
+              </span>
+            </div>
+            {chartDays.length === 0 ? (
+              <EmptyState
+                icon={<BarChart3 className="h-5 w-5" />}
+                title={en ? 'No usage in this window' : '该时间窗口没有用量记录'}
+                description={en ? 'Run an ACP task to populate persisted usage data.' : '运行一次 ACP 任务后这里会展示持久化统计。'}
+              />
             ) : (
-              <div className="flex h-24 items-end gap-1">
-                {backendDaily.map((day) => (
-                  <div key={String(day.day)} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`${day.day}: ${day.tasks ?? 0} tasks`}>
+              <div className="flex h-36 items-end gap-1">
+                {chartDays.map((day) => (
+                  <div
+                    key={String(day.day)}
+                    className="flex min-w-0 flex-1 flex-col items-center gap-1"
+                    title={`${day.day}: ${day.tasks ?? 0} ${en ? 'tasks' : '任务'}, ${day.failed ?? 0} ${en ? 'failed' : '失败'}, ${formatDuration(Number(day.durationMs ?? 0))}`}
+                  >
                     <div className="flex w-full flex-1 items-end">
                       <div
-                        className="w-full rounded-t bg-[var(--accent)]/60"
-                        style={{ height: `${Math.max(4, (Number(day.tasks ?? 0) / maxBackendDaily) * 100)}%` }}
+                        className="w-full rounded-t bg-[var(--accent)]/65"
+                        style={{
+                          height: `${Math.max(4, (Number(day.tasks ?? 0) / maxDaily) * 100)}%`
+                        }}
                       />
                     </div>
                     <span className="max-w-full truncate text-[9px] text-[var(--faint)]">
@@ -339,62 +372,35 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                 ))}
               </div>
             )}
-          </div>
-          <div>
-            <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
-              {en ? 'Indexed agents' : '索引按 Agent'}
-            </div>
-            {(report?.byAgent ?? []).length === 0 ? (
-              <div className="flex h-20 items-center justify-center text-[11px] text-[var(--faint)]">
-                {en ? 'No agent usage yet.' : '暂无 Agent 用量。'}
-              </div>
-            ) : (
-              <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
-                {(report?.byAgent ?? []).map((item, index) => (
-                  <div key={`${String(item.alias)}:${String(item.extensionId)}:${index}`} className="flex items-center gap-2 text-[11px]">
-                    <Badge variant="outline" className="code-font">@{String(item.alias ?? '')}</Badge>
-                    <span className="min-w-0 flex-1 truncate text-[var(--muted)]">{String(item.extensionId ?? '')}</span>
-                    <span className="tabular-nums text-[var(--muted)]">{String(item.tasks ?? 0)} tasks</span>
-                    <span className="tabular-nums text-[var(--success)]">{String(item.completed ?? 0)}</span>
-                    <span className="tabular-nums text-[var(--danger)]">{String(item.failed ?? 0)}</span>
-                    <span className="w-16 text-right tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
-                    <span className="w-20 text-right tabular-nums text-[var(--faint)]">{Number(item.totalTokens ?? 0)} tok</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </Card>
+          </Card>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="space-y-4">
-          <Card className="p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
-                <BarChart3 className="h-4 w-4 text-[var(--accent)]" />
-                {en ? 'Last 7 days' : '最近 7 天'}
-              </div>
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+              <span className="text-sm font-semibold text-[var(--text-strong)]">
+                {en ? 'Per Agent' : '按 Agent 统计'}
+              </span>
               <span className="text-[10px] text-[var(--faint)]">
-                {running} {en ? 'running now' : '正在执行'}
+                {en ? 'tasks · ok · failed · time · context · cost' : '任务 · 成功 · 失败 · 耗时 · 上下文 · 成本'}
               </span>
             </div>
-            {lastWeek.length === 0 ? (
-              <div className="flex h-24 items-center justify-center text-xs text-[var(--muted)]">
-                {en ? 'No task data for the last 7 days.' : '最近 7 天还没有任务数据。'}
+            {byAgent.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[var(--muted)]">
+                {en ? 'No Agent usage recorded in this window.' : '该窗口内还没有 Agent 用量记录。'}
               </div>
             ) : (
-              <div className="flex h-32 items-end gap-2">
-                {daily.map((day) => (
-                  <div key={day.key} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-                    <div className="flex w-full flex-1 items-end">
-                      <div
-                        className="w-full rounded-t bg-[var(--accent)]/70"
-                        style={{ height: `${Math.max(4, (day.count / maxDaily) * 100)}%` }}
-                        title={`${day.count} tasks`}
-                      />
-                    </div>
-                    <span className="text-[10px] text-[var(--faint)]">{day.label}</span>
+              <div className="divide-y divide-[var(--border)]">
+                {byAgent.map((item, index) => (
+                  <div key={`${item.alias}:${item.extensionId}:${index}`} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5">
+                    <Badge variant="outline" className="code-font">@{item.alias || '—'}</Badge>
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--muted)]">
+                      {item.extensionId || '—'}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[var(--muted)]">{item.tasks ?? 0} {en ? 'tasks' : '任务'}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--success)]">{item.completed ?? 0}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--danger)]">{item.failed ?? 0}</span>
+                    <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
+                    <span className="w-24 text-right text-[11px] tabular-nums text-[var(--faint)]">{item.contextUsed ?? item.totalTokens ?? 0} tok</span>
+                    <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatCost(Number(item.costAmount ?? 0), item.currency)}</span>
                   </div>
                 ))}
               </div>
@@ -404,102 +410,149 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
               <span className="text-sm font-semibold text-[var(--text-strong)]">
-                {en ? 'Per ACP · last 7 days' : '按 ACP 统计 · 近 7 天'}
+                {en ? 'Per model' : '按模型统计'}
               </span>
               <span className="text-[10px] text-[var(--faint)]">
-                {en ? 'tasks · ok · failed · time · cost' : '任务 · 成功 · 失败 · 耗时 · 成本'}
+                {en ? 'tasks · ok · failed · time · context · cost' : '任务 · 成功 · 失败 · 耗时 · 上下文 · 成本'}
               </span>
             </div>
-            {perExtension.length === 0 ? (
+            {byModel.length === 0 ? (
               <div className="p-6 text-center text-xs text-[var(--muted)]">
-                {en ? 'No completed tasks recorded yet.' : '还没有已记录的任务。'}
+                {en ? 'No model usage recorded in this window.' : '该窗口内还没有模型用量记录。'}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)]">
-                {perExtension.map((item) => {
-                  const ext = extensions.find((entry) => entry.id === item.id)
-                  return (
-                    <div key={item.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-                      <Badge variant="outline" className="code-font">@{item.alias}</Badge>
-                      <span className="min-w-0 flex-1 truncate text-xs text-[var(--text)]">
-                        {ext?.name ?? item.id}
-                      </span>
-                      <span className="text-[11px] tabular-nums text-[var(--muted)]">
-                        {item.tasks} {en ? 'tasks' : '任务'}
-                      </span>
-                      <span className="text-[11px] tabular-nums text-[var(--success)]">
-                        {item.completed}
-                      </span>
-                      <span className="text-[11px] tabular-nums text-[var(--danger)]">
-                        {item.failed}
-                      </span>
-                      <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">
-                        {formatDuration(item.duration)}
-                      </span>
-                      <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">
-                        {formatCost(item.cost)}
-                      </span>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </Card>
-
-          <Card className="overflow-hidden">
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
-              <span className="text-sm font-semibold text-[var(--text-strong)]">
-                {en ? 'Per model · last 7 days' : '按模型统计 · 近 7 天'}
-              </span>
-              <span className="text-[10px] text-[var(--faint)]">
-                {en ? 'tasks · ok · failed · time · cost' : '任务 · 成功 · 失败 · 耗时 · 成本'}
-              </span>
-            </div>
-            {perModel.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[var(--muted)]">
-                {en ? 'No model usage recorded yet.' : '还没有模型使用记录。'}
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border)]">
-                {perModel.map((item) => (
-                  <div
-                    key={`${item.alias}:${item.model}`}
-                    className="flex flex-wrap items-center gap-3 px-4 py-2.5"
-                  >
-                    <Badge variant="outline" className="code-font">@{item.alias}</Badge>
+                {byModel.map((item, index) => (
+                  <div key={`${item.alias}:${item.model}:${index}`} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5">
+                    <Badge variant="outline" className="code-font">@{item.alias || '—'}</Badge>
                     <span
-                      className="min-w-0 flex-1 truncate text-xs text-[var(--text)]"
+                      className="min-w-0 flex-1 truncate text-[11px] text-[var(--text)]"
                       title={item.model || (en ? 'Default / not recorded' : '默认 / 未记录')}
                     >
-                      {item.model
-                        ? formatModelLabel(item.model)
-                        : en
-                          ? 'Default / not recorded'
-                          : '默认 / 未记录'}
+                      {item.model ? formatModelLabel(item.model) : en ? 'Default / not recorded' : '默认 / 未记录'}
                     </span>
-                    <span className="text-[11px] tabular-nums text-[var(--muted)]">
-                      {item.tasks} {en ? 'tasks' : '任务'}
-                    </span>
-                    <span className="text-[11px] tabular-nums text-[var(--success)]">
-                      {item.completed}
-                    </span>
-                    <span className="text-[11px] tabular-nums text-[var(--danger)]">
-                      {item.failed}
-                    </span>
-                    <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">
-                      {formatDuration(item.duration)}
-                    </span>
-                    <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">
-                      {formatCost(item.cost)}
-                    </span>
+                    <span className="text-[11px] tabular-nums text-[var(--muted)]">{item.tasks ?? 0} {en ? 'tasks' : '任务'}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--success)]">{item.completed ?? 0}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--danger)]">{item.failed ?? 0}</span>
+                    <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
+                    <span className="w-24 text-right text-[11px] tabular-nums text-[var(--faint)]">{item.contextUsed ?? item.totalTokens ?? 0} tok</span>
+                    <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatCost(Number(item.costAmount ?? 0), item.currency)}</span>
                   </div>
                 ))}
+              </div>
+            )}
+          </Card>
+
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+              <span className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
+                <FileText className="h-4 w-4 text-[var(--accent)]" />
+                {en ? 'Recent persisted task records' : '近期持久化任务记录'}
+              </span>
+              <span className="text-[10px] text-[var(--faint)]">{recent.length}</span>
+            </div>
+            {recent.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[var(--muted)]">
+                {en ? 'No task usage records in this window.' : '该窗口内没有任务用量记录。'}
+              </div>
+            ) : (
+              <div className="max-h-[360px] overflow-y-auto">
+                <div className="divide-y divide-[var(--border)]">
+                  {recent.map((record) => {
+                    const taskId = String(record.taskId || record.id || '')
+                    const status = String(record.status || '')
+                    const available = record.transcriptAvailable !== false && record.payloadState !== 'skeleton'
+                    return (
+                      <div key={`${taskId}:${record.createdAt ?? 0}`} className="flex flex-wrap items-center gap-2 px-4 py-2 text-[11px]">
+                        <span className="w-32 shrink-0 truncate text-[10px] text-[var(--faint)]">{formatTime(Number(record.createdAt ?? 0))}</span>
+                        <Badge variant="outline" className="code-font">@{record.alias || '—'}</Badge>
+                        <Badge variant={statusTone(status)}>{status || '—'}</Badge>
+                        {record.archivedAt ? <Badge variant="warning">{en ? 'archived' : '已归档'}</Badge> : null}
+                        {record.payloadState === 'skeleton' ? (
+                          <Badge variant="warning">{en ? 'skeleton only' : '仅骨架'}</Badge>
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate text-[var(--muted)]" title={record.model || ''}>
+                          {record.model ? formatModelLabel(record.model) : '—'}
+                          {record.repoPath ? ` · ${shortPath(record.repoPath)}` : ''}
+                        </span>
+                        <span className="w-14 text-right tabular-nums text-[var(--faint)]">{formatDuration(Number(record.durationMs ?? 0))}</span>
+                        <span className="w-28 text-right tabular-nums text-[var(--faint)]">
+                          {record.contextUsed ?? record.totalTokens ?? 0}/{record.contextSize ?? 0} tok
+                        </span>
+                        <span className="w-16 text-right tabular-nums text-[var(--faint)]">{formatCost(Number(record.costAmount ?? 0), record.currency)}</span>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!available}
+                          loading={viewerBusy === `${taskId}:output`}
+                          title={available ? undefined : en ? 'Payload expired; only skeleton summary remains' : '载荷已过期，仅保留骨架摘要'}
+                          onClick={() => void readTranscript(record, 'output')}
+                        >
+                          {available ? (en ? 'Read' : '读取正文') : en ? 'Skeleton' : '骨架'}
+                        </Button>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
             )}
           </Card>
         </div>
 
         <div className="space-y-3">
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-strong)]">
+                <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />
+                {viewer ? (en ? 'Task content' : '任务正文') : en ? 'Task content viewer' : '任务正文查看'}
+              </span>
+              <div className="flex items-center gap-1">
+                {viewer ? (
+                  <>
+                    {(['output', 'prompt', 'thought'] as const).map((kind) => (
+                      <Button
+                        key={kind}
+                        size="sm"
+                        variant={viewer.kind === kind ? 'primary' : 'ghost'}
+                        loading={viewerBusy === `${String(viewer.record.taskId || viewer.record.id)}:${kind}`}
+                        onClick={() => void readTranscript(viewer.record, kind)}
+                      >
+                        {kind === 'output' ? (en ? 'Output' : '输出') : kind === 'prompt' ? (en ? 'Prompt' : '提示词') : en ? 'Thought' : '思考'}
+                      </Button>
+                    ))}
+                    <Button size="sm" variant="ghost" onClick={() => setViewer(null)} title={en ? 'Close' : '关闭'}>
+                      <X className="h-3.5 w-3.5" />
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+            {viewer ? (
+              <div className="p-3">
+                <div className="mb-1.5 truncate text-[10px] text-[var(--faint)]">
+                  {String(viewer.record.alias || '')} · {String(viewer.record.taskId || viewer.record.id || '')} · {viewer.size} bytes
+                  {viewer.truncated ? (en ? ' · truncated (first 64 KB)' : ' · 截断（前 64 KB）') : ''}
+                </div>
+                {!viewer.available ? (
+                  <div className="rounded border border-[var(--warning-border)] bg-[var(--warning-soft)] p-2 text-[11px] text-[var(--warning)]">
+                    {en ? 'Payload expired; only the skeleton summary remains in the index.' : '载荷已过期，索引中仅保留骨架摘要；原始正文已随 TTL 清理。'}
+                  </div>
+                ) : (
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--input-bg)] p-2 text-[11px] leading-5 text-[var(--text)]">
+                    {viewer.content || (en ? '(empty)' : '（空）')}
+                  </pre>
+                )}
+              </div>
+            ) : (
+              <div className="p-4 text-center text-[11px] leading-5 text-[var(--muted)]">
+                {en
+                  ? 'Click “Read” in recent records to inspect persisted output/prompt/thought content.'
+                  : '在近期记录中点击「读取正文」可查看持久化的输出、提示词或思考内容。'}
+                {viewerError ? <div className="mt-1 text-[var(--danger)]">{viewerError}</div> : null}
+              </div>
+            )}
+          </Card>
+
           <Card className="p-4">
             <div className="mb-1 text-sm font-semibold text-[var(--text-strong)]">
               {en ? 'Official quota pages' : '官方额度入口'}
@@ -528,8 +581,8 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
 
           <Card className="p-4 text-[11px] leading-5 text-[var(--muted)]">
             {en
-              ? 'Local stats are stored on this machine. Token usage is the context window reported by the agent, not necessarily billed tokens. Cost is only shown when an agent sends ACP usage_update with a cost field.'
-              : '本地统计保存在这台机器上。上下文用量是 Agent 上报的窗口占用，不一定等于实际计费 token；只有 Agent 上报 ACP usage_update 且带 cost 时才显示成本。'}
+              ? 'Counts come from SQLite task records and daily aggregates (covers desktop/MCP hosts and survives local cache cleanup). Raw rows follow skeleton TTL; daily aggregates remain. Context token usage is the ACP reported context window usage, not necessarily billed tokens. Cost is shown only when an ACP provider reports it.'
+              : '计数来自 SQLite 任务记录与日聚合（覆盖桌面/MCP 宿主，并在本地缓存清理后仍保留）。原始记录随骨架 TTL 清理，日聚合长期保留。上下文字段为 Agent 通过 ACP 上报的窗口占用，不一定等于实际计费 token；成本仅在 Agent 上报 cost 时显示。'}
           </Card>
         </div>
       </div>
