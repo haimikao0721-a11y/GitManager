@@ -12,15 +12,15 @@
   - 24h 强制过期 grep 缓存（单文档/总配额 + 最旧淘汰 + FTS5/contentless；literal/regex 行级扫描、fts 关键词召回）；任务输出、证物袋、终端命令自动入缓存。
   - 源数据索引 `source_assets`：`/app/attachment` 上传与 `agent.asset.index`（MCP `agent_asset_index`）只记录位置/哈希/MIME/大小/归属，不复制内容也不删除源文件；过期或删除只清理索引行。
   - 前端评审/红蓝对抗/赛马历史自动通过 `agent.artifact.sync` 镜像到 `artifacts` 与 `tags`（kind/repo/status/alias/verdict/verify），记录作者别名、模型与验证/门禁标签；`agent.artifact.list` 可查询来源与验证结论。
-  - 前端 Git 基线/改动快照通过 `agent.checkpoint.sync` 写入 `checkpoints` 与 `storage/checkpoints/<task>.json`（内容链接受载荷 TTL/归档保护），节点恢复会带出最新检查点元数据；`agent.checkpoint.validate` 校验仓库/基线提交/快照路径，`agent.checkpoint.restore` 从基线提交创建新分支与 worktree 并回写基线文件快照，不改动原工作区。
+  - 前端 Git 基线/改动快照通过 `agent.checkpoint.capture` + `agent.checkpoint.sync` 写入 v2 检查点：`snapshot_ref` 保存快照 JSON（带基线/after 捕获、`git diff --cached --binary` 暂存补丁、`git diff --binary` 未暂存补丁、有界 base64 未跟踪文件与警告），`staged_patch_ref`/`dirty_patch_ref` 链接独立补丁内容；`completedAt` 同步自动采集 after 状态。`agent.checkpoint.validate` 校验基线提交、v2 载荷完整性、路径安全与可用性（超限/冲突标记 `restoreAvailable=false`）；`agent.checkpoint.restore` 在新分支/worktree 中真实应用 staged/dirty 补丁与未跟踪文件（失败自动清理）；`agent.checkpoint.rollback` 支持按检查点或任意节点解析关联检查点并安全重建 worktree；`agent.checkpoint.compare` 支持任意两检查点或基线/after/当前工作区对比。全流程不修改原工作区，UI 提供校验、对比、恢复与节点回滚入口。
   - 跨宿主任务事件：任务控制/状态事件写入 `task_events`（不含流式 chunk，载荷有界、30 分钟清理）；桌面宿主后台线程按 `seq` 轮询其它宿主事件并通过 `AgentTaskManager::EmitMirroredEvent` 推送到 WebView2/事件接收端（镜像事件带 owner 宿主标签，可控制时 `controlAvailable=true`），`agent.events.poll` 提供诊断与测试；双宿主测试验证第二个宿主可读取另一宿主任务事件。
   - 跨宿主任务控制：`agent.task.get`/`permission`/`cancel`/`pause`/`rollback` 统一按 `tasks.owner_host_id` 经宿主命名管道代理到任务 owner；`agent.task.list` 对运行中跨宿主任务拉取 owner 的实时快照（含 `pendingPermission`）并返回 `remoteHosts`/`remoteLiveTasks`；owner 离线时 `agent.task.get` 回退 SQLite 索引快照（`ownerOffline=true`、`controlAvailable=false`），控制调用返回 `owner_host_unavailable`。独立 `--mcp-server`（`kind=mcp`）也注册命名管道，桌面端可查看、应答权限与取消 MCP 进程拥有的任务；任务卡/抽屉/索引列表显示宿主徽标并在离线时禁用控制按钮。
-  - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复、检查点校验/恢复（显示校验项与恢复 worktree 路径）、任务记录与正文读取（输出/提示词/思考）、产物与源数据的归档/删除以及过期清理；「用量与额度」页重构为统一 SQLite 持久化报表：以 `usage_daily` 日聚合保证原始记录过期后计数不缺失，补充按 Agent/模型/日统计、任务状态/上下文用量/成本，并可读取近期任务正文。
+  - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复/节点回滚 worktree、检查点校验/对比/恢复（显示校验项、v2 补丁与未跟踪数量、对比差异与恢复 worktree 路径）、任务记录与正文读取（输出/提示词/思考）、产物与源数据的归档/删除以及过期清理；「用量与额度」页重构为统一 SQLite 持久化报表：以 `usage_daily` 日聚合保证原始记录过期后计数不缺失，补充按 Agent/模型/日统计、任务状态/上下文用量/成本，并可读取近期任务正文。
   - 统一 Agent 任务读取：`agent.task.list` / `agent.task.get` 合并实时任务管理器与 SQLite 索引历史，并用索引内容补全本地恢复快照中被截断的正文；`agent.task.history` 支持 offset 分页、状态分组、仓库/关键词搜索（`tasks.prompt_preview` 与 summary/error/model/alias/repo/id）并返回 `total/hasMore`；Agent 工作台接入后端分页历史、搜索框、仓库筛选、归档显示切换与“加载更多”，实时任务覆盖在历史结果之上；本地管理器清空或重启后仍可列出历史任务并加载输出/思考尾部与提示词，骨架任务明确标记且显示摘要；任务卡展示归档/骨架状态与内容截断提示并周期刷新（5s），用量页 15s 自动刷新并显示近期任务摘要与正文查看器。
   - 用量分析增强：`agent.usage.report` 支持 repo/alias/model 筛选、facet 列表、按仓库统计、成功率/平均耗时、上一周期汇总；`agent.usage.export` 导出日聚合/任务明细 CSV（UTF-8 BOM，默认写入 `exports/`）；UsagePage 增加筛选器、按仓库表、环比摘要、CSV 导出按钮与本地任务数/成本预算提醒（localStorage `gitmgr.usageBudget.v1`）。
   - 运维与可观测：`agent.index.diagnostics` 汇总 DB/WAL 大小、表计数、待过期数量、最近清理统计、磁盘余量与完整性检查；`agent.index.backup/backups/restore` 使用 SQLite Backup API 做一致备份/恢复（恢复前自动 pre-restore 快照，需 `confirm=true`）；`agent.index.orphans` 先预览再清理生成目录中的孤儿文件与孤立内容索引行，不触碰源数据。IndexPanel 提供保留策略/并发/准入/内存阈值可视化编辑与保存、完整性检查、备份/恢复、孤儿清理和清理统计。
   - 全类别产物索引：评审、红蓝对抗、赛马历史自动镜像为 `artifacts` 并打上模型/别名/门禁/验证标签；证物 Markdown 与终端命令块同步入库。
-- **后续可选增强**：FTS 清理限速细化（当前按小批次在 sweep 中执行）、用量报表导出/CSV、MCP 对外暴露检查点恢复工具、更多跨宿主事件订阅策略；当前设计闭环项均已实现并通过测试。
+- **后续可选增强**：FTS 清理限速细化（当前按小批次在 sweep 中执行）、MCP 对外暴露检查点恢复/对比/回滚工具、更多跨宿主事件订阅策略；当前设计闭环项均已实现并通过测试。
 
 ## 1. 目标与非目标
 
@@ -98,7 +98,7 @@ data/
   - 主链追加树（`parent_node_id` + `seq`），不允许回写成环。
 - `node_relations(src_node_id, dst_node_id, relation, created_at, PK(src_node_id, dst_node_id, relation))`
   - 跨节点关系：`spawned` / `handoff_to` / `restored_from` / `derived_from` / `validates` / `refutes`。
-- `checkpoints(id PK, node_id, thread_id, task_id, git_head_oid, git_branch, worktree_path, dirty_patch_ref, staged_patch_ref, context_snapshot_id, restore_available, created_at, expires_at, archived_at)`
+- `checkpoints(id PK, node_id, thread_id, task_id, git_head_oid, git_branch, worktree_path, snapshot_ref, dirty_patch_ref, staged_patch_ref, context_snapshot_id, restore_available, created_at, expires_at, archived_at)`
   - 稀疏创建：任务起止、跨 ACP 交接、压缩、危险操作前、显式 `/checkpoint`；不逐工具步骤打补丁。
 - `context_snapshots(id PK, thread_id, node_id, pinned_ref, digest_ref, turns, token_estimate, created_at, expires_at, archived_at)`
   - `covered_node_ids` 通过关联表或紧凑 JSON 记录被折叠节点；摘要文本可保存在有界列或内容文件引用。
@@ -503,6 +503,7 @@ CREATE TABLE checkpoints (
   git_head_oid TEXT NOT NULL DEFAULT '',
   git_branch TEXT NOT NULL DEFAULT '',
   worktree_path TEXT NOT NULL DEFAULT '',
+  snapshot_ref TEXT,
   dirty_patch_ref TEXT,
   staged_patch_ref TEXT,
   context_snapshot_id TEXT,

@@ -97,6 +97,10 @@ public:
     json GetContext(const std::string& threadId);
     json RecordCompaction(const json& params);
     json SyncCheckpoint(const json& params);
+    json CaptureCheckpoint(const json& params);
+    json CompareCheckpoints(const json& params);
+    json RollbackCheckpoint(const json& params);
+    std::string FindCheckpointForNode(const std::string& nodeId, json* nodeOut = nullptr);
     json ValidateCheckpoint(const std::string& checkpointId);
     json RestoreCheckpoint(const std::string& checkpointId, const json& params);
     json UsageReport(const json& params);
@@ -116,7 +120,7 @@ public:
     json ListNodes(const json& params);
     json ReadTranscript(const std::string& taskId, const std::string& kind,
                         long long offset = 0, long long limit = 16000);
-    json RestoreNode(const std::string& nodeId);
+    json RestoreNode(const std::string& nodeId, const json& params = json::object());
 
     // Terminal / evidence / artifact / source asset indexing
     void IndexTerminalBlocks(const std::string& repoPath, const std::string& tabId,

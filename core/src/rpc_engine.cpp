@@ -2353,6 +2353,45 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.checkpoint.sync") {
         return AgentIndex::Instance().SyncCheckpoint(params);
     }
+    if (method == "agent.checkpoint.capture") {
+        std::string repoPath = Trim(S(params, "repoPath"));
+        if (repoPath.empty()) throw std::runtime_error(UiText("缺少 repoPath。", "Missing repoPath."));
+        std::string phase = S(params, "phase", "baseline");
+        json forwarded = params;
+        forwarded["repoPath"] = repoPath;
+        forwarded["phase"] = phase;
+        return AgentIndex::Instance().CaptureCheckpoint(forwarded);
+    }
+    if (method == "agent.checkpoint.compare") {
+        std::string fromCheckpointId = Trim(S(params, "fromCheckpointId"));
+        std::string fromNodeId = Trim(S(params, "fromNodeId"));
+        std::string toCheckpointId = Trim(S(params, "toCheckpointId"));
+        std::string toNodeId = Trim(S(params, "toNodeId"));
+        std::string mode = Trim(S(params, "mode"));
+        if (fromCheckpointId.empty() && fromNodeId.empty()) {
+            throw std::runtime_error(UiText("缺少 fromCheckpointId 或 fromNodeId。",
+                                            "Missing fromCheckpointId or fromNodeId."));
+        }
+        json forwarded = params;
+        forwarded["fromCheckpointId"] = fromCheckpointId;
+        forwarded["fromNodeId"] = fromNodeId;
+        forwarded["toCheckpointId"] = toCheckpointId;
+        forwarded["toNodeId"] = toNodeId;
+        forwarded["mode"] = mode;
+        return AgentIndex::Instance().CompareCheckpoints(forwarded);
+    }
+    if (method == "agent.checkpoint.rollback") {
+        std::string checkpointId = Trim(S(params, "checkpointId"));
+        std::string nodeId = Trim(S(params, "nodeId"));
+        if (checkpointId.empty() && nodeId.empty()) {
+            throw std::runtime_error(UiText("缺少 checkpointId 或 nodeId。",
+                                            "Missing checkpointId or nodeId."));
+        }
+        json forwarded = params;
+        forwarded["checkpointId"] = checkpointId;
+        forwarded["nodeId"] = nodeId;
+        return AgentIndex::Instance().RollbackCheckpoint(forwarded);
+    }
     if (method == "agent.checkpoint.validate") {
         std::string checkpointId = Trim(S(params, "checkpointId"));
         if (checkpointId.empty()) throw std::runtime_error(UiText("缺少 checkpointId。", "Missing checkpointId."));
@@ -2463,7 +2502,7 @@ json Dispatch(const std::string& method, const json& params) {
         std::string nodeId = Trim(S(params, "nodeId"));
         if (nodeId.empty()) nodeId = Trim(S(params, "id"));
         if (nodeId.empty()) throw std::runtime_error(UiText("缺少节点 id。", "Missing node id."));
-        return AgentIndex::Instance().RestoreNode(nodeId);
+        return AgentIndex::Instance().RestoreNode(nodeId, params);
     }
     if (method == "agent.artifact.list") {
         return AgentIndex::Instance().ListArtifacts(params);

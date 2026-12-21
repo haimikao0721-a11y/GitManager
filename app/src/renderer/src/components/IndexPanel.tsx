@@ -98,6 +98,7 @@ export function IndexPanel() {
   } | null>(null)
   const [artifactKind, setArtifactKind] = useState('all')
   const [checkpointResult, setCheckpointResult] = useState<JsonObj | null>(null)
+  const [compareResult, setCompareResult] = useState<JsonObj | null>(null)
   const [restoreResult, setRestoreResult] = useState<JsonObj | null>(null)
 
   const refresh = useCallback(async () => {
@@ -261,6 +262,34 @@ export function IndexPanel() {
     }
   }
 
+  const rollbackNode = async (node: JsonObj) => {
+    if (
+      !window.confirm(
+        en
+          ? `Rollback to node ${node.id} in a new worktree/branch using its associated checkpoint?`
+          : `从节点 ${node.id} 使用关联检查点回滚到新的 worktree/分支？`
+      )
+    ) {
+      return
+    }
+    setBusyKey(`rollback-node:${node.id}`)
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.checkpoint.rollback', { nodeId: node.id })
+      setRestoreResult(res)
+      setCompareResult(null)
+      toast(
+        'success',
+        en ? 'Rollback worktree created' : '回滚 worktree 已创建',
+        `${String(res.branch ?? '')} · ${String(res.worktreePath ?? '')}`
+      )
+      await refresh()
+    } catch (error) {
+      toast('error', en ? 'Rollback failed' : '回滚失败', errorText(error))
+    } finally {
+      setBusyKey('')
+    }
+  }
+
   const validateCheckpoint = async (checkpoint: JsonObj) => {
     setBusyKey(`validate:${checkpoint.id}`)
     try {
@@ -291,6 +320,29 @@ export function IndexPanel() {
     }
   }
 
+  const compareCheckpoint = async (checkpoint: JsonObj) => {
+    setBusyKey(`compare:${checkpoint.id}`)
+    try {
+      const res = await window.api.invoke<JsonObj>('agent.checkpoint.compare', {
+        fromCheckpointId: checkpoint.id
+      })
+      setCompareResult(res)
+      setCheckpointResult(null)
+      const count = Number(res.changedFileCount ?? 0)
+      toast(
+        'info',
+        en ? 'Checkpoint compared' : '检查点对比完成',
+        en
+          ? `${String(res.mode ?? '')} · ${count} file(s) differ${res.patchChanged ? ' · patches differ' : ''}`
+          : `${String(res.mode ?? '')} · ${count} 个文件不同${res.patchChanged ? ' · 补丁有差异' : ''}`
+      )
+    } catch (error) {
+      toast('error', en ? 'Checkpoint compare failed' : '检查点对比失败', errorText(error))
+    } finally {
+      setBusyKey('')
+    }
+  }
+
   const restoreCheckpoint = async (checkpoint: JsonObj) => {
     if (
       !window.confirm(
@@ -308,6 +360,7 @@ export function IndexPanel() {
         applySnapshots: true
       })
       setRestoreResult(res)
+      setCompareResult(null)
       toast(
         'success',
         en ? 'Checkpoint restored to worktree' : '检查点已恢复到 worktree',
@@ -1072,15 +1125,30 @@ export function IndexPanel() {
                             {node.checkpointId ? ` · ${node.checkpointId}` : ''}
                           </div>
                         </div>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          title={en ? 'Fork from this node' : '从此节点恢复'}
-                          onClick={() => void restoreNode(node)}
-                          loading={busyKey === `restore-node:${node.id}`}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                        </Button>
+                        <div className="flex items-center gap-0.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title={en ? 'Fork from this node' : '从此节点 Fork 新会话'}
+                            onClick={() => void restoreNode(node)}
+                            loading={busyKey === `restore-node:${node.id}`}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            title={
+                              en
+                                ? 'Rollback to this node in a new worktree/branch (using its associated checkpoint)'
+                                : '从此节点回滚到新的 worktree/分支（使用关联检查点）'
+                            }
+                            onClick={() => void rollbackNode(node)}
+                            loading={busyKey === `rollback-node:${node.id}`}
+                          >
+                            <FolderGit2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -1127,6 +1195,15 @@ export function IndexPanel() {
                             </Button>
                             <Button
                               size="sm"
+                              variant="ghost"
+                              onClick={() => void compareCheckpoint(checkpoint)}
+                              loading={busyKey === `compare:${checkpoint.id}`}
+                            >
+                              <History className="h-3.5 w-3.5" />
+                              {en ? 'Compare' : '对比'}
+                            </Button>
+                            <Button
+                              size="sm"
                               variant="secondary"
                               disabled={!checkpoint.restoreAvailable}
                               onClick={() => void restoreCheckpoint(checkpoint)}
@@ -1145,8 +1222,62 @@ export function IndexPanel() {
                               </div>
                             ))}
                             <div className="mt-0.5 text-[var(--faint)]">
-                              HEAD {String((checkpointResult as JsonObj).currentHead ?? '').slice(0, 10) || '—'} · snapshot files {String((checkpointResult as JsonObj).snapshotFileCount ?? 0)}
+                              HEAD {String((checkpointResult as JsonObj).currentHead ?? '').slice(0, 10) || '—'} · snapshot v{String((checkpointResult as JsonObj).snapshotVersion ?? 1)} · files {String((checkpointResult as JsonObj).snapshotFileCount ?? 0)} · staged {String((checkpointResult as JsonObj).stagedPatchBytes ?? 0)} B · unstaged {String((checkpointResult as JsonObj).dirtyPatchBytes ?? 0)} B · untracked {String((checkpointResult as JsonObj).untrackedCount ?? 0)} · after {checkpointResult && (checkpointResult as JsonObj).afterPresent ? ((checkpointResult as JsonObj).afterRestoreAvailable ? (en ? 'available' : '可用') : en ? 'unavailable' : '不可用') : '—'}
                             </div>
+                            {(((checkpointResult as JsonObj).warnings as string[] | undefined) ?? []).length > 0 ? (
+                              <div className="mt-0.5 text-[var(--warning)]">
+                                {(((checkpointResult as JsonObj).warnings as string[] | undefined) ?? []).join('; ')}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {String((compareResult as JsonObj | null)?.from?.checkpointId ?? '') === String(checkpoint.id) ? (
+                          <div className="mt-1.5 rounded border border-[var(--border)] bg-[var(--panel-soft)]/50 p-1.5 text-[10px] text-[var(--muted)]">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium text-[var(--text-strong)]">
+                                {en ? 'Compare' : '对比'}: {String((compareResult as JsonObj).to?.source ?? '')}
+                                {(compareResult as JsonObj).to?.checkpointId
+                                  ? ` · ${String((compareResult as JsonObj).to.checkpointId)}`
+                                  : ''}
+                              </span>
+                              <Badge
+                                variant={
+                                  Number((compareResult as JsonObj).changedFileCount ?? 0) === 0 &&
+                                  !(compareResult as JsonObj).patchChanged &&
+                                  !(compareResult as JsonObj).headChanged
+                                    ? 'success'
+                                    : 'warning'
+                                }
+                              >
+                                {en
+                                  ? `${Number((compareResult as JsonObj).changedFileCount ?? 0)} file(s) differ`
+                                  : `${Number((compareResult as JsonObj).changedFileCount ?? 0)} 个文件不同`}
+                              </Badge>
+                            </div>
+                            {(compareResult as JsonObj).headChanged ? (
+                              <div>
+                                {en ? 'HEAD changed' : 'HEAD 已变化'}: {String((compareResult as JsonObj).from?.headOid ?? '').slice(0, 10)} → {String((compareResult as JsonObj).to?.headOid ?? '').slice(0, 10)}
+                              </div>
+                            ) : null}
+                            {(compareResult as JsonObj).stagedPatchChanged ? (
+                              <div>{en ? 'Staged patch differs' : '已暂存补丁有差异'}</div>
+                            ) : null}
+                            {(compareResult as JsonObj).dirtyPatchChanged ? (
+                              <div>{en ? 'Unstaged patch differs' : '未暂存补丁有差异'}</div>
+                            ) : null}
+                            {(((compareResult as JsonObj).diffs as JsonObj[] | undefined) ?? []).slice(0, 24).map((diff, index) => (
+                              <div key={`${String(diff.path)}:${index}`} className="truncate">
+                                <span className="code-font text-[var(--text)]">{String(diff.change ?? '')}</span> · {String(diff.path ?? '')}
+                                {diff.fromStatus || diff.toStatus
+                                  ? ` · ${String(diff.fromStatus || '—')} → ${String(diff.toStatus || '—')}`
+                                  : ''}
+                              </div>
+                            ))}
+                            {(((compareResult as JsonObj).diffs as JsonObj[] | undefined) ?? []).length > 24 ? (
+                              <div className="text-[var(--faint)]">
+                                +{(((compareResult as JsonObj).diffs as JsonObj[] | undefined) ?? []).length - 24}
+                              </div>
+                            ) : null}
                           </div>
                         ) : null}
                       </div>
@@ -1155,11 +1286,30 @@ export function IndexPanel() {
                 )}
                 {restoreResult ? (
                   <div className="mt-2 rounded border border-[var(--success-border)] bg-[var(--success-soft)] p-2 text-[10px] text-[var(--success)]">
-                    <div className="font-medium">{en ? 'Restored worktree' : '已恢复 worktree'}: {String(restoreResult.branch ?? '')}</div>
+                    <div className="font-medium">
+                      {restoreResult.rollback
+                        ? en
+                          ? 'Rollback worktree created'
+                          : '已创建回滚 worktree'
+                        : en
+                          ? 'Restored worktree'
+                          : '已恢复 worktree'}
+                      : {String(restoreResult.branch ?? '')}
+                      {restoreResult.state ? ` · ${String(restoreResult.state)}` : ''}
+                    </div>
                     <div className="break-all">{String(restoreResult.worktreePath ?? '')}</div>
                     <div>
                       {en ? 'Applied snapshot files' : '已应用快照文件'}: {((restoreResult.appliedFiles as string[] | undefined) ?? []).join(', ') || '—'}
                     </div>
+                    <div>
+                      {en ? 'Patches' : '补丁'}: staged {String((restoreResult.appliedPatches as JsonObj | undefined)?.staged ?? false)} · unstaged {String((restoreResult.appliedPatches as JsonObj | undefined)?.dirty ?? false)} ·{' '}
+                      {en ? 'untracked' : '未跟踪'} {((restoreResult.untrackedApplied as string[] | undefined) ?? []).length}
+                    </div>
+                    {(((restoreResult.warnings as string[] | undefined) ?? []).length > 0) ? (
+                      <div className="text-[var(--warning)]">
+                        {(((restoreResult.warnings as string[] | undefined) ?? []).join('; '))}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
