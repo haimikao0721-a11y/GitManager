@@ -3403,7 +3403,7 @@ json AgentIndex::UsageReport(const json& params) {
         SqliteStmt st;
         if (d.Prepare("SELECT u.id,u.task_id,u.alias,u.extension_id,u.model,u.repo_path,u.status,"
                       "u.duration_ms,u.total_tokens,u.context_size,u.cost_amount,u.currency,"
-                      "u.created_at,t.payload_state,t.archived_at,t.thread_id,t.output_ref "
+                      "u.created_at,t.payload_state,t.archived_at,t.thread_id,t.output_ref,t.summary "
                       "FROM usage_records u LEFT JOIN tasks t ON t.id=u.task_id "
                       "WHERE u.created_at>=? ORDER BY u.created_at DESC LIMIT 10000",
                       st)) {
@@ -3440,6 +3440,7 @@ json AgentIndex::UsageReport(const json& params) {
                         {"payloadState", payloadState},
                         {"archivedAt", archivedAt > 0 ? json(archivedAt) : json(nullptr)},
                         {"threadId", threadId},
+                        {"summary", RowStr(st.stmt, 17)},
                         {"transcriptAvailable", payloadState == "full" && hasOutput},
                     });
                 }

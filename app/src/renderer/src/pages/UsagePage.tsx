@@ -64,6 +64,7 @@ type UsageRecentRow = {
   payloadState?: string
   archivedAt?: number | null
   threadId?: string
+  summary?: string
   transcriptAvailable?: boolean
 }
 
@@ -490,6 +491,9 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                         >
                           {available ? (en ? 'Read' : '读取正文') : en ? 'Skeleton' : '骨架'}
                         </Button>
+                        <div className="w-full truncate text-[10px] text-[var(--muted)]" title={record.summary || taskId}>
+                          {record.summary || taskId}
+                        </div>
                       </div>
                     )
                   })}

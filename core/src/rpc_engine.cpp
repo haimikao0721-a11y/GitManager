@@ -20,6 +20,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace gs {
@@ -744,6 +745,63 @@ json CreateDiagnosticsBundle() {
         if (entry.is_regular_file()) files += 1;
     }
     return json{{"path", PathToUtf8(dir)}, {"files", files}};
+}
+
+// Enriches a live/restored manager task with indexed metadata and richer
+// bounded content when the local snapshot is missing or truncated.
+json MergeIndexedTaskFields(json task, const json& indexed) {
+    if (!task.is_object() || !indexed.is_object()) return task;
+    for (const char* key : {"summary", "payloadState", "archivedAt", "expiresAt",
+                            "payloadExpiresAt", "threadId", "parentId", "role"}) {
+        if (!indexed.contains(key) || indexed[key].is_null()) continue;
+        const bool missing = !task.contains(key) || task[key].is_null() ||
+                             (task[key].is_string() && task[key].get<std::string>().empty());
+        if (missing) task[key] = indexed[key];
+    }
+    for (const char* key : {"outputText", "thoughtText"}) {
+        if (!indexed.contains(key) || !indexed[key].is_string()) continue;
+        const std::string incoming = indexed[key].get<std::string>();
+        const std::string existing =
+            task.contains(key) && task[key].is_string() ? task[key].get<std::string>() : std::string();
+        if (incoming.size() > existing.size()) {
+            task[key] = incoming;
+            if (std::string(key) == "outputText" && indexed.contains("outputTruncated")) {
+                task["outputTruncated"] = indexed["outputTruncated"];
+            }
+            if (std::string(key) == "thoughtText" && indexed.contains("thoughtTruncated")) {
+                task["thoughtTruncated"] = indexed["thoughtTruncated"];
+            }
+        }
+    }
+    if (indexed.contains("prompt") && indexed["prompt"].is_string()) {
+        const std::string indexedPrompt = indexed["prompt"].get<std::string>();
+        const bool promptMissing =
+            !task.contains("prompt") || !task["prompt"].is_string() ||
+            task["prompt"].get<std::string>().empty() ||
+            task["prompt"].get<std::string>() == task.value("summary", std::string{});
+        if (promptMissing && !indexedPrompt.empty()) task["prompt"] = indexedPrompt;
+    }
+    if (indexed.contains("configValues") && indexed["configValues"].is_object()) {
+        if (!task.contains("configValues") || !task["configValues"].is_object()) {
+            task["configValues"] = json::object();
+        }
+        for (auto it = indexed["configValues"].begin(); it != indexed["configValues"].end(); ++it) {
+            if (!task["configValues"].contains(it.key())) task["configValues"][it.key()] = it.value();
+        }
+    }
+    if (indexed.contains("usage") && indexed["usage"].is_object()) {
+        const long long indexedUsed = indexed["usage"].value("used", 0LL);
+        const bool liveMissing = !task.contains("usage") || task["usage"].is_null() ||
+                                 task["usage"].value("used", 0LL) == 0;
+        if (liveMissing && indexedUsed > 0) task["usage"] = indexed["usage"];
+    }
+    if (indexed.contains("transcriptAvailable")) {
+        if (!task.contains("transcriptAvailable")) {
+            task["transcriptAvailable"] = indexed["transcriptAvailable"];
+        }
+    }
+    if (indexed.value("indexed", false)) task["indexed"] = true;
+    return task;
 }
 
 }  // namespace
@@ -1857,36 +1915,46 @@ json Dispatch(const std::string& method, const json& params) {
     }
     if (method == "agent.task.list") {
         json liveTasks = AgentTaskManager::Instance().ListTasks();
+        json indexed = json::object();
+        json indexedTotal = nullptr;
+        std::unordered_map<std::string, json> indexedById;
+        try {
+            if (AgentIndex::Instance().Ready()) {
+                json indexParams = params;
+                if (!indexParams.is_object()) indexParams = json::object();
+                if (!indexParams.contains("limit")) indexParams["limit"] = 160;
+                indexed = AgentIndex::Instance().TasksForUi(indexParams);
+                indexedTotal = indexed.value("total", json(nullptr));
+                if (indexed.is_object() && indexed.contains("tasks") && indexed["tasks"].is_array()) {
+                    for (const auto& entry : indexed["tasks"]) {
+                        if (entry.is_object()) {
+                            const std::string id = entry.value("id", std::string{});
+                            if (!id.empty()) indexedById[id] = entry;
+                        }
+                    }
+                }
+            }
+        } catch (...) {
+        }
         json merged = json::array();
         std::unordered_set<std::string> seen;
         if (liveTasks.is_array()) {
             for (const auto& task : liveTasks) {
                 if (!task.is_object()) continue;
                 const std::string id = task.value("id", std::string{});
+                json enriched = task;
+                auto found = indexedById.find(id);
+                if (!id.empty() && found != indexedById.end()) {
+                    enriched = MergeIndexedTaskFields(std::move(enriched), found->second);
+                }
                 if (!id.empty()) seen.insert(id);
-                merged.push_back(task);
+                merged.push_back(std::move(enriched));
             }
         }
-        json indexedTotal = nullptr;
-        try {
-            if (AgentIndex::Instance().Ready()) {
-                json indexParams = params;
-                if (!indexParams.is_object()) indexParams = json::object();
-                if (!indexParams.contains("limit")) indexParams["limit"] = 160;
-                const json indexed = AgentIndex::Instance().TasksForUi(indexParams);
-                indexedTotal = indexed.value("total", json(nullptr));
-                const json rows = indexed.is_object() && indexed.contains("tasks") && indexed["tasks"].is_array()
-                                      ? indexed["tasks"]
-                                      : json::array();
-                for (const auto& task : rows) {
-                    if (!task.is_object()) continue;
-                    const std::string id = task.value("id", std::string{});
-                    if (!id.empty() && seen.count(id)) continue;
-                    if (!id.empty()) seen.insert(id);
-                    merged.push_back(task);
-                }
-            }
-        } catch (...) {
+        for (const auto& [id, task] : indexedById) {
+            if (seen.count(id)) continue;
+            seen.insert(id);
+            merged.push_back(task);
         }
         std::sort(merged.begin(), merged.end(), [](const json& left, const json& right) {
             const std::string lt = left.value("updatedAt", std::string{});
@@ -1911,6 +1979,14 @@ json Dispatch(const std::string& method, const json& params) {
                 if (AgentIndex::Instance().Ready()) task = AgentIndex::Instance().GetTaskForUi(id);
             } catch (...) {
                 task = nullptr;
+            }
+        } else {
+            try {
+                if (AgentIndex::Instance().Ready()) {
+                    const json indexed = AgentIndex::Instance().GetTaskForUi(id);
+                    if (indexed.is_object()) task = MergeIndexedTaskFields(task, indexed);
+                }
+            } catch (...) {
             }
         }
         if (task.is_null()) throw RpcError("task_not_found", UiText("任务不存在。", "Task not found."));
