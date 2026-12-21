@@ -495,21 +495,46 @@ export async function captureRepoGitBaseline(
 ): Promise<AgentTaskGitCheckpoint | null> {
   if (!repoPath) return null
   try {
-    const status = await window.api.invoke<RepoStatus>('repo.status', { path: repoPath })
+    const [status, capture] = await Promise.all([
+      window.api.invoke<RepoStatus>('repo.status', { path: repoPath }),
+      window.api
+        .invoke<{
+          ok?: boolean
+          captureId?: string
+          headOid?: string
+          branch?: string
+          capturedAt?: number
+          files?: Array<{ path?: string; xy?: string }>
+          stagedPatchBytes?: number
+          dirtyPatchBytes?: number
+          untrackedCount?: number
+          warnings?: string[]
+          restoreAvailable?: boolean
+          truncated?: boolean
+        }>('agent.checkpoint.capture', { repoPath, phase: 'baseline' })
+        .catch(() => null)
+    ])
     const files = status?.files ?? []
-    const baseFileSnapshots: Record<string, string> = {}
-    const baseDirtyPaths: string[] = []
-    for (const file of files) {
-      baseFileSnapshots[file.path] = file.xy
-      baseDirtyPaths.push(file.path)
+    const baseDirtyPaths = files.map((file) => file.path)
+    const warnings = [...(capture?.warnings ?? [])]
+    if (!capture?.captureId) {
+      warnings.push('Baseline worktree capture unavailable; restore falls back to the baseline commit only.')
     }
     return {
       repoPath,
-      capturedAt: Date.now(),
-      baseHeadOid: status?.headOid ?? '',
-      baseBranch: status?.branch ?? '',
+      capturedAt: Number(capture?.capturedAt) || Date.now(),
+      baseHeadOid: capture?.headOid || status?.headOid || '',
+      baseBranch: capture?.branch || status?.branch || '',
       baseDirtyPaths,
-      baseFileSnapshots,
+      baseFileSnapshots: {},
+      baseCaptureId: capture?.captureId || undefined,
+      baseCaptureAvailable: Boolean(
+        capture?.captureId && capture?.restoreAvailable !== false && !capture?.truncated
+      ),
+      baseCaptureWarnings: warnings,
+      baseStagedPatchBytes: Number(capture?.stagedPatchBytes ?? 0),
+      baseDirtyPatchBytes: Number(capture?.dirtyPatchBytes ?? 0),
+      baseUntrackedCount: Number(capture?.untrackedCount ?? 0),
       changedFiles: []
     }
   } catch {

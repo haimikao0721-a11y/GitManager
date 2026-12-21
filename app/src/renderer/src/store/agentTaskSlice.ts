@@ -35,6 +35,7 @@ function syncAgentCheckpoint(task: AgentTask): void {
         baseBranch: checkpoint.baseBranch || '',
         baseDirtyPaths: checkpoint.baseDirtyPaths || [],
         baseFileSnapshots: checkpoint.baseFileSnapshots || {},
+        baselineCaptureId: checkpoint.baseCaptureId || '',
         afterHeadOid: checkpoint.afterHeadOid || '',
         headMoved: Boolean(checkpoint.headMoved),
         changedFiles: checkpoint.changedFiles || [],

@@ -248,6 +248,12 @@ export interface AgentTaskGitCheckpoint {
   baseBranch: string
   baseDirtyPaths: string[]
   baseFileSnapshots?: Record<string, string>
+  baseCaptureId?: string
+  baseCaptureAvailable?: boolean
+  baseCaptureWarnings?: string[]
+  baseStagedPatchBytes?: number
+  baseDirtyPatchBytes?: number
+  baseUntrackedCount?: number
   completedAt?: number
   afterHeadOid?: string
   headMoved?: boolean

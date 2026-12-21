@@ -55,9 +55,27 @@
 
 - 无显式参数
 
+### `agent.checkpoint.capture`
+
+- `phase`: `string`
+- `repoPath`: `string`
+
+### `agent.checkpoint.compare`
+
+- `fromCheckpointId`: `string`
+- `fromNodeId`: `string`
+- `mode`: `string`
+- `toCheckpointId`: `string`
+- `toNodeId`: `string`
+
 ### `agent.checkpoint.restore`
 
 - `checkpointId`: `string`
+
+### `agent.checkpoint.rollback`
+
+- `checkpointId`: `string`
+- `nodeId`: `string`
 
 ### `agent.checkpoint.sync`
 

@@ -2247,6 +2247,326 @@ def main() -> int:
                     "branchName": restore_branch,
                 },
             )
+
+            # Checkpoint v2: real tracked/staged binary patches + untracked file
+            # snapshots, arbitrary node restore, compare, rollback and limits.
+            v2_repo = work / "checkpoint-v2-repo"
+            v2_repo.mkdir(parents=True, exist_ok=True)
+            git(v2_repo, "init")
+            git(v2_repo, "config", "user.email", "v2@example.org")
+            git(v2_repo, "config", "user.name", "V2 Tester")
+            (v2_repo / "tracked.txt").write_text("line1\nline2\n", encoding="utf-8")
+            (v2_repo / "staged.txt").write_text("original staged file\n", encoding="utf-8")
+            git(v2_repo, "add", ".")
+            git(v2_repo, "commit", "-m", "base commit")
+            (v2_repo / "tracked.txt").write_text("line1\nworktree-change\nline2\n", encoding="utf-8")
+            (v2_repo / "staged_new.txt").write_text("staged content\n", encoding="utf-8")
+            git(v2_repo, "add", "staged_new.txt")
+            (v2_repo / "untracked.txt").write_text("untracked content\n", encoding="utf-8")
+            (v2_repo / "notes").mkdir()
+            (v2_repo / "notes" / "todo.txt").write_text("todo item\n", encoding="utf-8")
+            v2_blob_bytes = b"\x00\x01\x02BIN\xff\xfePAYLOAD\x00"
+            (v2_repo / "blob.bin").write_bytes(v2_blob_bytes)
+
+            v2_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mock",
+                    "prompt": "Checkpoint v2 task.",
+                    "repoPath": str(v2_repo),
+                    "autonomy": "collaborate",
+                },
+            )["task"]
+            v2_task_id = v2_task["id"]
+            v2_task_latest = v2_task
+            for _ in range(120):
+                v2_task_latest = core.rpc("agent.task.get", {"id": v2_task_id})["task"]
+                if v2_task_latest.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            v2_thread_id = v2_task_latest.get("threadId") or v2_task.get("threadId") or ""
+
+            v2_capture = core.rpc(
+                "agent.checkpoint.capture", {"repoPath": str(v2_repo), "phase": "baseline"}
+            )
+            v2_paths = {item.get("path") for item in v2_capture.get("files", [])}
+            check(
+                v2_capture.get("ok") is True
+                and bool(v2_capture.get("captureId"))
+                and v2_capture.get("restoreAvailable") is True
+                and int(v2_capture.get("stagedPatchBytes", 0)) > 0
+                and int(v2_capture.get("dirtyPatchBytes", 0)) > 0
+                and int(v2_capture.get("untrackedCount", 0)) >= 3
+                and {"tracked.txt", "staged_new.txt", "untracked.txt", "notes/todo.txt", "blob.bin"}
+                <= v2_paths,
+                "agent.checkpoint.capture records real staged/unstaged patches and untracked files",
+            )
+            v2_checkpoint_sync = core.rpc(
+                "agent.checkpoint.sync",
+                {
+                    "taskId": v2_task_id,
+                    "threadId": v2_thread_id,
+                    "repoPath": str(v2_repo),
+                    "baselineCaptureId": v2_capture["captureId"],
+                    "baseHeadOid": v2_capture.get("headOid"),
+                    "baseBranch": v2_capture.get("branch"),
+                    "baseDirtyPaths": [item.get("path") for item in v2_capture.get("files", [])],
+                    "changedFiles": [{"path": "tracked.txt", "status": "modified"}],
+                    "capturedAt": v2_capture.get("capturedAt"),
+                },
+            )
+            v2_checkpoint_id = f"chk_{v2_task_id}"
+            v2_checkpoint_row = v2_checkpoint_sync.get("checkpoint") or {}
+            check(
+                v2_checkpoint_sync.get("ok") is True
+                and v2_checkpoint_row.get("id") == v2_checkpoint_id
+                and bool(v2_checkpoint_row.get("snapshotRef"))
+                and bool(v2_checkpoint_row.get("dirtyPatchRef"))
+                and bool(v2_checkpoint_row.get("stagedPatchRef"))
+                and v2_checkpoint_row.get("restoreAvailable") == 1,
+                "agent.checkpoint.sync stores v2 snapshot with separate staged/dirty patch refs",
+            )
+            v2_validation = core.rpc(
+                "agent.checkpoint.validate", {"checkpointId": v2_checkpoint_id}
+            )
+            check(
+                v2_validation.get("valid") is True
+                and v2_validation.get("snapshotVersion") == 2
+                and v2_validation.get("hasBaselineCapture") is True
+                and int(v2_validation.get("stagedPatchBytes", 0)) > 0
+                and int(v2_validation.get("dirtyPatchBytes", 0)) > 0
+                and int(v2_validation.get("untrackedCount", 0)) >= 3
+                and v2_validation.get("afterPresent") is False
+                and all(item.get("ok") for item in v2_validation.get("checks", [])),
+                "agent.checkpoint.validate verifies v2 baseline patch/untracked capture",
+            )
+            v2_restore_branch = f"restore/v2-probe-{v2_task_id}"
+            v2_restore = core.rpc(
+                "agent.checkpoint.restore",
+                {
+                    "checkpointId": v2_checkpoint_id,
+                    "branch": v2_restore_branch,
+                    "applySnapshots": True,
+                },
+            )
+            v2_wt = Path(v2_restore.get("worktreePath") or "")
+            v2_status_lines = (
+                subprocess.check_output(
+                    ["git", "-C", str(v2_wt), "status", "--porcelain"], text=True
+                )
+                if v2_wt.exists()
+                else ""
+            )
+            check(
+                v2_restore.get("ok") is True
+                and v2_wt.exists()
+                and (v2_wt / "tracked.txt").read_text(encoding="utf-8")
+                == "line1\nworktree-change\nline2\n"
+                and (v2_wt / "staged_new.txt").read_text(encoding="utf-8") == "staged content\n"
+                and "A  staged_new.txt" in v2_status_lines
+                and " M tracked.txt" in v2_status_lines
+                and (v2_wt / "untracked.txt").read_text(encoding="utf-8") == "untracked content\n"
+                and (v2_wt / "notes" / "todo.txt").read_text(encoding="utf-8") == "todo item\n"
+                and (v2_wt / "blob.bin").read_bytes() == v2_blob_bytes
+                and (v2_restore.get("appliedPatches") or {}).get("staged") is True
+                and (v2_restore.get("appliedPatches") or {}).get("dirty") is True
+                and {
+                    "tracked.txt",
+                    "staged_new.txt",
+                    "untracked.txt",
+                    "notes/todo.txt",
+                    "blob.bin",
+                }
+                <= set(v2_restore.get("appliedFiles", [])),
+                "agent.checkpoint.restore applies real staged/unstaged patches and untracked files",
+            )
+            check(
+                (v2_repo / "tracked.txt").read_text(encoding="utf-8")
+                == "line1\nworktree-change\nline2\n"
+                and (v2_repo / "untracked.txt").read_text(encoding="utf-8") == "untracked content\n"
+                and not (v2_repo / "after_untracked.txt").exists(),
+                "checkpoint restore leaves the original workspace untouched",
+            )
+            if v2_wt.exists():
+                core.rpc(
+                    "repo.worktreeRemove",
+                    {
+                        "path": str(v2_repo),
+                        "targetPath": str(v2_wt),
+                        "force": True,
+                        "deleteBranch": True,
+                        "branchName": v2_restore_branch,
+                    },
+                )
+            v2_compare_same = core.rpc(
+                "agent.checkpoint.compare",
+                {"fromCheckpointId": v2_checkpoint_id, "mode": "current"},
+            )
+            check(
+                v2_compare_same.get("ok") is True
+                and v2_compare_same.get("changedFileCount") == 0
+                and v2_compare_same.get("patchChanged") is False
+                and v2_compare_same.get("headChanged") is False,
+                "agent.checkpoint.compare reports no differences between snapshot and unchanged worktree",
+            )
+
+            (v2_repo / "tracked.txt").write_text(
+                "line1\nworktree-change\nline2\nafter-change\n", encoding="utf-8"
+            )
+            (v2_repo / "after_untracked.txt").write_text("after untracked\n", encoding="utf-8")
+            v2_compare_dirty = core.rpc(
+                "agent.checkpoint.compare",
+                {"fromCheckpointId": v2_checkpoint_id, "mode": "current"},
+            )
+            check(
+                v2_compare_dirty.get("ok") is True
+                and v2_compare_dirty.get("dirtyPatchChanged") is True
+                and v2_compare_dirty.get("patchChanged") is True
+                and any(
+                    diff.get("path") == "after_untracked.txt" and diff.get("change") == "added"
+                    for diff in v2_compare_dirty.get("diffs", [])
+                ),
+                "agent.checkpoint.compare detects tracked patch and untracked file changes",
+            )
+            v2_after_sync = core.rpc(
+                "agent.checkpoint.sync",
+                {
+                    "taskId": v2_task_id,
+                    "threadId": v2_thread_id,
+                    "repoPath": str(v2_repo),
+                    "baselineCaptureId": v2_capture["captureId"],
+                    "baseHeadOid": v2_capture.get("headOid"),
+                    "baseBranch": v2_capture.get("branch"),
+                    "changedFiles": [
+                        {"path": "tracked.txt", "status": "modified"},
+                        {"path": "staged_new.txt", "status": "added"},
+                        {"path": "untracked.txt", "status": "added"},
+                        {"path": "notes/todo.txt", "status": "added"},
+                        {"path": "blob.bin", "status": "added"},
+                        {"path": "after_untracked.txt", "status": "added"},
+                    ],
+                    "capturedAt": v2_capture.get("capturedAt"),
+                    "completedAt": int(time.time() * 1000),
+                },
+            )
+            v2_after_validation = core.rpc(
+                "agent.checkpoint.validate", {"checkpointId": v2_checkpoint_id}
+            )
+            check(
+                v2_after_sync.get("ok") is True
+                and v2_after_validation.get("valid") is True
+                and v2_after_validation.get("afterPresent") is True
+                and v2_after_validation.get("afterRestoreAvailable") is True,
+                "checkpoint completion sync auto-captures and validates the after-state",
+            )
+            v2_compare_after = core.rpc(
+                "agent.checkpoint.compare", {"fromCheckpointId": v2_checkpoint_id}
+            )
+            check(
+                v2_compare_after.get("mode") == "after"
+                and v2_compare_after.get("dirtyPatchChanged") is True
+                and v2_compare_after.get("patchChanged") is True
+                and any(
+                    diff.get("path") == "after_untracked.txt" and diff.get("change") == "added"
+                    for diff in v2_compare_after.get("diffs", [])
+                ),
+                "agent.checkpoint.compare compares baseline vs after snapshot by default",
+            )
+            v2_rollback_branch = f"rollback/v2-after-{v2_task_id}"
+            v2_rollback = core.rpc(
+                "agent.checkpoint.rollback",
+                {
+                    "checkpointId": v2_checkpoint_id,
+                    "state": "after",
+                    "branch": v2_rollback_branch,
+                },
+            )
+            v2_rollback_wt = Path(v2_rollback.get("worktreePath") or "")
+            check(
+                v2_rollback.get("ok") is True
+                and v2_rollback.get("rollback") is True
+                and v2_rollback.get("state") == "after"
+                and v2_rollback_wt.exists()
+                and "after-change"
+                in (v2_rollback_wt / "tracked.txt").read_text(encoding="utf-8")
+                and (v2_rollback_wt / "staged_new.txt").read_text(encoding="utf-8")
+                == "staged content\n"
+                and (v2_rollback_wt / "after_untracked.txt").read_text(encoding="utf-8")
+                == "after untracked\n"
+                and (v2_rollback_wt / "blob.bin").read_bytes() == v2_blob_bytes,
+                "agent.checkpoint.rollback restores after-state patches and untracked files",
+            )
+            if v2_rollback_wt.exists():
+                core.rpc(
+                    "repo.worktreeRemove",
+                    {
+                        "path": str(v2_repo),
+                        "targetPath": str(v2_rollback_wt),
+                        "force": True,
+                        "deleteBranch": True,
+                        "branchName": v2_rollback_branch,
+                    },
+                )
+
+            v2_timeline = core.rpc("agent.thread.timeline", {"id": v2_thread_id})
+            v2_node = next(
+                (
+                    node
+                    for node in v2_timeline.get("nodes", [])
+                    if node.get("taskId") == v2_task_id and node.get("kind") == "task_start"
+                ),
+                None,
+            )
+            v2_node_branch = f"restore/v2-node-{v2_task_id}"
+            v2_node_restore = (
+                core.rpc(
+                    "agent.node.restore",
+                    {
+                        "nodeId": v2_node["id"],
+                        "restoreWorktree": True,
+                        "branch": v2_node_branch,
+                    },
+                )
+                if v2_node
+                else {}
+            )
+            v2_node_worktree = (v2_node_restore.get("worktreeRestore") or {})
+            v2_node_wt = Path(v2_node_worktree.get("worktreePath") or "")
+            check(
+                v2_node is not None
+                and v2_node_restore.get("ok") is True
+                and v2_node_restore.get("checkpointId") == v2_checkpoint_id
+                and v2_node_worktree.get("ok") is True
+                and v2_node_wt.exists()
+                and (v2_node_wt / "tracked.txt").read_text(encoding="utf-8")
+                == "line1\nworktree-change\nline2\n"
+                and (v2_node_wt / "blob.bin").read_bytes() == v2_blob_bytes
+                and not (v2_node_wt / "after_untracked.txt").exists(),
+                "agent.node.restore resolves an arbitrary node checkpoint and restores its worktree",
+            )
+            if v2_node_wt.exists():
+                core.rpc(
+                    "repo.worktreeRemove",
+                    {
+                        "path": str(v2_repo),
+                        "targetPath": str(v2_node_wt),
+                        "force": True,
+                        "deleteBranch": True,
+                        "branchName": v2_node_branch,
+                    },
+                )
+            v2_limit_capture = core.rpc(
+                "agent.checkpoint.capture",
+                {"repoPath": str(v2_repo), "phase": "baseline", "maxFileBytes": 4},
+            )
+            check(
+                v2_limit_capture.get("ok") is True
+                and v2_limit_capture.get("restoreAvailable") is False
+                and v2_limit_capture.get("truncated") is True
+                and len(v2_limit_capture.get("warnings", [])) >= 1,
+                "checkpoint capture marks over-limit untracked files truncated/unavailable",
+            )
+
             usage_report = core.rpc("agent.usage.report", {"days": 3650})
             usage_filtered = core.rpc(
                 "agent.usage.report",
