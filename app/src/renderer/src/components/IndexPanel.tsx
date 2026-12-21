@@ -65,11 +65,13 @@ export function IndexPanel() {
   const [timeline, setTimeline] = useState<TimelineState | null>(null)
   const [busyKey, setBusyKey] = useState('')
   const [taskFilter, setTaskFilter] = useState('all')
+  const [taskSearch, setTaskSearch] = useState('')
   const [taskBusy, setTaskBusy] = useState('')
   const [taskViewer, setTaskViewer] = useState<TaskViewerState | null>(null)
   const [artifactKind, setArtifactKind] = useState('all')
   const [checkpointResult, setCheckpointResult] = useState<JsonObj | null>(null)
   const [compareResult, setCompareResult] = useState<JsonObj | null>(null)
+  const [compareTargetId, setCompareTargetId] = useState('')
   const [restoreResult, setRestoreResult] = useState<JsonObj | null>(null)
 
   const refresh = useCallback(async () => {
@@ -294,9 +296,9 @@ export function IndexPanel() {
   const compareCheckpoint = async (checkpoint: JsonObj) => {
     setBusyKey(`compare:${checkpoint.id}`)
     try {
-      const res = await window.api.invoke<JsonObj>('agent.checkpoint.compare', {
-        fromCheckpointId: checkpoint.id
-      })
+      const params: JsonObj = { fromCheckpointId: checkpoint.id }
+      if (compareTargetId) params.toCheckpointId = compareTargetId
+      const res = await window.api.invoke<JsonObj>('agent.checkpoint.compare', params)
       setCompareResult(res)
       setCheckpointResult(null)
       const count = Number(res.changedFileCount ?? 0)
@@ -649,14 +651,34 @@ export function IndexPanel() {
   const profile = (status?.resourceProfile as JsonObj) ?? {}
   const filteredTasks = tasks.filter((task) => {
     const taskStatus = String(task.status ?? '')
-    if (taskFilter === 'all') return true
-    if (taskFilter === 'running') {
-      return ['queued', 'starting', 'running', 'waiting_permission'].includes(taskStatus)
-    }
-    if (taskFilter === 'skeleton') return task.payloadState === 'skeleton'
-    if (taskFilter === 'archived') return Boolean(task.archivedAt)
-    if (taskFilter === 'failed') return taskStatus === 'failed' || taskStatus === 'cancelled'
-    return taskStatus === taskFilter
+    const matchesStatus =
+      taskFilter === 'all'
+        ? true
+        : taskFilter === 'running'
+          ? ['queued', 'starting', 'running', 'waiting_permission'].includes(taskStatus)
+          : taskFilter === 'skeleton'
+            ? task.payloadState === 'skeleton'
+            : taskFilter === 'archived'
+              ? Boolean(task.archivedAt)
+              : taskFilter === 'failed'
+                ? taskStatus === 'failed' || taskStatus === 'cancelled'
+                : taskStatus === taskFilter
+    if (!matchesStatus) return false
+    const query = taskSearch.trim().toLowerCase()
+    if (!query) return true
+    const haystack = [
+      task.id,
+      task.alias,
+      task.repoPath,
+      task.prompt,
+      task.summary,
+      task.error,
+      task.configValues?.model ?? '',
+      task.threadId ?? ''
+    ]
+      .join('\n')
+      .toLowerCase()
+    return haystack.includes(query)
   })
   const filteredArtifacts =
     artifactKind === 'all'
@@ -800,6 +822,8 @@ export function IndexPanel() {
         busyKey={busyKey}
         checkpointResult={checkpointResult}
         compareResult={compareResult}
+        compareTargetId={compareTargetId}
+        setCompareTargetId={setCompareTargetId}
         restoreResult={restoreResult}
         recallTimeline={recallTimeline}
         setThreadArchived={setThreadArchived}
@@ -817,6 +841,8 @@ export function IndexPanel() {
         filteredTasks={filteredTasks}
         taskFilter={taskFilter}
         setTaskFilter={setTaskFilter}
+        taskSearch={taskSearch}
+        setTaskSearch={setTaskSearch}
         taskBusy={taskBusy}
         taskViewer={taskViewer}
         setTaskViewer={setTaskViewer}
