@@ -92,6 +92,10 @@ def build_ui(skip_install: bool) -> None:
         raise SystemExit("UI build did not produce app/out/renderer/index.html")
 
 
+def test_tooling() -> None:
+    run([sys.executable, str(ROOT / "tools" / "pipeline" / "test_tooling.py")])
+
+
 def test_core(core_exe: Path) -> None:
     run([str(core_exe), "--selftest"], env={**os.environ, "GIT_SWITCHER_V2_DATA": str(CORE / "build" / "data")})
 
@@ -214,6 +218,8 @@ def main() -> int:
     args = parser.parse_args()
 
     run([sys.executable, str(ROOT / "tools" / "pipeline" / "rpc_schema.py"), "--check"])
+    if not args.skip_tests:
+        test_tooling()
     check_environment(core_only=args.core_only)
     if not args.ui_only:
         core_exe = build_core()
