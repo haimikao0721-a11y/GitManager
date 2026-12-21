@@ -1966,6 +1966,12 @@ json Dispatch(const std::string& method, const json& params) {
         if (!indexedTotal.is_null()) result["indexedTotal"] = indexedTotal;
         return result;
     }
+    if (method == "agent.task.history") {
+        if (!AgentIndex::Instance().Ready()) {
+            return json{{"tasks", json::array()}, {"total", 0}, {"shown", 0}, {"offset", 0}, {"limit", 0}, {"hasMore", false}};
+        }
+        return AgentIndex::Instance().TasksForUi(params);
+    }
     if (method == "agent.task.clear") {
         std::string repoPath = S(params, "repoPath");
         size_t removed = AgentTaskManager::Instance().ClearFinishedTasks(repoPath);

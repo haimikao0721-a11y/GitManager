@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Blocks,
   Bot,
@@ -22,9 +22,9 @@ import {
 } from '@/lib/agentConfig'
 import { ConfigPicker } from '@/components/ConfigPicker'
 import { AgentAttachmentPicker } from '@/components/AgentAttachmentPicker'
-import type { AgentAttachment, AgentAutonomy } from '@/types/api'
-import { Badge, Button, Card, EmptyState, Select, Spinner, Textarea } from '@/components/ui'
-import { cn, isImeComposing } from '@/lib/utils'
+import type { AgentAttachment, AgentAutonomy, AgentTask } from '@/types/api'
+import { Badge, Button, Card, EmptyState, Input, Select, Spinner, Textarea } from '@/components/ui'
+import { cn, isImeComposing, shortPath } from '@/lib/utils'
 import { ExtensionsPage } from '@/pages/ExtensionsPage'
 import { SchedulerPage, SchedulerTaskCard } from '@/pages/SchedulerPage'
 import { UsagePage } from '@/pages/UsagePage'
@@ -72,6 +72,14 @@ function Workbench() {
   const [sending, setSending] = useState(false)
   const [taskConfig, setTaskConfig] = useState<Record<string, string>>({})
   const [filter, setFilter] = useState<'all' | 'running' | 'completed' | 'failed'>('all')
+  const [taskQuery, setTaskQuery] = useState('')
+  const [historyRepo, setHistoryRepo] = useState('all')
+  const [includeArchived, setIncludeArchived] = useState(true)
+  const [historyTasks, setHistoryTasks] = useState<AgentTask[]>([])
+  const [historyTotal, setHistoryTotal] = useState(0)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false)
+  const HISTORY_PAGE = 40
 
   useEffect(() => {
     if (!alias && extensions.length > 0) setAlias(extensions[0].alias)
@@ -133,21 +141,123 @@ function Workbench() {
     return () => window.clearInterval(timer)
   }, [refreshAgentTasks])
 
-  const filteredTasks = useMemo(() => {
-    return agentTasks.filter((task) => {
-      if (filter === 'running') {
-        return (
-          task.status === 'queued' ||
-          task.status === 'starting' ||
-          task.status === 'running' ||
-          task.status === 'waiting_permission'
-        )
+  const loadHistory = useCallback(
+    async (offset: number, append: boolean) => {
+      if (append) setHistoryLoadingMore(true)
+      else setHistoryLoading(true)
+      try {
+        const res = await window.api.invoke<{
+          tasks?: AgentTask[]
+          total?: number
+          hasMore?: boolean
+        }>('agent.task.history', {
+          query: taskQuery.trim(),
+          status: filter === 'all' ? '' : filter,
+          repoPath: historyRepo === 'all' ? '' : historyRepo,
+          includeArchived,
+          limit: HISTORY_PAGE,
+          offset
+        })
+        setHistoryTotal(Number(res.total ?? 0))
+        setHistoryTasks((previous) => {
+          const map = new Map<string, AgentTask>()
+          if (append) {
+            for (const task of previous) map.set(task.id, task)
+          }
+          for (const task of res.tasks ?? []) map.set(task.id, task)
+          return Array.from(map.values())
+        })
+      } catch {
+        if (!append) {
+          setHistoryTasks([])
+          setHistoryTotal(0)
+        }
+      } finally {
+        setHistoryLoading(false)
+        setHistoryLoadingMore(false)
       }
-      if (filter === 'completed') return task.status === 'completed'
-      if (filter === 'failed') return task.status === 'failed' || task.status === 'cancelled'
+    },
+    [filter, historyRepo, includeArchived, taskQuery]
+  )
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadHistory(0, false)
+    }, taskQuery.trim() ? 250 : 40)
+    return () => window.clearTimeout(timer)
+  }, [loadHistory, taskQuery])
+
+  const visibleTasks = useMemo(() => {
+    const matches = (task: AgentTask): boolean => {
+      if (!includeArchived && task.archivedAt) return false
+      if (historyRepo !== 'all' && task.repoPath !== historyRepo) return false
+      if (filter === 'running') {
+        if (
+          !(
+            task.status === 'queued' ||
+            task.status === 'starting' ||
+            task.status === 'running' ||
+            task.status === 'waiting_permission'
+          )
+        ) {
+          return false
+        }
+      } else if (filter === 'completed' && task.status !== 'completed') {
+        return false
+      } else if (filter === 'failed' && task.status !== 'failed' && task.status !== 'cancelled') {
+        return false
+      }
+      const query = taskQuery.trim().toLowerCase()
+      if (query) {
+        const text = [
+          task.id,
+          task.alias,
+          task.repoPath,
+          task.prompt,
+          task.summary,
+          task.outputText,
+          task.error,
+          task.configValues?.model ?? ''
+        ]
+          .join('\n')
+          .toLowerCase()
+        if (!text.includes(query)) return false
+      }
       return true
-    })
-  }, [agentTasks, filter])
+    }
+    const map = new Map<string, AgentTask>()
+    for (const task of historyTasks) {
+      if (matches(task)) map.set(task.id, task)
+    }
+    for (const live of agentTasks) {
+      if (!matches(live)) continue
+      const existing = map.get(live.id)
+      if (!existing) {
+        map.set(live.id, live)
+        continue
+      }
+      const liveTime = Date.parse(live.updatedAt) || 0
+      const existingTime = Date.parse(existing.updatedAt) || 0
+      const liveStatus =
+        live.status === 'queued' ||
+        live.status === 'starting' ||
+        live.status === 'running' ||
+        live.status === 'waiting_permission'
+      if (liveTime >= existingTime || liveStatus) map.set(live.id, live)
+    }
+    return Array.from(map.values()).sort(
+      (a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0)
+    )
+  }, [agentTasks, filter, historyRepo, historyTasks, includeArchived, taskQuery])
+
+  const historyHasMore = historyTasks.length < historyTotal
+  const repoOptions = useMemo(() => {
+    const paths = new Set<string>()
+    for (const repo of repos) if (repo.path) paths.add(repo.path)
+    for (const task of agentTasks) if (task.repoPath) paths.add(task.repoPath)
+    for (const task of historyTasks) if (task.repoPath) paths.add(task.repoPath)
+    return Array.from(paths).sort()
+  }, [agentTasks, historyTasks, repos])
 
   const runningCount = agentTasks.filter(
     (task) =>
@@ -370,6 +480,23 @@ function Workbench() {
       </Card>
 
       <div className="flex flex-wrap items-center gap-1.5">
+        <Input
+          value={taskQuery}
+          onChange={(event) => setTaskQuery(event.target.value)}
+          placeholder={en ? 'Search tasks (prompt, summary, id, alias, repo, model)…' : '搜索任务（提示词、摘要、ID、别名、仓库、模型）…'}
+          className="h-7 w-[260px] text-[11px]"
+        />
+        <Select
+          value={historyRepo}
+          onChange={(event) => setHistoryRepo(event.target.value)}
+          className="h-7 max-w-[200px] text-[11px]"
+          title={en ? 'Filter by repository' : '按仓库筛选'}
+        >
+          <option value="all">{en ? 'All repositories' : '全部仓库'}</option>
+          {repoOptions.map((path) => (
+            <option key={path} value={path}>{shortPath(path) || path}</option>
+          ))}
+        </Select>
         {(
           [
             { id: 'all', label: en ? 'All' : '全部' },
@@ -394,34 +521,64 @@ function Workbench() {
         ))}
         <Button
           size="sm"
+          variant={includeArchived ? 'secondary' : 'ghost'}
+          onClick={() => setIncludeArchived((current) => !current)}
+          title={en ? 'Toggle archived tasks visibility' : '切换是否显示已归档任务'}
+        >
+          {includeArchived ? (en ? 'Archived shown' : '显示已归档') : en ? 'Archived hidden' : '隐藏已归档'}
+        </Button>
+        <span className="text-[10px] tabular-nums text-[var(--faint)]">
+          {visibleTasks.length}/{Math.max(historyTotal, visibleTasks.length)}
+        </span>
+        <Button
+          size="sm"
           variant="ghost"
           className="ml-auto h-7"
-          onClick={() => void refreshAgentTasks()}
+          loading={historyLoading || historyLoadingMore}
+          onClick={() => {
+            void refreshAgentTasks()
+            void loadHistory(0, false)
+          }}
         >
           <RefreshCw className="h-3 w-3" />
           {en ? 'Refresh' : '刷新'}
         </Button>
       </div>
 
-      {filteredTasks.length === 0 ? (
+      {visibleTasks.length === 0 ? (
         <Card className="p-6">
           <EmptyState
             icon={<Sparkles className="h-5 w-5" />}
-            title={en ? 'No tasks yet' : '还没有任务'}
+            title={en ? 'No tasks match' : '还没有匹配的任务'}
             description={
               en
-                ? 'Pick an agent above, describe the work, and run it. Results stay on this board.'
-                : '选好 Agent，写清要做什么，点执行。结果会留在这块看板上。'
+                ? 'Pick an agent above, describe the work, and run it. Results stay in the indexed board.'
+                : '选好 Agent，写清要做什么，点执行；也可以在索引页签查看历史任务。'
             }
           />
         </Card>
       ) : (
         <Card className="divide-y divide-[var(--border)] p-0 px-4">
-          {filteredTasks.map((task) => (
+          {visibleTasks.map((task) => (
             <SchedulerTaskCard key={task.id} task={task} />
           ))}
         </Card>
       )}
+
+      {historyHasMore ? (
+        <div className="flex justify-center">
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={historyLoadingMore}
+            onClick={() => void loadHistory(historyTasks.length, true)}
+          >
+            {en
+              ? `Load more (${historyTasks.length}/${historyTotal})`
+              : `加载更多（${historyTasks.length}/${historyTotal}）`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   )
 }

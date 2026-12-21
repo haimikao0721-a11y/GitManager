@@ -193,6 +193,10 @@
 
 - `id`: `string`
 
+### `agent.task.history`
+
+- 无显式参数
+
 ### `agent.task.list`
 
 - 无显式参数

@@ -276,6 +276,7 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.task.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 单任务归档/取消归档/删除 |
 | `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并实时任务管理器与 SQLite 索引历史的统一列表（`indexed` 任务自动加载输出/思考尾部与提示词，骨架任务带 `payloadState`/`summary`/`archivedAt`）；返回 `tasks` 与 `indexedTotal` |
 | `agent.task.get` | `{id}` | 优先实时任务快照，管理器清空/重启后回退 SQLite 索引读取历史任务与可读正文 |
+| `agent.task.history` | `{query?, repoPath?, threadId?, status?: ""\|"running"\|"completed"\|"failed"\|<status>, includeArchived?, limit?, offset?}` | SQLite 索引任务的分页/搜索历史：`query` 匹配 id/别名/仓库/模型/摘要/错误/提示词预览；返回 `tasks`（含有界正文/摘要/归档/骨架状态）、`total`、`shown`、`offset`、`limit`、`hasMore` |
 | `agent.task.transcript` | `{taskId, kind?, offset?, limit?}` | 窗口读取流式 transcript（`output` / `prompt` / `thought`） |
 | `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录原始列表（含 `payloadState`、`summary`、`outputRef` 等） |
 | `agent.node.list` / `restore` | `restore`: `{nodeId}` | 节点列表；从节点 Fork 新线程与 `restore` 节点并克隆上下文/检查点引用 |
