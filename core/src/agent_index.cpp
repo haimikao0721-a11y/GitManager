@@ -659,6 +659,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     output_ref TEXT,
     thought_ref TEXT,
     summary TEXT NOT NULL DEFAULT '',
+    prompt_preview TEXT NOT NULL DEFAULT '',
     payload_state TEXT NOT NULL DEFAULT 'full',
     autonomy TEXT NOT NULL DEFAULT 'collaborate',
     auto_approve INTEGER NOT NULL DEFAULT 0,
@@ -1299,26 +1300,63 @@ struct AgentIndex::Impl {
         const std::string repoPath = Trim(JStr(params, "repoPath"));
         const std::string threadId = Trim(JStr(params, "threadId"));
         const std::string status = Trim(JStr(params, "status"));
+        const std::string query = Trim(JStr(params, "query"));
         const bool includeArchived = JBool(params, "includeArchived", true);
-        const int limit = static_cast<int>(std::clamp<long long>(JInt(params, "limit", 120), 1, 500));
+        const int limit = static_cast<int>(std::clamp<long long>(JInt(params, "limit", 60), 1, 500));
+        const int offset = static_cast<int>(std::clamp<long long>(JInt(params, "offset", 0), 0, 1000000));
+        std::string where = "WHERE 1=1";
+        std::vector<std::string> bindings;
+        auto addTextBind = [&](const std::string& value) { bindings.push_back(value); };
+        if (!repoPath.empty()) {
+            where += " AND t.repo_path=?";
+            addTextBind(repoPath);
+        }
+        if (!threadId.empty()) {
+            where += " AND t.thread_id=?";
+            addTextBind(threadId);
+        }
+        if (status == "running") {
+            where += " AND t.status IN ('queued','starting','running','waiting_permission')";
+        } else if (status == "failed") {
+            where += " AND t.status IN ('failed','cancelled')";
+        } else if (!status.empty()) {
+            where += " AND t.status=?";
+            addTextBind(status);
+        }
+        if (!includeArchived) where += " AND t.archived_at IS NULL";
+        if (!query.empty()) {
+            const std::string like = "%" + query + "%";
+            where += " AND (t.id LIKE ? OR t.alias LIKE ? OR t.repo_path LIKE ? OR t.summary LIKE ? "
+                     "OR t.error LIKE ? OR t.model LIKE ? OR t.prompt_preview LIKE ?)";
+            for (int i = 0; i < 7; ++i) addTextBind(like);
+        }
+        long long total = 0;
+        {
+            SqliteStmt cnt;
+            if (!Prepare("SELECT COUNT(*) FROM tasks t " + where, cnt)) {
+                throw std::runtime_error("failed to count indexed tasks");
+            }
+            int idx = 1;
+            for (const auto& binding : bindings) BindText(cnt.stmt, idx++, binding);
+            if (sqlite3_step(cnt.stmt) == SQLITE_ROW) total = RowInt(cnt.stmt, 0);
+        }
         std::string sql = kTaskUiSelect;
-        sql += "WHERE 1=1";
-        if (!repoPath.empty()) sql += " AND t.repo_path=?";
-        if (!threadId.empty()) sql += " AND t.thread_id=?";
-        if (!status.empty()) sql += " AND t.status=?";
-        if (!includeArchived) sql += " AND t.archived_at IS NULL";
-        sql += " ORDER BY COALESCE(t.finished_at,t.created_at) DESC LIMIT ?";
+        sql += where;
+        sql += " ORDER BY COALESCE(t.finished_at,t.created_at) DESC, t.id DESC LIMIT ? OFFSET ?";
         SqliteStmt st;
         if (!Prepare(sql, st)) throw std::runtime_error("failed to query indexed tasks");
         int idx = 1;
-        if (!repoPath.empty()) BindText(st.stmt, idx++, repoPath);
-        if (!threadId.empty()) BindText(st.stmt, idx++, threadId);
-        if (!status.empty()) BindText(st.stmt, idx++, status);
-        sqlite3_bind_int(st.stmt, idx, limit);
+        for (const auto& binding : bindings) BindText(st.stmt, idx++, binding);
+        sqlite3_bind_int(st.stmt, idx++, limit);
+        sqlite3_bind_int(st.stmt, idx, offset);
         json tasks = json::array();
         while (sqlite3_step(st.stmt) == SQLITE_ROW) tasks.push_back(BuildTaskUiRowLocked(st.stmt));
-        const long long total = ScalarInt("SELECT COUNT(*) FROM tasks");
-        return json{{"tasks", tasks}, {"total", total}, {"shown", tasks.size()}};
+        return json{{"tasks", tasks},
+                    {"total", total},
+                    {"shown", tasks.size()},
+                    {"offset", offset},
+                    {"limit", limit},
+                    {"hasMore", static_cast<long long>(offset) + static_cast<long long>(tasks.size()) < total}};
     }
 
     json GetTaskForUiLocked(const std::string& taskId) {
@@ -2406,6 +2444,19 @@ bool AgentIndex::Init(const std::string& hostKind, const std::string& pipeName) 
         }
     }
     if (!hasPipeToken) d.Exec("ALTER TABLE hosts ADD COLUMN pipe_token TEXT NOT NULL DEFAULT ''");
+    bool hasPromptPreview = false;
+    {
+        SqliteStmt st;
+        if (d.Prepare("PRAGMA table_info(tasks)", st)) {
+            while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+                if (RowStr(st.stmt, 1) == "prompt_preview") {
+                    hasPromptPreview = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (!hasPromptPreview) d.Exec("ALTER TABLE tasks ADD COLUMN prompt_preview TEXT NOT NULL DEFAULT ''");
     d.Exec("PRAGMA user_version=1");
     {
         SqliteStmt ins;
@@ -3032,8 +3083,8 @@ void AgentIndex::SyncTaskSnapshot(const json& task, bool terminal) {
             if (d.Prepare("INSERT INTO tasks(id,thread_id,parent_task_id,root_task_id,role,alias,"
                           "extension_id,model,repo_path,status,stop_reason,error,prompt_ref,summary,"
                           "payload_state,autonomy,auto_approve,owner_host_id,created_at,started_at,"
-                          "finished_at,duration_ms,payload_expires_at,expires_at,archived_at) "
-                          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'full',?,?,?,?,?,?,?,?,?,NULL)",
+                          "finished_at,duration_ms,payload_expires_at,expires_at,prompt_preview,archived_at) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'full',?,?,?,?,?,?,?,?,?,?,NULL)",
                           ins)) {
                 BindText(ins.stmt, 1, taskId);
                 BindText(ins.stmt, 2, threadId);
@@ -3058,6 +3109,7 @@ void AgentIndex::SyncTaskSnapshot(const json& task, bool terminal) {
                 BindInt64(ins.stmt, 21, durationMs);
                 BindNullableInt(ins.stmt, 22, payloadDeadline, terminalNow);
                 BindInt64(ins.stmt, 23, skeletonDeadline);
+                BindText(ins.stmt, 24, PreviewLine(prompt, 500));
                 sqlite3_step(ins.stmt);
             }
         } else {

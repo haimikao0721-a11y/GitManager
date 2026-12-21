@@ -3384,6 +3384,35 @@ def main() -> int:
                 "agent.task.get/list merge indexed history and load readable output after local manager clear",
             )
 
+            history_page1 = core.rpc(
+                "agent.task.history", {"limit": 1, "offset": 0, "includeArchived": True}
+            )
+            history_page2 = core.rpc(
+                "agent.task.history", {"limit": 1, "offset": 1, "includeArchived": True}
+            )
+            history_search = core.rpc(
+                "agent.task.history",
+                {"query": "Finish the integration test task", "limit": 20, "offset": 0},
+            )
+            history_repo = core.rpc(
+                "agent.task.history", {"repoPath": str(repo), "limit": 5, "offset": 0}
+            )
+            history_missing_repo = core.rpc(
+                "agent.task.history", {"repoPath": str(work / "missing-repo"), "limit": 5}
+            )
+            check(
+                history_page1.get("total", 0) >= 2
+                and history_page1.get("shown") == 1
+                and history_page1.get("hasMore") is True
+                and history_page2.get("offset") == 1
+                and history_page2.get("tasks", [{}])[0].get("id")
+                != history_page1.get("tasks", [{}])[0].get("id")
+                and any(item.get("id") == started["id"] for item in history_search.get("tasks", []))
+                and history_repo.get("total", 0) >= 2
+                and history_missing_repo.get("total") == 0,
+                "agent.task.history supports offset pagination, text search, repo/status filters",
+            )
+
             # Verify app/quit completes promptly while /repo/events stream is still open.
             quit_started = time.time()
             core.stop()

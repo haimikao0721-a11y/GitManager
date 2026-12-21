@@ -41,6 +41,7 @@ export type RpcMethod =
   | 'agent.task.clear'
   | 'agent.task.delete'
   | 'agent.task.get'
+  | 'agent.task.history'
   | 'agent.task.list'
   | 'agent.task.pause'
   | 'agent.task.permission'
