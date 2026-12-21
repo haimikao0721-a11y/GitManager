@@ -195,6 +195,7 @@ release/              发布 ZIP（不提交 Git）
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [本地协议](docs/PROTOCOL.md)
+- [Agent 索引与调度架构](docs/AGENT_INDEX_ARCHITECTURE.md)
 - [MCP 服务（gitcore --mcp-server）](docs/MCP_SERVER.md)
 - [更新记录（中文）](CHANGELOG.md)
 - [Changelog (English)](CHANGELOG.en.md)
