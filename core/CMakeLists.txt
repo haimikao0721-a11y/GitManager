@@ -20,10 +20,15 @@ target_compile_definitions(gmsqlite PRIVATE
 add_executable(gitcore
     src/main.cpp
     src/rpc_engine.cpp
-    src/acp.cpp
+    src/acp_probe.cpp
+    src/acp_task_manager.cpp
     src/mcp_bridge.cpp
     src/mcp_server.cpp
     src/agent_index.cpp
+    src/agent_index_checkpoints.cpp
+    src/agent_index_usage.cpp
+    src/agent_index_tasks.cpp
+    src/agent_index_artifacts.cpp
     src/host_ipc.cpp
     src/config.cpp
     src/git.cpp
@@ -82,9 +87,14 @@ add_executable(gitnative WIN32
     src/native/native_terminal.cpp
     src/native/webview2_host.cpp
     src/rpc_engine.cpp
-    src/acp.cpp
+    src/acp_probe.cpp
+    src/acp_task_manager.cpp
     src/mcp_bridge.cpp
     src/agent_index.cpp
+    src/agent_index_checkpoints.cpp
+    src/agent_index_usage.cpp
+    src/agent_index_tasks.cpp
+    src/agent_index_artifacts.cpp
     src/host_ipc.cpp
     src/config.cpp
     src/git.cpp
