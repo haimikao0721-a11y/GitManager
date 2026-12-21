@@ -1,8 +1,25 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { AppearanceSettings, Theme } from '@/types/api'
 import { resolveBackgroundStyles } from '@/lib/appearance'
 import { useI18n } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
+
+function readReduceEffects(): boolean {
+  return (
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.reduceEffects === '1'
+  )
+}
+
+function useReduceEffects(): boolean {
+  const [reduce, setReduce] = useState(readReduceEffects)
+  useEffect(() => {
+    const update = () => setReduce(readReduceEffects())
+    window.addEventListener('gitmgr:performance-profile', update)
+    return () => window.removeEventListener('gitmgr:performance-profile', update)
+  }, [])
+  return reduce
+}
 
 function BackgroundMediaImpl({
   theme,
@@ -18,6 +35,7 @@ function BackgroundMediaImpl({
   const { t } = useI18n()
   const background = resolveBackgroundStyles(theme, appearance)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const reduceEffects = useReduceEffects()
   const isVideo = background.kind === 'video'
   const muted = silent || background.muted
 
@@ -26,6 +44,15 @@ function BackgroundMediaImpl({
     if (!video || !isVideo) return
     video.muted = muted
     video.volume = Math.max(0, Math.min(1, background.volume / 100))
+    if (reduceEffects) {
+      // Low-spec / low-VRAM mode: keep the static first frame, never decode a loop.
+      try {
+        video.pause()
+      } catch {
+        // Ignore playback restrictions.
+      }
+      return
+    }
     if (!muted) {
       const attempt = video.play()
       if (attempt) {
@@ -37,9 +64,16 @@ function BackgroundMediaImpl({
         })
       }
     }
-  }, [background.url, background.volume, isVideo, muted])
+  }, [background.url, background.volume, isVideo, muted, reduceEffects])
 
   if (!background.active) return null
+
+  const imageStyle = reduceEffects
+    ? { ...background.imageStyle, filter: undefined }
+    : background.imageStyle
+  const mediaStyle = reduceEffects
+    ? { ...background.mediaStyle, filter: undefined }
+    : background.mediaStyle
 
   return (
     <div
@@ -47,7 +81,7 @@ function BackgroundMediaImpl({
       className={cn('pointer-events-none absolute inset-0 overflow-hidden', className)}
     >
       {background.kind === 'image' ? (
-        <div className="absolute inset-0" style={background.imageStyle} />
+        <div className="absolute inset-0" style={imageStyle} />
       ) : null}
 
       {background.kind === 'video' ? (
@@ -55,20 +89,20 @@ function BackgroundMediaImpl({
           ref={videoRef}
           key={background.url}
           className="absolute inset-0 h-full w-full"
-          style={background.mediaStyle}
+          style={mediaStyle}
           src={background.url}
-          autoPlay
+          autoPlay={!reduceEffects}
           muted={muted}
-          loop
+          loop={!reduceEffects}
           playsInline
           controls={false}
           disablePictureInPicture
-          preload="auto"
+          preload={reduceEffects ? 'metadata' : 'auto'}
           tabIndex={-1}
         />
       ) : null}
 
-      {background.kind === 'web' ? (
+      {background.kind === 'web' && !reduceEffects ? (
         <iframe
           key={background.url}
           className="absolute inset-0 h-full w-full border-0"

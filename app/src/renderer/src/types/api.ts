@@ -46,7 +46,7 @@ export type PageId =
   | 'theme'
   | 'terminal'
   | 'settings'
-export type AgentHubTab = 'workbench' | 'setup' | 'advanced' | 'usage'
+export type AgentHubTab = 'workbench' | 'setup' | 'advanced' | 'usage' | 'index'
 export type WorkspaceTab = 'changes' | 'history'
 export type InspectorFocus = 'working' | 'commit'
 export type InspectorTab = 'commit' | 'changes' | 'tree'
@@ -290,6 +290,16 @@ export interface AgentTask {
     cost?: { amount?: number; currency?: string }
   } | null
   gitCheckpoint?: AgentTaskGitCheckpoint | null
+  summary?: string
+  payloadState?: 'full' | 'skeleton'
+  archivedAt?: number | null
+  expiresAt?: number | null
+  payloadExpiresAt?: number | null
+  transcriptAvailable?: boolean
+  outputTruncated?: boolean
+  thoughtTruncated?: boolean
+  indexed?: boolean
+  role?: string
 }
 
 export interface AgentUsageRecord {
@@ -432,6 +442,21 @@ export interface SystemInfo {
   cwd: string
   home: string
   git: GitInfo
+  resources?: {
+    tier: 'low' | 'balanced' | 'high' | string
+    totalRamMb: number
+    availRamMb: number
+    commitAvailMb: number
+    vramMb: number
+    lowVram: boolean
+    reduceEffects: boolean
+    maxConcurrentAgents: number
+    outputTailBytes: number
+    thoughtTailBytes: number
+    stepsTail: number
+    maxQueuedTasks: number
+    [key: string]: unknown
+  }
 }
 
 export interface RepoInfo {

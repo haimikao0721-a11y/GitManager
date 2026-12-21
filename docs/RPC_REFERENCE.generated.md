@@ -21,6 +21,139 @@
 
 ## agent
 
+### `agent.artifact.archive`
+
+- `id`: `string`
+
+### `agent.artifact.delete`
+
+- `force`: `boolean`
+- `id`: `string`
+
+### `agent.artifact.list`
+
+- 无显式参数
+
+### `agent.artifact.sync`
+
+- 无显式参数
+
+### `agent.artifact.unarchive`
+
+- `id`: `string`
+
+### `agent.asset.index`
+
+- `authorAlias`: `string`
+- `authorModel`: `string`
+- `kind`: `string`
+- `ownerId`: `string`
+- `ownerType`: `string`
+- `path`: `string`
+
+### `agent.asset.list`
+
+- 无显式参数
+
+### `agent.checkpoint.restore`
+
+- `checkpointId`: `string`
+
+### `agent.checkpoint.sync`
+
+- 无显式参数
+
+### `agent.checkpoint.validate`
+
+- `checkpointId`: `string`
+
+### `agent.compaction.record`
+
+- 无显式参数
+
+### `agent.context.get`
+
+- `threadId`: `string`
+
+### `agent.context.sync`
+
+- 无显式参数
+
+### `agent.events.poll`
+
+- `includeSelf`: `boolean`
+
+### `agent.globalState.get`
+
+- 无显式参数
+
+### `agent.grep.index`
+
+- `mime`: `string`
+- `sourceId`: `string`
+- `sourceType`: `string`
+- `text`: `string`
+- `title`: `string`
+
+### `agent.grep.search`
+
+- `mode`: `string`
+- `query`: `string`
+- `sourceType`: `string`
+
+### `agent.grep.stats`
+
+- 无显式参数
+
+### `agent.host.status`
+
+- 无显式参数
+
+### `agent.hosts.list`
+
+- 无显式参数
+
+### `agent.index.status`
+
+- 无显式参数
+
+### `agent.index.sweep`
+
+- `includeGrep`: `boolean`
+
+### `agent.node.list`
+
+- 无显式参数
+
+### `agent.node.restore`
+
+- `id`: `string`
+- `nodeId`: `string`
+
+### `agent.record.archive`
+
+- `archived`: `boolean`
+- `entityType`: `string`
+- `id`: `string`
+
+### `agent.record.delete`
+
+- `entityType`: `string`
+- `force`: `boolean`
+- `id`: `string`
+
+### `agent.retention.get`
+
+- 无显式参数
+
+### `agent.retention.set`
+
+- `patch`: `unknown`
+
+### `agent.task.archive`
+
+- `id`: `string`
+
 ### `agent.task.cancel`
 
 - `id`: `string`
@@ -28,6 +161,11 @@
 ### `agent.task.clear`
 
 - `repoPath`: `string`
+
+### `agent.task.delete`
+
+- `force`: `boolean`
+- `id`: `string`
 
 ### `agent.task.get`
 
@@ -46,6 +184,10 @@
 - `optionId`: `string`
 - `outcome`: `string`
 - `taskId`: `string`
+
+### `agent.task.records`
+
+- 无显式参数
 
 ### `agent.task.rollback`
 
@@ -68,6 +210,44 @@
 - `repoPath`: `string`
 - `selectedText`: `string`
 - `threadId`: `string`
+
+### `agent.task.transcript`
+
+- `kind`: `string`
+- `taskId`: `string`
+
+### `agent.task.unarchive`
+
+- `id`: `string`
+
+### `agent.thread.archive`
+
+- `id`: `string`
+
+### `agent.thread.delete`
+
+- `force`: `boolean`
+- `id`: `string`
+
+### `agent.thread.get`
+
+- `id`: `string`
+
+### `agent.thread.list`
+
+- 无显式参数
+
+### `agent.thread.timeline`
+
+- `id`: `string`
+
+### `agent.thread.unarchive`
+
+- `id`: `string`
+
+### `agent.usage.report`
+
+- 无显式参数
 
 ## appearance
 
@@ -540,6 +720,10 @@
 - 无显式参数
 
 ### `system.info`
+
+- 无显式参数
+
+### `system.resources`
 
 - 无显式参数
 

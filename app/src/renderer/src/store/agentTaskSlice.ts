@@ -21,6 +21,32 @@ function call<T = any>(method: RpcMethod, params: Record<string, unknown> = {}):
   return window.api.invoke<T>(method, params)
 }
 
+function syncAgentCheckpoint(task: AgentTask): void {
+  const checkpoint = task.gitCheckpoint
+  if (!checkpoint?.repoPath) return
+  try {
+    if (typeof window === 'undefined' || typeof window.api?.invoke !== 'function') return
+    void window.api
+      .invoke('agent.checkpoint.sync', {
+        taskId: task.id,
+        threadId: task.threadId || '',
+        repoPath: checkpoint.repoPath,
+        baseHeadOid: checkpoint.baseHeadOid || '',
+        baseBranch: checkpoint.baseBranch || '',
+        baseDirtyPaths: checkpoint.baseDirtyPaths || [],
+        baseFileSnapshots: checkpoint.baseFileSnapshots || {},
+        afterHeadOid: checkpoint.afterHeadOid || '',
+        headMoved: Boolean(checkpoint.headMoved),
+        changedFiles: checkpoint.changedFiles || [],
+        capturedAt: checkpoint.capturedAt || 0,
+        completedAt: checkpoint.completedAt || 0
+      })
+      .catch(() => {})
+  } catch {
+    // Mirroring the Git checkpoint into the core index is best-effort.
+  }
+}
+
 type SetFn = (partial: any) => void
 type GetFn = () => any
 
@@ -85,6 +111,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           )
         }))
         persistAgentTaskHistory(get().agentTasks)
+        syncAgentCheckpoint({ ...task, gitCheckpoint: updatedCheckpoint })
       })
       .finally(() => {
         pendingCheckpointFinalizations.delete(task.id)
@@ -149,6 +176,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           agentDispatchOpen: false
         }))
         persistAgentTaskHistory(get().agentTasks)
+        if (baseline) syncAgentCheckpoint(startedTask)
         if (!silent) {
           get().toast('info', tStatic('agentTaskStartedToast', { alias: startedTask.alias }))
         }

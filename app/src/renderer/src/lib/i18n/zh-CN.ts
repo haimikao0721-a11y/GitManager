@@ -1051,6 +1051,7 @@ export const zhCN = {
   navWorkbench: '工作台',
   navSetup: '扩展设置',
   navAdvanced: '进阶编排',
+  navIndex: '索引与归档',
   navUsage: '用量与额度',
   agentHubTitle: 'Agent 工作台',
   agentHubDesc: '选 Agent、下指令、看结果；安装登录与多步编排收在旁边',

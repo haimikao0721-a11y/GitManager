@@ -1980,6 +1980,600 @@ def main() -> int:
                 "agent follow-up does not create a second ACP session",
             )
 
+            # SQLite agent index: synced terminal/evidence artifacts, grep cache,
+            # shared context, thread/task/node timeline, global state and restore.
+            index_status = core.rpc("agent.index.status", {})
+            index_db = Path(index_status.get("dbPath") or "")
+            check(
+                index_status.get("ready") is True
+                and index_db.exists()
+                and index_db.name == "gitmanager.db"
+                and index_status["counts"]["tasks"] >= 2
+                and index_status["counts"]["artifacts"] >= 2
+                and index_status.get("resourceProfile", {}).get("maxConcurrentAgents", 0) >= 1,
+                "agent.index.status exposes ready SQLite index and resource profile",
+            )
+            index_artifacts = core.rpc("agent.artifact.list", {})
+            artifact_ids = {item["id"] for item in index_artifacts.get("artifacts", [])}
+            check(
+                {"terminal_command:tab-sync-1:blk-1", "evidence:ev-sync-1"} <= artifact_ids
+                and any(
+                    item["id"] == "evidence:ev-sync-1"
+                    and any(tag.get("namespace") == "kind" and tag.get("value") == "evidence_pack" for tag in item.get("tags", []))
+                    for item in index_artifacts.get("artifacts", [])
+                ),
+                "terminal command blocks and evidence packs are indexed as tagged artifacts",
+            )
+            grep_lit = core.rpc("agent.grep.search", {"query": "Terminal Evidence Pack", "limit": 10})
+            check(
+                grep_lit.get("count", 0) >= 1
+                and any(
+                    hit.get("sourceType") == "evidence" and hit.get("sourceId") == "ev-sync-1"
+                    for hit in grep_lit.get("hits", [])
+                ),
+                "global grep literal search finds synced evidence Markdown",
+            )
+            grep_regex = core.rpc("agent.grep.search", {"query": r"Terminal\s+Evidence", "mode": "regex"})
+            check(grep_regex.get("count", 0) >= 1, "global grep regex search matches evidence body")
+            grep_fts = core.rpc("agent.grep.search", {"query": "evidence", "mode": "fts"})
+            check(grep_fts.get("count", 0) >= 1, "global grep FTS search returns indexed documents")
+            grep_stats = core.rpc("agent.grep.stats", {})
+            check(
+                grep_stats.get("ttlMs") == 24 * 60 * 60 * 1000
+                and grep_stats.get("count", 0) >= 2
+                and grep_stats.get("bytes", 0) > 0,
+                "grep cache reports forced 24h TTL and quota stats",
+            )
+
+            # Context snapshot sync mirrors the frontend thread snapshot for cross-bot handoff.
+            context_sync = core.rpc(
+                "agent.context.sync",
+                {
+                    "snapshots": [
+                        {
+                            "threadId": "ctx-thread-test",
+                            "repoPath": str(repo),
+                            "pinned": "repo=fixture; aliases=mock",
+                            "digest": "older turns folded into digest",
+                            "coveredIds": ["task-a", "task-b"],
+                            "turns": 2,
+                            "createdAt": int(time.time() * 1000),
+                        }
+                    ]
+                },
+            )
+            context_get = core.rpc("agent.context.get", {"threadId": "ctx-thread-test"}).get("context") or {}
+            check(
+                context_sync.get("ok") is True
+                and context_get.get("threadId") == "ctx-thread-test"
+                and context_get.get("pinned") == "repo=fixture; aliases=mock"
+                and context_get.get("digest") == "older turns folded into digest"
+                and context_get.get("coveredIds") == ["task-a", "task-b"],
+                "agent.context.sync stores shared context snapshot with digest and coverage",
+            )
+            compaction = core.rpc(
+                "agent.compaction.record",
+                {
+                    "threadId": "ctx-thread-test",
+                    "fromNodeId": "n1",
+                    "toNodeId": "n2",
+                    "foldedNodeIds": ["n1"],
+                    "digest": "compacted digest",
+                    "tokensBefore": 1000,
+                    "tokensAfter": 200,
+                },
+            )
+            check(compaction.get("ok") is True and bool(compaction.get("id")), "agent.compaction.record persists compaction metadata")
+
+            # Task/thread/node index built from live ACP task snapshots.
+            task_records = core.rpc("agent.task.records", {"repoPath": str(repo)}).get("tasks", [])
+            started_record = next((item for item in task_records if item.get("id") == started["id"]), None)
+            check(
+                started_record is not None
+                and started_record.get("status") == "completed"
+                and started_record.get("alias") == "mock"
+                and bool(started_record.get("outputRef"))
+                and started_record.get("payloadState") == "full",
+                "agent.task.records indexes completed ACP tasks with output payload refs",
+            )
+            transcript = core.rpc("agent.task.transcript", {"taskId": started["id"], "kind": "output"})
+            check(
+                transcript.get("available") is True
+                and "Completed the remaining work." in transcript.get("content", ""),
+                "agent.task.transcript reads streamed output transcript",
+            )
+            started_thread = started_record.get("threadId") if started_record else ""
+            timeline = core.rpc("agent.thread.timeline", {"id": started_thread, "limit": 50})
+            node_kinds = [node.get("kind") for node in timeline.get("nodes", [])]
+            check(
+                "task_start" in node_kinds and "task_end" in node_kinds
+                and any(node.get("kind") == "task_end" and node.get("taskId") == started["id"] for node in timeline.get("nodes", [])),
+                "agent.thread.timeline returns task_start/task_end node skeleton",
+            )
+            thread_detail = core.rpc("agent.thread.get", {"id": started_thread})
+            check(
+                thread_detail.get("thread", {}).get("id") == started_thread
+                and len(thread_detail.get("tasks", [])) >= 1
+                and len(thread_detail.get("nodes", [])) >= 2,
+                "agent.thread.get returns tasks, nodes and metadata",
+            )
+            restore_source = next((node for node in timeline.get("nodes", []) if node.get("kind") == "task_start"), None)
+            restore_res = core.rpc("agent.node.restore", {"nodeId": restore_source["id"]}) if restore_source else {}
+            restored_detail = (
+                core.rpc("agent.thread.timeline", {"id": restore_res["threadId"]})
+                if restore_res.get("threadId")
+                else {}
+            )
+            check(
+                restore_res.get("ok") is True
+                and restore_res.get("threadId") != started_thread
+                and any(node.get("kind") == "restore" for node in restored_detail.get("nodes", []))
+                and "[restore from node" in restore_res.get("prompt", ""),
+                "agent.node.restore forks a new thread/node from a timeline node",
+            )
+            checkpoint_head = git(repo, "rev-parse", "HEAD")
+            checkpoint_branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
+            checkpoint_sync = core.rpc(
+                "agent.checkpoint.sync",
+                {
+                    "taskId": started["id"],
+                    "threadId": started_thread,
+                    "repoPath": str(repo),
+                    "baseHeadOid": checkpoint_head,
+                    "baseBranch": checkpoint_branch,
+                    "baseDirtyPaths": [],
+                    "baseFileSnapshots": {"README.md": "base snapshot"},
+                    "changedFiles": [{"path": "README.md", "status": "modified"}],
+                    "capturedAt": int(time.time() * 1000),
+                    "completedAt": int(time.time() * 1000),
+                },
+            )
+            checkpoint_row = checkpoint_sync.get("checkpoint") or {}
+            restored_with_checkpoint = (
+                core.rpc("agent.node.restore", {"nodeId": restore_source["id"]}) if restore_source else {}
+            )
+            detail_with_checkpoint = core.rpc("agent.thread.get", {"id": started_thread})
+            checkpoint_id = f"chk_{started['id']}"
+            check(
+                checkpoint_sync.get("ok") is True
+                and checkpoint_row.get("id") == checkpoint_id
+                and checkpoint_row.get("gitHeadOid") == checkpoint_head
+                and checkpoint_row.get("gitBranch") == checkpoint_branch
+                and bool(checkpoint_row.get("dirtyPatchRef"))
+                and checkpoint_row.get("restoreAvailable") == 1
+                and any(cp.get("taskId") == started["id"] for cp in detail_with_checkpoint.get("checkpoints", []))
+                and (restored_with_checkpoint.get("checkpoint") or {}).get("gitHeadOid") == checkpoint_head
+                and any(
+                    node.get("kind") == "checkpoint" and node.get("checkpointId") == checkpoint_id
+                    for node in core.rpc("agent.thread.timeline", {"id": started_thread}).get("nodes", [])
+                ),
+                "agent.checkpoint.sync stores Git checkpoint metadata and node restore picks it up",
+            )
+            checkpoint_validation = core.rpc(
+                "agent.checkpoint.validate", {"checkpointId": checkpoint_id}
+            )
+            check(
+                checkpoint_validation.get("valid") is True
+                and checkpoint_validation.get("headMatchesBase") is True
+                and checkpoint_validation.get("snapshotPresent") is True
+                and checkpoint_validation.get("restoreAvailable") is True
+                and all(item.get("ok") for item in checkpoint_validation.get("checks", [])),
+                "agent.checkpoint.validate verifies baseline commit, snapshot and repository",
+            )
+            restore_branch = f"restore/probe-{started['id']}"
+            checkpoint_restore = core.rpc(
+                "agent.checkpoint.restore",
+                {"checkpointId": checkpoint_id, "branch": restore_branch, "applySnapshots": True},
+            )
+            restored_wt = Path(checkpoint_restore.get("worktreePath") or "")
+            restored_readme = restored_wt / "README.md"
+            check(
+                checkpoint_restore.get("ok") is True
+                and restored_wt.exists()
+                and (restored_wt / ".git").exists()
+                and restored_readme.exists()
+                and restored_readme.read_text(encoding="utf-8") == "base snapshot"
+                and "README.md" in checkpoint_restore.get("appliedFiles", []),
+                "agent.checkpoint.restore creates a worktree and reapplies baseline file snapshots",
+            )
+            core.rpc(
+                "repo.worktreeRemove",
+                {
+                    "path": str(repo),
+                    "targetPath": str(restored_wt),
+                    "force": True,
+                    "deleteBranch": True,
+                    "branchName": restore_branch,
+                },
+            )
+            usage_report = core.rpc("agent.usage.report", {"days": 3650})
+            check(
+                usage_report.get("ok") is True
+                and usage_report.get("totals", {}).get("tasks", 0) >= 2
+                and any(item.get("alias") == "mock" and item.get("tasks", 0) >= 2 for item in usage_report.get("byAgent", []))
+                and len(usage_report.get("daily", [])) >= 1
+                and len(usage_report.get("recent", [])) >= 1
+                and len(usage_report.get("storedDaily", [])) >= 1
+                and any(item.get("taskId") == started["id"] and item.get("payloadState") == "full" for item in usage_report.get("recent", [])),
+                "agent.usage.report aggregates persisted per-agent/model/daily usage",
+            )
+            task_events = core.rpc("agent.events.poll", {"afterSeq": 0, "limit": 200, "includeSelf": True})
+            event_pairs = [(item.get("taskId"), item.get("event")) for item in task_events.get("events", [])]
+            check(
+                task_events.get("ok") is True
+                and (started["id"], "created") in event_pairs
+                and (started["id"], "completed") in event_pairs
+                and task_events.get("latestSeq", 0) > 0,
+                "task events are recorded for cross-host mirroring",
+            )
+            mirror_core = Core(args.core, args.web, work, instance=f"{work.name}-mirror")
+            try:
+                mirror_core.wait()
+                cross_host_events = mirror_core.rpc(
+                    "agent.events.poll", {"afterSeq": 0, "includeSelf": False, "limit": 200}
+                )
+                cross_pairs = [
+                    (item.get("taskId"), item.get("event"))
+                    for item in cross_host_events.get("events", [])
+                ]
+                mirror_hosts = mirror_core.rpc("agent.hosts.list", {}).get("hosts", [])
+                check(
+                    (started["id"], "completed") in cross_pairs
+                    and sum(1 for host in mirror_hosts if host.get("kind") == "desktop") >= 2,
+                    "second host receives cross-host task events and sees both hosts registered",
+                )
+            finally:
+                mirror_core.stop()
+            global_state_res = core.rpc("agent.globalState.get", {})
+            global_state_path = Path(global_state_res.get("path") or "")
+            global_state = global_state_res.get("state") or {}
+            check(
+                global_state_path.exists()
+                and global_state.get("schemaVersion") == 1
+                and global_state.get("index", {}).get("dbPath") == str(index_db)
+                and isinstance(global_state.get("recentThreads"), list)
+                and any(host.get("self") is True for host in core.rpc("agent.hosts.list", {}).get("hosts", [])),
+                "global state file is generated with index locations, threads and host registry",
+            )
+            status_after_events = core.rpc("agent.retention.get", {}).get("retention") or {}
+            check(
+                status_after_events.get("grepTtlMs") == 24 * 60 * 60 * 1000
+                and status_after_events.get("effectiveMaxConcurrentAgents", 0) >= 1
+                and status_after_events.get("effectiveAdmissionMinFreeMb", 0) >= 256
+                and status_after_events.get("effectiveTaskMemoryLimitMb", 0) >= 1024,
+                "retention policy exposes effective concurrency, admission and memory limits",
+            )
+
+            # Source assets: media/large files are indexed by path/hash/metadata
+            # only; SQLite never stores their bytes and original files are kept.
+            sample_asset = work / "asset-a.png"
+            sample_asset_bytes = b"\x89PNG\r\n\x1a\nSOURCE_ASSET_A"
+            sample_asset.write_bytes(sample_asset_bytes)
+            asset_a = core.rpc(
+                "agent.asset.index",
+                {"path": str(sample_asset), "ownerType": "test", "ownerId": "owner-a", "authorAlias": "mock", "authorModel": "mock-model"},
+            ).get("asset") or {}
+            asset_a_list = core.rpc("agent.asset.list", {"kind": "image", "ownerType": "test"}).get("assets", [])
+            check(
+                asset_a.get("kind") == "image"
+                and asset_a.get("mime", "").startswith("image/")
+                and asset_a.get("sizeBytes") == len(sample_asset_bytes)
+                and bool(asset_a.get("sha256"))
+                and sample_asset.exists()
+                and sample_asset.read_bytes() == sample_asset_bytes
+                and any(item.get("id") == asset_a.get("id") for item in asset_a_list),
+                "agent.asset.index indexes image path/hash metadata without copying content",
+            )
+            core.rpc("agent.record.archive", {"entityType": "asset", "id": asset_a["id"], "archived": True})
+            archived_assets = core.rpc("agent.asset.list", {"ownerType": "test", "includeArchived": True}).get("assets", [])
+            active_assets = core.rpc("agent.asset.list", {"ownerType": "test"}).get("assets", [])
+            check(
+                any(item.get("id") == asset_a["id"] and item.get("archivedAt") is not None for item in archived_assets)
+                and all(item.get("id") != asset_a["id"] for item in active_assets),
+                "source asset archive hides it from default list while keeping the index row",
+            )
+            delete_archived_asset_blocked = False
+            try:
+                core.rpc("agent.record.delete", {"entityType": "asset", "id": asset_a["id"]})
+            except Exception:
+                delete_archived_asset_blocked = True
+            core.rpc("agent.record.delete", {"entityType": "asset", "id": asset_a["id"], "force": True})
+            check(
+                delete_archived_asset_blocked
+                and sample_asset.exists()
+                and all(
+                    item.get("id") != asset_a["id"]
+                    for item in core.rpc("agent.asset.list", {"includeArchived": True}).get("assets", [])
+                ),
+                "deleting an archived source asset requires force and never deletes the source file",
+            )
+            persist_asset_path = work / "asset-b.jpg"
+            persist_asset_path.write_bytes(b"\xff\xd8\xff\xe0JPEG_SOURCE_B")
+            persist_asset = core.rpc(
+                "agent.asset.index",
+                {"path": str(persist_asset_path), "ownerType": "test", "ownerId": "owner-b"},
+            ).get("asset") or {}
+            check(
+                persist_asset.get("kind") == "image"
+                and persist_asset.get("mime", "").startswith("image/")
+                and persist_asset_path.exists(),
+                "second source asset is indexed for cross-process MCP listing",
+            )
+            attach_name = urllib.parse.quote("probe-media.png")
+            attach_req = urllib.request.Request(
+                core.base + "/app/attachment",
+                data=sample_asset_bytes,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "X-File-Ext": ".png",
+                    "X-File-Name": attach_name,
+                    "X-GitCore-Token": core.token,
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(attach_req, timeout=15) as attach_resp:
+                attach_payload = json.loads(attach_resp.read().decode())
+            attachment_assets = core.rpc(
+                "agent.asset.list", {"ownerType": "attachment", "limit": 50}
+            ).get("assets", [])
+            check(
+                attach_payload.get("ok") is True
+                and any(item.get("id") == attach_payload.get("name") or item.get("ownerId") == attach_payload.get("name") for item in attachment_assets)
+                and any(item.get("id") == attach_payload.get("name") or item.get("ownerId") == attach_payload.get("name") for item in attachment_assets
+                        if item.get("kind") == "image"),
+                "attachment upload indexes the saved media file as a source asset",
+            )
+
+            artifact_sync = core.rpc(
+                "agent.artifact.sync",
+                {
+                    "artifacts": [
+                        {
+                            "id": "redteam:sync-probe",
+                            "kind": "redteam",
+                            "title": "redteam · fixture · unstaged",
+                            "summary": "redteam unstaged · agents=mock · gate=blocked · findings=2",
+                            "status": "completed",
+                            "verdict": "blocked",
+                            "authorAlias": "mock",
+                            "authorExtensionId": "mock-acp",
+                            "authorModel": "mock-model",
+                            "repoPath": str(repo),
+                            "createdAt": int(time.time() * 1000),
+                            "tags": [{"namespace": "verify", "value": "valid:1"}],
+                        }
+                    ]
+                },
+            )
+            synced_artifacts = core.rpc("agent.artifact.list", {"kind": "redteam"}).get("artifacts", [])
+            synced_redteam = next((item for item in synced_artifacts if item.get("id") == "redteam:sync-probe"), None)
+            synced_tags = synced_redteam.get("tags", []) if synced_redteam else []
+            check(
+                artifact_sync.get("count") == 1
+                and synced_redteam is not None
+                and synced_redteam.get("verdict") == "blocked"
+                and synced_redteam.get("authorAlias") == "mock"
+                and any(tag.get("namespace") == "model" and tag.get("value") == "mock-model" for tag in synced_tags)
+                and any(tag.get("namespace") == "verdict" and tag.get("value") == "blocked" for tag in synced_tags)
+                and any(tag.get("namespace") == "verify" and tag.get("value") == "valid:1" for tag in synced_tags),
+                "frontend review/race artifacts sync with model provenance and verification tags",
+            )
+
+            # Grep hard expiry: 24h TTL removes index rows, FTS entries and cache files.
+            expiring_doc = core.rpc(
+                "agent.grep.index",
+                {"sourceType": "manual", "sourceId": "expire-probe", "title": "expire probe", "text": "EXPIRING_GREP_TOKEN body"},
+            )
+            expiring_file = core.rpc("agent.grep.stats", {}).get("cacheDir", "")
+            grep_expire_sweep = core.rpc("agent.index.sweep", {"now": int(expiring_doc["expiresAt"]) + 1000})
+            expired_hit = core.rpc("agent.grep.search", {"query": "EXPIRING_GREP_TOKEN"})
+            check(
+                expiring_doc.get("ok") is True
+                and grep_expire_sweep.get("result", {}).get("grepDocsDeleted", 0) >= 1
+                and expired_hit.get("count") == 0,
+                "grep documents expire after their forced 24h TTL",
+            )
+            check(bool(expiring_file), "grep cache directory is reported")
+
+            # Payload TTL -> skeleton -> archive protection -> unarchive -> delete.
+            base_retention = core.rpc("agent.retention.get", {})["retention"]
+            core.rpc(
+                "agent.retention.set",
+                {
+                    "subagentPayloadMs": 60000,
+                    "mainPayloadMs": 60000,
+                    "skeletonMs": 120000,
+                    "graceMs": 0,
+                },
+            )
+            ttl_task = core.rpc(
+                "agent.task.start",
+                {"alias": "mock", "prompt": "TTL skeleton test task.", "repoPath": str(repo), "autonomy": "collaborate"},
+            )["task"]
+            ttl_id = ttl_task["id"]
+            for _ in range(120):
+                ttl_task = core.rpc("agent.task.get", {"id": ttl_id})["task"]
+                if ttl_task.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            ttl_record = next(
+                (item for item in core.rpc("agent.task.records", {"threadId": ttl_id}).get("tasks", []) if item.get("id") == ttl_id),
+                None,
+            )
+            ttl_thread_id = ttl_record.get("threadId") if ttl_record else ttl_id
+            ttl_transcript = core.rpc("agent.task.transcript", {"taskId": ttl_id, "kind": "output"})
+            ttl_output_rel = ttl_transcript.get("relPath") or ""
+            now_ttl = int(time.time() * 1000)
+            check(
+                ttl_task.get("status") == "completed"
+                and ttl_record is not None
+                and ttl_record.get("payloadState") == "full"
+                and ttl_transcript.get("available") is True
+                and (core.config.parent / ttl_output_rel).exists(),
+                "TTL task starts with full payload and transcript file",
+            )
+            payload_sweep = core.rpc("agent.index.sweep", {"now": now_ttl + 70000})["result"]
+            ttl_record_skel = next(
+                (item for item in core.rpc("agent.task.records", {"threadId": ttl_id}).get("tasks", []) if item.get("id") == ttl_id),
+                None,
+            )
+            ttl_transcript_skel = core.rpc("agent.task.transcript", {"taskId": ttl_id, "kind": "output"})
+            check(
+                payload_sweep.get("payloadCleared", 0) >= 1
+                and ttl_record_skel is not None
+                and ttl_record_skel.get("payloadState") == "skeleton"
+                and not ttl_record_skel.get("outputRef")
+                and ttl_transcript_skel.get("available") is False
+                and not (core.config.parent / ttl_output_rel).exists(),
+                "payload TTL clears heavy content and index files while keeping the task skeleton",
+            )
+            core.rpc("agent.thread.archive", {"id": ttl_thread_id})
+            archived_thread_detail = core.rpc("agent.thread.get", {"id": ttl_thread_id})
+            check(
+                archived_thread_detail.get("thread", {}).get("archivedAt") is not None
+                and all(task.get("archivedAt") is not None for task in archived_thread_detail.get("tasks", [])),
+                "thread archive cascades archive state to tasks and nodes",
+            )
+            late_sweep = core.rpc("agent.index.sweep", {"now": now_ttl + 24 * 3600 * 1000})["result"]
+            archived_after = core.rpc("agent.thread.list", {"includeArchived": True}).get("threads", [])
+            check(
+                late_sweep.get("tasksDeleted", 0) == 0
+                and any(item.get("id") == ttl_thread_id and item.get("archivedAt") is not None for item in archived_after),
+                "archived thread and skeleton survive expiry sweeps",
+            )
+            archived_delete_blocked = False
+            try:
+                core.rpc("agent.thread.delete", {"id": ttl_thread_id})
+            except Exception:
+                archived_delete_blocked = True
+            check(archived_delete_blocked, "deleting an archived thread requires force")
+            core.rpc("agent.thread.unarchive", {"id": ttl_thread_id})
+            unarchived_detail = core.rpc("agent.thread.get", {"id": ttl_thread_id})
+            check(
+                unarchived_detail.get("thread", {}).get("archivedAt") is None
+                and unarchived_detail.get("tasks") and unarchived_detail["tasks"][0].get("archivedAt") is None
+                and unarchived_detail["tasks"][0].get("payloadState") == "skeleton",
+                "unarchive restores TTL management without resurrecting deleted payload",
+            )
+            core.rpc("agent.thread.delete", {"id": ttl_thread_id})
+            threads_after_delete = core.rpc("agent.thread.list", {"includeArchived": True}).get("threads", [])
+            check(
+                all(item.get("id") != ttl_thread_id for item in threads_after_delete),
+                "thread delete removes unarchived skeleton thread",
+            )
+            core.rpc(
+                "agent.retention.set",
+                {
+                    "subagentPayloadMs": base_retention["subagentPayloadMs"],
+                    "mainPayloadMs": base_retention["mainPayloadMs"],
+                    "skeletonMs": base_retention["skeletonMs"],
+                    "graceMs": base_retention["graceMs"],
+                },
+            )
+            restored_retention = core.rpc("agent.retention.get", {})["retention"]
+            check(
+                restored_retention.get("mainPayloadMs") == base_retention["mainPayloadMs"]
+                and restored_retention.get("skeletonMs") == base_retention["skeletonMs"],
+                "retention.set restores configured TTL defaults",
+            )
+
+            # Low-spec profile + bounded streaming: transcript keeps the full
+            # text on disk while task snapshots/index hold only the bounded tail;
+            # the per-task memory watchdog terminates runaway child processes.
+            base_profile = core.rpc("system.resources", {})["profile"]
+            low_retention = core.rpc("agent.retention.set", {"profileOverride": "low"})["retention"]
+            low_resources = core.rpc("system.resources", {})
+            check(
+                low_retention.get("profileOverride") == "low"
+                and low_retention.get("effectiveMaxConcurrentAgents") == 2
+                and low_resources.get("profile", {}).get("tier") == "low"
+                and low_resources.get("profile", {}).get("maxConcurrentAgents") == 2
+                and low_resources.get("profile", {}).get("outputTailBytes") == 128 * 1024
+                and low_resources.get("profile", {}).get("reduceEffects") is True,
+                "low profile caps concurrency and stream tails for 8GB/low-VRAM machines",
+            )
+            flood_cfg = core.rpc("config.get")["config"]
+            flood_log = work / "mock-flood.log"
+            flood_cfg["agentExtensions"].append(
+                mock_extension("mock-flood", "mockflood", flood_log, "flood")
+            )
+            core.rpc("config.save", {"config": flood_cfg})
+            flood_task = core.rpc(
+                "agent.task.start",
+                {"alias": "mockflood", "prompt": "Flood output for bounded memory test.", "repoPath": str(repo), "autonomy": "collaborate"},
+            )["task"]
+            flood_id = flood_task["id"]
+            for _ in range(200):
+                flood_task = core.rpc("agent.task.get", {"id": flood_id})["task"]
+                if flood_task.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            flood_output = flood_task.get("outputText") or ""
+            flood_transcript_head = core.rpc(
+                "agent.task.transcript", {"taskId": flood_id, "kind": "output", "offset": 0, "limit": 4096}
+            )
+            flood_size = flood_transcript_head.get("size", 0)
+            flood_transcript_tail = core.rpc(
+                "agent.task.transcript",
+                {"taskId": flood_id, "kind": "output", "offset": max(0, flood_size - 4096), "limit": 4096},
+            )
+            flood_record = next(
+                (
+                    item
+                    for item in core.rpc("agent.task.records", {"threadId": flood_id}).get("tasks", [])
+                    if item.get("id") == flood_id
+                ),
+                None,
+            )
+            core_status_after_flood = core.rpc("agent.index.status", {})
+            check(
+                flood_task.get("status") == "completed"
+                and len(flood_output) <= 128 * 1024
+                and "FLOOD_END_MARKER" in flood_output
+                and flood_transcript_head.get("available") is True
+                and flood_size > 1024 * 1024
+                and flood_transcript_head.get("truncated") is True
+                and "FLOOD_END_MARKER" in flood_transcript_tail.get("content", "")
+                and flood_record is not None
+                and flood_record.get("payloadState") == "full"
+                and bool(flood_record.get("outputRef"))
+                and len(flood_record.get("summary", "")) <= 1600
+                and core_status_after_flood.get("process", {}).get("workingSetMb", 9999) < 1024,
+                f"flooded ACP output is streamed to transcript while memory/snapshots stay bounded (tail={len(flood_output)}, size={flood_size}, rss={core_status_after_flood.get('process', {}).get('workingSetMb')})",
+            )
+            flood_grep = core.rpc("agent.grep.search", {"query": "FLOOD_END_MARKER", "sourceType": "task"})
+            check(
+                any(hit.get("sourceId") == flood_id for hit in flood_grep.get("hits", [])),
+                "bounded task tail is indexed into global grep",
+            )
+
+            core.rpc("agent.retention.set", {"taskMemoryLimitMb": 1})
+            limit_task = core.rpc(
+                "agent.task.start",
+                {"alias": "mock", "prompt": "Memory watchdog test.", "repoPath": str(repo), "autonomy": "collaborate"},
+            )["task"]
+            limit_id = limit_task["id"]
+            limit_final = limit_task
+            for _ in range(80):
+                limit_final = core.rpc("agent.task.get", {"id": limit_id})["task"]
+                if limit_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            limit_error = (limit_final.get("error") or "").lower()
+            check(
+                limit_final.get("status") == "failed"
+                and "mb" in limit_error
+                and ("内存" in (limit_final.get("error") or "") or "memory" in limit_error),
+                "task memory watchdog terminates ACP process over the configured limit",
+            )
+            core.rpc("agent.retention.set", {"taskMemoryLimitMb": 0, "profileOverride": ""})
+            restored_profile = core.rpc("system.resources", {})["profile"]
+            check(
+                restored_profile.get("tier") == base_profile.get("tier")
+                and restored_profile.get("outputTailBytes") == base_profile.get("outputTailBytes"),
+                "clearing profileOverride restores detected hardware profile",
+            )
+
             # MCP bridge policy: allowed worker list, per-worker config and
             # autonomy flow through the loopback bridge, and disallowed
             # workers are rejected server-side.
@@ -2197,6 +2791,13 @@ def main() -> int:
                     "agent_task_get",
                     "agent_permission",
                     "agent_cancel",
+                    "agent_threads",
+                    "agent_timeline",
+                    "agent_task_transcript",
+                    "agent_grep_search",
+                    "agent_global_state",
+                    "agent_assets",
+                    "agent_asset_index",
                 }
                 check(
                     expected_ext_tools <= ext_tools,
@@ -2217,6 +2818,8 @@ def main() -> int:
                         "gitmgr://repo/history",
                         "gitmgr://repo/branches",
                         "gitmgr://terminal/evidence/ev-sync-1",
+                        "gitmgr://state/global",
+                        "gitmgr://agent/threads",
                     }
                     <= ext_resource_uris,
                     f"external MCP resources/list exposes repo, terminal and evidence resources ({sorted(ext_resource_uris)})",
@@ -2379,6 +2982,29 @@ def main() -> int:
                     f"external MCP agent_dispatch runs local ACP task and waits ({dispatch_payload})",
                 )
                 dispatched_id = dispatch_payload.get("taskId") or ""
+                proxied_record = next(
+                    (
+                        item
+                        for item in core.rpc("agent.task.records", {"includeArchived": True}).get("tasks", [])
+                        if item.get("id") == dispatched_id
+                    ),
+                    None,
+                )
+                desktop_host_id = core.rpc("agent.index.status", {}).get("hostId")
+                hosts_now = core.rpc("agent.hosts.list", {}).get("hosts", [])
+                desktop_task = None
+                try:
+                    desktop_task = core.rpc("agent.task.get", {"id": dispatched_id}).get("task")
+                except Exception:
+                    desktop_task = None
+                check(
+                    proxied_record is not None
+                    and proxied_record.get("ownerHostId") == desktop_host_id
+                    and desktop_task is not None
+                    and desktop_task.get("id") == dispatched_id
+                    and any(host.get("kind") == "mcp" for host in hosts_now),
+                    "external MCP dispatch proxies task ownership to running desktop host",
+                )
                 task_get_err, task_get_text = ext_tool("agent_task_get", {"taskId": dispatched_id})
                 task_get_payload = json.loads(task_get_text) if not task_get_err else {}
                 check(
@@ -2395,6 +3021,100 @@ def main() -> int:
                     and wait_payload.get("status") == "completed"
                     and wait_payload.get("timedOut") is False,
                     "external MCP agent_wait resolves completed task immediately",
+                )
+
+                threads_err, threads_text = ext_tool("agent_threads", {"includeArchived": True, "limit": 20})
+                threads_payload = json.loads(threads_text) if not threads_err else {}
+                mcp_thread = next(
+                    (
+                        thread
+                        for thread in threads_payload.get("threads", [])
+                        if any(
+                            task.get("id") == dispatched_id
+                            for task in core.rpc("agent.task.records", {"threadId": thread.get("id")}).get("tasks", [])
+                        )
+                    ),
+                    None,
+                )
+                check(
+                    not threads_err
+                    and mcp_thread is not None
+                    and mcp_thread.get("taskCount", 0) >= 1,
+                    "external MCP agent_threads lists indexed threads from the shared SQLite index",
+                )
+                timeline_err, timeline_text = ext_tool(
+                    "agent_timeline", {"threadId": mcp_thread.get("id", "")} if mcp_thread else {}
+                )
+                timeline_payload = json.loads(timeline_text) if not timeline_err else {}
+                check(
+                    not timeline_err
+                    and any(node.get("taskId") == dispatched_id and node.get("kind") == "task_end" for node in timeline_payload.get("nodes", [])),
+                    "external MCP agent_timeline returns indexed task nodes",
+                )
+                transcript_err, transcript_text = ext_tool(
+                    "agent_task_transcript", {"taskId": dispatched_id, "kind": "output"}
+                )
+                transcript_payload = json.loads(transcript_text) if not transcript_err else {}
+                check(
+                    not transcript_err
+                    and transcript_payload.get("available") is True
+                    and "first part" in transcript_payload.get("content", ""),
+                    "external MCP agent_task_transcript reads task transcript",
+                )
+                grep_err, grep_text = ext_tool("agent_grep_search", {"query": "first part", "sourceType": "task"})
+                grep_payload = json.loads(grep_text) if not grep_err else {}
+                check(
+                    not grep_err
+                    and any(hit.get("sourceId") == dispatched_id for hit in grep_payload.get("hits", [])),
+                    "external MCP agent_grep_search searches the shared grep cache",
+                )
+                global_err, global_text = ext_tool("agent_global_state", {})
+                global_payload = json.loads(global_text) if not global_err else {}
+                check(
+                    not global_err
+                    and Path(global_payload.get("path", "")).exists()
+                    and global_payload.get("state", {}).get("index", {}).get("dbPath")
+                    == str(core.config.parent / "gitmanager.db"),
+                    "external MCP agent_global_state returns shared state view",
+                )
+                assets_err, assets_text = ext_tool("agent_assets", {"kind": "image", "limit": 20})
+                assets_payload = json.loads(assets_text) if not assets_err else {}
+                check(
+                    not assets_err
+                    and any(item.get("id") == persist_asset.get("id") for item in assets_payload.get("assets", [])),
+                    "external MCP agent_assets lists indexed source assets",
+                )
+                asset_index_err, asset_index_text = ext_tool(
+                    "agent_asset_index",
+                    {"path": str(sample_asset), "ownerType": "mcp-test", "ownerId": "mcp-owner"},
+                )
+                asset_index_payload = json.loads(asset_index_text) if not asset_index_err else {}
+                check(
+                    not asset_index_err
+                    and asset_index_payload.get("ok") is True
+                    and (asset_index_payload.get("asset") or {}).get("kind") == "image"
+                    and sample_asset.exists(),
+                    "external MCP agent_asset_index indexes a source path without moving data",
+                )
+                read_global = ext_request("resources/read", {"uri": "gitmgr://state/global"})
+                global_contents = (read_global.get("result") or {}).get("contents") or []
+                global_resource = (
+                    json.loads(global_contents[0].get("text", "{}")) if global_contents else {}
+                )
+                check(
+                    bool(global_contents)
+                    and global_resource.get("state", {}).get("schemaVersion") == 1,
+                    "external MCP state/global resource returns shared global state",
+                )
+                read_threads_res = ext_request("resources/read", {"uri": "gitmgr://agent/threads"})
+                threads_contents = (read_threads_res.get("result") or {}).get("contents") or []
+                threads_res_payload = (
+                    json.loads(threads_contents[0].get("text", "{}")) if threads_contents else {}
+                )
+                check(
+                    bool(threads_contents)
+                    and threads_res_payload.get("count", 0) >= 1,
+                    "external MCP agent/threads resource returns indexed threads",
                 )
                 bad_tool = ext_request("tools/call", {"name": "nope_tool", "arguments": {}})
                 check(
@@ -2423,6 +3143,114 @@ def main() -> int:
                 except subprocess.TimeoutExpired:
                     external_mcp.kill()
 
+            # Standalone MCP server fallback: without a running desktop host,
+            # --mcp-server must execute the task locally through its own
+            # AgentTaskManager and persist the index into the isolated data dir.
+            standalone_work = work / "standalone-mcp"
+            standalone_config = standalone_work / "config" / "config.json"
+            standalone_config.parent.mkdir(parents=True, exist_ok=True)
+            standalone_config.write_text(
+                json.dumps(core.rpc("config.get")["config"], ensure_ascii=False),
+                encoding="utf-8",
+            )
+            standalone_mcp = subprocess.Popen(
+                [
+                    str(args.core),
+                    "--mcp-server",
+                    "--config",
+                    str(standalone_config),
+                    "--repo",
+                    str(repo),
+                ],
+                cwd=str(Path(args.core).parent),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+            )
+            standalone_id = 0
+
+            def standalone_request(method: str, params: dict | None = None) -> dict:
+                nonlocal standalone_id
+                standalone_id += 1
+                standalone_mcp.stdin.write(
+                    json.dumps(
+                        {"jsonrpc": "2.0", "id": standalone_id, "method": method, "params": params or {}}
+                    )
+                    + "\n"
+                )
+                standalone_mcp.stdin.flush()
+                line = standalone_mcp.stdout.readline()
+                if not line:
+                    raise RuntimeError("standalone MCP server closed unexpectedly")
+                return json.loads(line)
+
+            try:
+                standalone_init = standalone_request(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "standalone-test", "version": "1"},
+                    },
+                )
+                standalone_mcp.stdin.write(
+                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+                )
+                standalone_mcp.stdin.flush()
+                standalone_resp = standalone_request(
+                    "tools/call",
+                    {
+                        "name": "agent_dispatch",
+                        "arguments": {
+                            "alias": "mock",
+                            "prompt": "Standalone fallback task.",
+                            "wait": True,
+                            "timeoutMs": 30000,
+                        },
+                    },
+                )
+                standalone_result = (standalone_resp.get("result") or {})
+                standalone_content = (standalone_result.get("content") or [{}])[0]
+                standalone_payload = (
+                    json.loads(standalone_content.get("text", "{}"))
+                    if not standalone_result.get("isError")
+                    else {}
+                )
+                standalone_state_resp = standalone_request(
+                    "tools/call", {"name": "agent_global_state", "arguments": {}}
+                )
+                standalone_state_result = (standalone_state_resp.get("result") or {})
+                standalone_state_content = (standalone_state_result.get("content") or [{}])[0]
+                standalone_state = (
+                    json.loads(standalone_state_content.get("text", "{}"))
+                    if not standalone_state_result.get("isError")
+                    else {}
+                )
+            finally:
+                try:
+                    standalone_mcp.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    standalone_mcp.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    standalone_mcp.kill()
+            standalone_db = standalone_config.parent / "gitmanager.db"
+            check(
+                (standalone_init.get("result") or {}).get("serverInfo", {}).get("name")
+                == "gitmanager-core"
+                and standalone_payload.get("status") == "completed"
+                and "first part"
+                in ((standalone_payload.get("task") or {}).get("outputText") or "")
+                and standalone_state.get("state", {}).get("index", {}).get("dbPath")
+                == str(standalone_db)
+                and standalone_db.exists(),
+                "standalone MCP server executes task locally when no desktop host is running",
+            )
+
             audit_log = core.config.parent / "logs" / "agent-audit.log"
             audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""
             check(
@@ -2434,6 +3262,28 @@ def main() -> int:
                 persisted_tasks.exists()
                 and started["id"] in persisted_tasks.read_text(encoding="utf-8"),
                 "agent task history is persisted beside the config",
+            )
+
+            # Unified task read fallback: with the local manager cleared (e.g.
+            # after restart), agent.task.get/list still return indexed history
+            # and readable output loaded from SQLite/content files.
+            core.rpc("agent.task.clear", {"repoPath": str(repo)})
+            indexed_task_get = core.rpc("agent.task.get", {"id": started["id"]})["task"]
+            indexed_task_list = core.rpc("agent.task.list", {})
+            listed_task = next(
+                (item for item in indexed_task_list.get("tasks", []) if item.get("id") == started["id"]),
+                None,
+            )
+            check(
+                indexed_task_get.get("indexed") is True
+                and indexed_task_get.get("payloadState") == "full"
+                and indexed_task_get.get("transcriptAvailable") is True
+                and "Completed the remaining work." in indexed_task_get.get("outputText", "")
+                and listed_task is not None
+                and listed_task.get("indexed") is True
+                and "Completed the remaining work." in listed_task.get("outputText", "")
+                and indexed_task_list.get("indexedTotal", 0) >= 2,
+                "agent.task.get/list merge indexed history and load readable output after local manager clear",
             )
 
             # Verify app/quit completes promptly while /repo/events stream is still open.

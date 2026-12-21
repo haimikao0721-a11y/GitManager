@@ -170,6 +170,78 @@ export function loadReviewSessions(): ReviewSession[] {
   }
 }
 
+let pendingReviewArtifactSync: ReviewSession[] | null = null
+let reviewArtifactSyncTimer: number | null = null
+
+function buildReviewArtifacts(sessions: ReviewSession[]) {
+  return sessions.slice(0, MAX_REVIEW_SESSIONS).map((session) => {
+    const kind = session.kind === 'redteam' ? 'redteam' : 'review'
+    const agents = session.agents ?? []
+    const aliases = agents.map((agent) => agent.alias).filter(Boolean)
+    const gate = kind === 'redteam' ? String(session.redTeam?.gate ?? '') : ''
+    const tags: Array<{ namespace: string; value: string }> = [
+      { namespace: 'kind', value: kind },
+      { namespace: 'repo', value: session.repoPath },
+      { namespace: 'status', value: session.status }
+    ]
+    for (const alias of aliases.slice(0, 8)) {
+      tags.push({ namespace: 'alias', value: alias })
+    }
+    if (gate) tags.push({ namespace: 'verdict', value: gate })
+    if (kind === 'redteam' && session.redTeam) {
+      const attacks = session.redTeam.attacks ?? []
+      const responses = session.redTeam.responses ?? {}
+      const counts = { valid: 0, false_positive: 0, uncertain: 0 }
+      for (const attack of attacks) {
+        const verdict = responses[attack.id]?.verdict
+        if (verdict === 'valid' || verdict === 'false_positive' || verdict === 'uncertain') {
+          counts[verdict] += 1
+        }
+      }
+      tags.push({ namespace: 'verify', value: `valid:${counts.valid}` })
+      tags.push({ namespace: 'verify', value: `false_positive:${counts.false_positive}` })
+      tags.push({ namespace: 'verify', value: `uncertain:${counts.uncertain}` })
+    }
+    const summary =
+      kind === 'redteam'
+        ? `redteam ${session.scope} · agents=${aliases.join(',')} · gate=${gate || 'none'} · findings=${(session.findings ?? []).length} · files=${(session.changedFiles ?? []).length}`
+        : `review ${session.scope} · agents=${aliases.join(',')} · findings=${(session.findings ?? []).length} · files=${(session.changedFiles ?? []).length}`
+    return {
+      id: `${kind}:${session.id}`,
+      kind,
+      title: `${kind} · ${session.repoName} · ${session.scope}`,
+      summary,
+      status: session.status,
+      verdict: gate,
+      authorType: 'agent',
+      authorAlias: aliases[0] ?? '',
+      authorExtensionId: agents[0]?.extensionId ?? '',
+      repoPath: session.repoPath,
+      createdAt: session.createdAt || Date.now(),
+      tags
+    }
+  })
+}
+
+function scheduleReviewArtifactSync(sessions: ReviewSession[]): void {
+  try {
+    if (typeof window === 'undefined' || typeof window.api?.invoke !== 'function') return
+    pendingReviewArtifactSync = sessions.slice(0, MAX_REVIEW_SESSIONS)
+    if (reviewArtifactSyncTimer !== null) window.clearTimeout(reviewArtifactSyncTimer)
+    reviewArtifactSyncTimer = window.setTimeout(() => {
+      reviewArtifactSyncTimer = null
+      const latest = pendingReviewArtifactSync
+      pendingReviewArtifactSync = null
+      if (!latest) return
+      void window.api
+        .invoke('agent.artifact.sync', { artifacts: buildReviewArtifacts(latest) })
+        .catch(() => {})
+    }, 300)
+  } catch {
+    // Mirroring review history into the core index is best-effort.
+  }
+}
+
 export function persistReviewSessions(sessions: ReviewSession[]): void {
   try {
     window.localStorage.setItem(
@@ -179,4 +251,5 @@ export function persistReviewSessions(sessions: ReviewSession[]): void {
   } catch {
     // Ignore storage quota / restrictions.
   }
+  scheduleReviewArtifactSync(sessions)
 }

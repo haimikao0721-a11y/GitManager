@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Blocks,
   Bot,
+  Database,
   FolderGit2,
   Gauge,
   ListChecks,
@@ -27,6 +28,7 @@ import { cn, isImeComposing } from '@/lib/utils'
 import { ExtensionsPage } from '@/pages/ExtensionsPage'
 import { SchedulerPage, SchedulerTaskCard } from '@/pages/SchedulerPage'
 import { UsagePage } from '@/pages/UsagePage'
+import { IndexPanel } from '@/components/IndexPanel'
 
 function Workbench() {
   const { t, language } = useI18n()
@@ -122,6 +124,14 @@ function Workbench() {
     window.addEventListener('gitmanager:focus-agent-composer', focusComposer)
     return () => window.removeEventListener('gitmanager:focus-agent-composer', focusComposer)
   }, [])
+
+  useEffect(() => {
+    void refreshAgentTasks()
+    const timer = window.setInterval(() => {
+      void refreshAgentTasks()
+    }, 5000)
+    return () => window.clearInterval(timer)
+  }, [refreshAgentTasks])
 
   const filteredTasks = useMemo(() => {
     return agentTasks.filter((task) => {
@@ -437,7 +447,8 @@ export function AgentHubPage() {
     { id: 'workbench' as const, label: t('navWorkbench'), icon: Sparkles },
     { id: 'setup' as const, label: t('navSetup'), icon: Blocks },
     { id: 'advanced' as const, label: t('navAdvanced'), icon: Route },
-    { id: 'usage' as const, label: t('navUsage'), icon: Gauge }
+    { id: 'usage' as const, label: t('navUsage'), icon: Gauge },
+    { id: 'index' as const, label: t('navIndex'), icon: Database }
   ]
 
   return (
@@ -494,6 +505,7 @@ export function AgentHubPage() {
           {activeTab === 'setup' ? <ExtensionsPage embedded /> : null}
           {activeTab === 'advanced' ? <SchedulerPage embedded advancedOnly /> : null}
           {activeTab === 'usage' ? <UsagePage embedded /> : null}
+          {activeTab === 'index' ? <IndexPanel /> : null}
         </div>
       </Card>
     </div>

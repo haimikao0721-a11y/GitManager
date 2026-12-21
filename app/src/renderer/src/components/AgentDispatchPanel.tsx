@@ -34,7 +34,8 @@ function formatDuration(ms: number): string {
 }
 
 export function AgentDispatchPanel() {
-  const { t } = useI18n()
+  const { t, language } = useI18n()
+  const en = language === 'en'
   const config = useAppStore((state) => state.config)
   const repos = useAppStore((state) => state.repos)
   const selectedRepoPath = useAppStore((state) => state.selectedRepoPath)
@@ -473,6 +474,14 @@ export function AgentDispatchPanel() {
                                   {t('agentPermissionAutoTakeoverShort')}
                                 </Badge>
                               ) : null}
+                              {task.archivedAt ? (
+                                <Badge variant="warning">{en ? 'Archived' : '已归档'}</Badge>
+                              ) : null}
+                              {task.payloadState === 'skeleton' ? (
+                                <Badge variant="warning">
+                                  {en ? 'Skeleton · payload expired' : '骨架 · 载荷已过期'}
+                                </Badge>
+                              ) : null}
                               {task.autoContinues ? (
                                 <Badge variant="accent">
                                   {t('agentAutoContinueBadge', {
@@ -495,8 +504,15 @@ export function AgentDispatchPanel() {
                               ) : null}
                             </div>
                             <div className="mt-1 line-clamp-2 text-xs font-medium text-[var(--text-strong)]">
-                              {task.prompt}
+                              {task.prompt || task.summary || '—'}
                             </div>
+                            {task.payloadState === 'skeleton' ? (
+                              <div className="mt-0.5 text-[10px] text-[var(--warning)]">
+                                {en
+                                  ? 'Heavy payload expired; skeleton summary retained.'
+                                  : '重载荷已过期清理，仅保留骨架摘要。'}
+                              </div>
+                            ) : null}
                           </div>
 
                           {running ? (
@@ -579,6 +595,24 @@ export function AgentDispatchPanel() {
                         {task.outputText ? (
                           <div className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--input-bg)] p-2 text-[11.5px] leading-5 text-[var(--text)]">
                             {task.outputText}
+                            {task.outputTruncated ? (
+                              <div className="mt-1 text-[10px] text-[var(--faint)]">
+                                {en
+                                  ? '… tail preview only; load full transcript from Index & Archive or Usage.'
+                                  : '… 仅显示尾部预览，可在「索引与归档」或「用量」读取完整记录。'}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : task.summary ? (
+                          <div className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 p-2 text-[11px] leading-5 text-[var(--muted)]">
+                            {task.payloadState === 'skeleton'
+                              ? en
+                                ? 'Skeleton summary: '
+                                : '骨架摘要：'
+                              : en
+                                ? 'Result summary: '
+                                : '结果摘要：'}
+                            {task.summary}
                           </div>
                         ) : null}
 

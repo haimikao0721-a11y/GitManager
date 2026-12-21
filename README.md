@@ -64,6 +64,10 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 - 关闭终端标签或应用时通过 Job Object 结束进程树。
 - 命令块证物袋：任意已完成命令块可一键打包为 Markdown 证物（命令、退出码、耗时、分支、目录、Shell 与输出尾部），保存到附件目录并加入待发送附件；`/evidence` 可列表、附加或复制，失败命令的「发给 Agent 排错」会自动附带证物。
 - 终端宏：`/macro rec <名称>` 录制命令块序列（`/macro stop` 保存），`/macro save <名称> [步数]` 从最近命令块快速生成；`/macro run <序号|名称>` 逐条回放并等待上一条完成，失败即停（`--keep-going` 可忽略失败继续），支持 `list / copy / del / cancel`。
+- 本地 SQLite Agent 索引：`<dataDir>/gitmanager.db` 索引线程/任务/节点/上下文/产物/用量/证物/终端命令与来源标签，图片/视频等多媒体源数据只记录路径/哈希/MIME 不复制内容；输出流式写 transcript，内存只留尾部。子代理载荷默认 30 分钟、主代理 48 小时后清重内容并保留 Fusion 式骨架与关键节点，归档永久保护；全局 grep 热缓存强制 24 小时过期并带配额；`/compact` 上下文快照镜像入库，支持从节点 Fork 恢复；任务完成输出/证物/命令同步进入 24h grep。
+- 低配资源治理：自动检测内存/显存档位（8 GB 内存/低显存进入 `low`），限制全局并发（默认 2）、输出尾部与单任务内存阈值，启动前检查可用内存；低档位停用皮肤动画、背景视频循环与模糊效果。跨进程任务由桌面宿主代理执行，独立 MCP 模式可本地兜底。
+- 全类别产物索引：评审、红蓝对抗、赛马历史自动镜像为 `artifacts` 并打上模型/别名/门禁/验证标签；证物 Markdown 与终端命令块同步入库；前端 Git 基线/改动快照同步为检查点，支持校验与恢复至新 worktree。
+- 管理与报表界面：Agent Hub「索引与归档」页签可视化管理会话/产物/源数据归档、节点时间线与 Fork、检查点校验/恢复及过期清理，并可列出任务记录读取输出/提示词/思考正文；任务列表融合 SQLite 历史，重启/管理器清空后仍可读取；用量页统一展示 SQLite 日聚合与明细（7 天/30 天/1 年、按 Agent/模型/日、上下文/成本）并支持查看近期任务正文；跨宿主任务事件通过 `task_events` 实时镜像。
 
 ### 外部 MCP 服务
 
@@ -195,6 +199,7 @@ release/              发布 ZIP（不提交 Git）
 
 - [架构说明](docs/ARCHITECTURE.md)
 - [本地协议](docs/PROTOCOL.md)
+- [Agent 索引与调度架构](docs/AGENT_INDEX_ARCHITECTURE.md)
 - [MCP 服务（gitcore --mcp-server）](docs/MCP_SERVER.md)
 - [更新记录（中文）](CHANGELOG.md)
 - [Changelog (English)](CHANGELOG.en.md)

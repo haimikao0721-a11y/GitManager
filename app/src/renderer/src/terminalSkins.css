@@ -557,3 +557,15 @@
   bottom: 4px;
   width: 38px;
 }
+
+/* Low-spec / low-VRAM mode: keep static skin layers but stop motion effects. */
+html[data-reduce-effects="1"] .term-skin-layer *,
+html[data-reduce-effects="1"] .term-skin-layer *::before,
+html[data-reduce-effects="1"] .term-skin-layer *::after {
+  animation: none !important;
+  transition: none !important;
+}
+html[data-reduce-effects="1"] [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

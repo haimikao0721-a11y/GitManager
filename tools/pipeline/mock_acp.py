@@ -219,6 +219,13 @@ def main() -> int:
                     )
                     time.sleep(0.08)
                 reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "flood":
+                # Stream a bounded-memory stress payload (~1.1 MB in ~1 KB chunks).
+                chunk = "FLOOD_CHUNK_" + ("x" * 1000) + "\n"
+                for _ in range(1100):
+                    notify(chunk)
+                notify("FLOOD_END_MARKER\n")
+                reply(request_id, {"stopReason": "end_turn"})
             elif prompt_count == 1:
                 notify("I finished the first part. Should I continue?\n")
                 reply(request_id, {"stopReason": "end_turn"})

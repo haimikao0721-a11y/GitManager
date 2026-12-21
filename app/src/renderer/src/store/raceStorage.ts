@@ -132,6 +132,60 @@ export function loadRaceSessions(): RaceSession[] {
   }
 }
 
+let pendingRaceArtifactSync: RaceSession[] | null = null
+let raceArtifactSyncTimer: number | null = null
+
+function buildRaceArtifacts(sessions: RaceSession[]) {
+  return sessions.slice(0, MAX_RACE_SESSIONS).map((session) => {
+    const racers = session.racers ?? []
+    const tags: Array<{ namespace: string; value: string }> = [
+      { namespace: 'kind', value: 'race' },
+      { namespace: 'repo', value: session.repoPath },
+      { namespace: 'status', value: session.status }
+    ]
+    for (const racer of racers.slice(0, 8)) {
+      tags.push({ namespace: 'alias', value: racer.alias })
+      tags.push({ namespace: 'racer', value: `${racer.alias}:${racer.status}` })
+    }
+    if (session.winnerAlias) tags.push({ namespace: 'verdict', value: `winner:${session.winnerAlias}` })
+    const winner = session.winnerAlias || 'none'
+    const summary = `race · racers=${racers.map((racer) => racer.alias).join(',')} · winner=${winner} · base=${session.baseBranch}`
+    return {
+      id: `race:${session.id}`,
+      kind: 'race',
+      title: `race · ${session.repoName} · ${session.task}`,
+      summary,
+      status: session.status,
+      verdict: session.winnerAlias ? `winner:${session.winnerAlias}` : '',
+      authorType: 'agent',
+      authorAlias: session.winnerAlias || racers[0]?.alias || '',
+      authorExtensionId: racers[0]?.extensionId || '',
+      repoPath: session.repoPath,
+      createdAt: session.createdAt || Date.now(),
+      tags
+    }
+  })
+}
+
+function scheduleRaceArtifactSync(sessions: RaceSession[]): void {
+  try {
+    if (typeof window === 'undefined' || typeof window.api?.invoke !== 'function') return
+    pendingRaceArtifactSync = sessions.slice(0, MAX_RACE_SESSIONS)
+    if (raceArtifactSyncTimer !== null) window.clearTimeout(raceArtifactSyncTimer)
+    raceArtifactSyncTimer = window.setTimeout(() => {
+      raceArtifactSyncTimer = null
+      const latest = pendingRaceArtifactSync
+      pendingRaceArtifactSync = null
+      if (!latest) return
+      void window.api
+        .invoke('agent.artifact.sync', { artifacts: buildRaceArtifacts(latest) })
+        .catch(() => {})
+    }, 300)
+  } catch {
+    // Mirroring race history into the core index is best-effort.
+  }
+}
+
 export function persistRaceSessions(sessions: RaceSession[]): void {
   try {
     window.localStorage.setItem(
@@ -141,4 +195,5 @@ export function persistRaceSessions(sessions: RaceSession[]): void {
   } catch {
     // Ignore storage quota / restrictions; the live session still works in memory.
   }
+  scheduleRaceArtifactSync(sessions)
 }

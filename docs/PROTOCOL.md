@@ -244,6 +244,47 @@ Shell 只接受 `auto / pwsh / powershell / cmd`；每个仓库由前端限制�
 
 两个方法均由前端即发即忘调用，失败不影响终端功能；`localStorage` 仍是前端权威数据源。读取方为 `gitcore --mcp-server`（详见 [MCP_SERVER.md](./MCP_SERVER.md)）。
 
+上述同步现在同时写入 SQLite 索引（`artifacts` 的 `terminal_command` / `evidence_pack`、标签、证物 Markdown 内容文件与 24h grep 缓存），供 `agent.artifact.list`、`agent.grep.search` 与 MCP 新工具使用。
+
+## Agent 索引、保留策略与全局 grep
+
+SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附件留在文件系统，由 `content_index` / `content_links` 索引并在过期后按引用清理。完整设计见 [AGENT_INDEX_ARCHITECTURE.md](./AGENT_INDEX_ARCHITECTURE.md)，全部方法签名见 [RPC_REFERENCE.generated.md](./RPC_REFERENCE.generated.md)。
+
+| 方法 | 参数 | 说明 |
+| --- | --- | --- |
+| `system.resources` | – | 当前硬件档位（`low` / `balanced` / `high`）、内存/显存检测、并发/尾部缓冲预算与索引状态 |
+| `agent.index.status` | – | 索引就绪状态、库路径、宿主、计数、内存与占用配置 |
+| `agent.retention.get` / `set` | `set`: `{subagentPayloadMs?, mainPayloadMs?, skeletonMs?, graceMs?, grepMaxDocBytes?, grepQuotaBytes?, maxConcurrentAgents?, admissionMinFreeMb?, taskMemoryLimitMb?, profileOverride?}` | 读取/调整保留策略；grep TTL 固定 24h 不可改 |
+| `agent.index.sweep` | `{now?, includeGrep?}` | 执行过期清理：载荷 TTL → 骨架、过期骨架/产物/上下文删除、内容文件 GC、24h grep 清理；`now` 用于测试虚拟时钟 |
+| `agent.context.sync` | `{snapshots:[{threadId, pinned?, digest?, coveredIds?, turns?, tokenEstimate?, createdAt?}]}` | 同步前端线程上下文快照（`agentContext.ts` 自动镜像）；支持跨 Bot 交接 |
+| `agent.context.get` | `{threadId}` | 读取线程上下文快照（含 pinned/digest 正文与覆盖节点） |
+| `agent.compaction.record` | `{threadId, fromNodeId?, toNodeId?, foldedNodeIds?, digest?, tokensBefore?, tokensAfter?}` | 单独记录上下文压缩事件与摘要 |
+| `agent.checkpoint.sync` | `{taskId, threadId?, repoPath?, baseHeadOid?, baseBranch?, baseDirtyPaths?, baseFileSnapshots?, afterHeadOid?, headMoved?, changedFiles?, capturedAt?, completedAt?}` | 前端 Git 基线/改动快照入库为检查点（写入 `storage/checkpoints/<task>.json` 并链接节点；节点恢复可携带检查点元数据） |
+| `agent.checkpoint.validate` | `{checkpointId}` | 校验仓储是否存在、基线提交是否可用、快照文件/路径是否安全，返回逐项 checks 与 `valid` |
+| `agent.checkpoint.restore` | `{checkpointId, branch?, targetPath?, accountId?, applySnapshots?}` | 基于检查点基线提交新建分支/worktree，并回写基线脏文件快照（`baseFileSnapshots`），不改动原工作区 |
+| `agent.usage.report` | `{days?, fromMs?}` | 统一用量报表：以 `usage_daily` 长期日聚合为主、`usage_records` 补充近期明细/上下文峰值，返回 `totals`、`byAgent`、`byModel`、`daily`、`recent`（含 `payloadState`/`transcriptAvailable`）以及 `activeTasks`/`indexedTasks`；原始记录过期后计数仍保留 |
+| `agent.events.poll` | `{afterSeq?, limit?, includeSelf?}` | 轮询跨进程任务事件表（默认只返回其它宿主事件，用于跨宿主实时镜像与诊断） |
+| `agent.thread.list` / `get` / `timeline` | `list`: `{repoPath?, includeArchived?, limit?}`；`get`/`timeline`: `{id, limit?}` | 线程列表、详情与节点时间线（节点/任务/产物/检查点/上下文/压缩） |
+| `agent.thread.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 线程归档/取消归档/删除；归档级联保护子树；删除归档需 `force=true` |
+| `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录列表 |
+| `agent.task.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 单任务归档/取消归档/删除 |
+| `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并实时任务管理器与 SQLite 索引历史的统一列表（`indexed` 任务自动加载输出/思考尾部与提示词，骨架任务带 `payloadState`/`summary`/`archivedAt`）；返回 `tasks` 与 `indexedTotal` |
+| `agent.task.get` | `{id}` | 优先实时任务快照，管理器清空/重启后回退 SQLite 索引读取历史任务与可读正文 |
+| `agent.task.transcript` | `{taskId, kind?, offset?, limit?}` | 窗口读取流式 transcript（`output` / `prompt` / `thought`） |
+| `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录原始列表（含 `payloadState`、`summary`、`outputRef` 等） |
+| `agent.node.list` / `restore` | `restore`: `{nodeId}` | 节点列表；从节点 Fork 新线程与 `restore` 节点并克隆上下文/检查点引用 |
+| `agent.artifact.list` / `sync` / `archive` / `unarchive` / `delete` | `list`: `{kind?, threadId?, taskId?, includeArchived?, limit?}`；`sync`: `{artifacts:[{id, kind, title, summary, status, verdict, authorAlias?, authorExtensionId?, authorModel?, repoPath?, tags?:[{namespace,value}]}]}` | 产物（评审/红蓝对抗/赛马/证物/终端命令等）列表、前端历史镜像与生命周期管理；来源模型、验证结果写入标签 |
+| `agent.record.archive` / `delete` | `{entityType, id, archived? / force?}` | 通用实体归档/删除（`thread` / `task` / `node` / `artifact` / `context_snapshot` / `checkpoint` / `compaction_record`） |
+| `agent.grep.index` | `{sourceType?, sourceId?, title?, text, mime?}` | 写入全局 grep 热缓存（单文档上限与总配额，强制 24h 过期） |
+| `agent.grep.search` | `{query, mode?: "literal"\|"regex"\|"fts", sourceType?, limit?}` | 搜索 grep 缓存；literal 为大小写不敏感字面匹配，regex 为行级正则，fts 为关键词召回 |
+| `agent.grep.stats` | – | grep 缓存数量、字节数、配额、TTL 与过期数量 |
+| `agent.globalState.get` | – | 生成并返回 `data/state/global-state.json` 共享全局状态 |
+| `agent.asset.index` | `{path, ownerType?, ownerId?, kind?, authorAlias?, authorModel?}` | 索引媒体/文档等源数据文件：只记录位置、大小、哈希、MIME 等元数据，不复制内容、不删除源文件；`/app/attachment` 上传的附件会自动索引 |
+| `agent.asset.list` | `{kind?, ownerType?, ownerId?, includeArchived?, limit?}` | 列出源数据索引（`image` / `video` / `audio` / `document` / `file`） |
+| `agent.hosts.list` / `agent.host.status` | – | 活跃宿主/代理通道与完整索引状态 |
+
+保留策略默认值：子代理载荷 30 分钟、主代理载荷 48 小时、骨架 30 天、宽限期 10 分钟、grep 强制 24 小时；并发与尾部缓冲按硬件档位自动选择（≤8 GB 内存默认 `low`：并发 2、输出尾部 128 KB、思考尾部 32 KB、内存步骤 200、单任务内存阈值 2 GB、SQLite 缓存 8 MB）。`low` 档/低显存会自动通知前端停用皮肤动画、背景视频循环、模糊等高成本效果。
+
 ## 应用辅助接口
 
 | 接口 | 说明 |

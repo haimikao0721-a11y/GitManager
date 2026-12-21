@@ -1077,6 +1077,7 @@ export const en: Messages = {
   navWorkbench: 'Workbench',
   navSetup: 'Setup',
   navAdvanced: 'Advanced',
+  navIndex: 'Index & Archive',
   navUsage: 'Usage & Quota',
   agentHubTitle: 'Agent Workbench',
   agentHubDesc:
