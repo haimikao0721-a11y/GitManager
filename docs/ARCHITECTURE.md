@@ -39,10 +39,10 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/platform.hpp/cpp` | Windows 凭据、Git/系统代理、SSH、GitHub API |
 | `core/src/terminal.hpp/cpp` | ConPTY 会话、Shell 白名单、输入输出队列、Job Object 进程树清理 |
 | `core/src/main.cpp` | RPC 分发、stdio 模式、HTTP 服务、终端接口、浏览器拉起、单实例与心跳退出 |
-| `core/src/acp.hpp/cpp` | ACP stdio 子进程、authenticate 握手、后台任务调度与权限回调 |
+| `core/src/acp.hpp` + `acp_probe.cpp` / `acp_task_manager.cpp` / `acp_internal.hpp` | ACP stdio 子进程与握手/附件/权限辅助（`acp_internal.hpp`）、探测/认证（`acp_probe.cpp`）、后台任务调度/持久化/恢复（`acp_task_manager.cpp`） |
 | `core/src/mcp_bridge.hpp/cpp` | 命名管道 MCP 桥，供「大脑」ACP 再调度其它 ACP |
 | `core/src/mcp_server.hpp/cpp` | `--mcp-server` 标准 MCP over stdio 服务：对外暴露仓库读取、终端同步数据、SQLite 索引与 ACP 编排 |
-| `core/src/agent_index.hpp/cpp` | SQLite 索引与生命周期：线程/任务/节点/上下文/产物/用量/保留策略/24h grep/全局状态/资源档位与跨进程槽位 |
+| `core/src/agent_index.hpp` + `agent_index*.cpp` / `agent_index_internal.hpp` | SQLite 索引与生命周期（`agent_index.cpp`）、检查点 v2 快照/校验/恢复/对比/回滚（`agent_index_checkpoints.cpp`）、用量报表/CSV（`agent_index_usage.cpp`）、线程/任务/事件/节点/正文（`agent_index_tasks.cpp`）、终端/证物/产物/源数据（`agent_index_artifacts.cpp`），共享内部 schema、Impl 与辅助函数在 `agent_index_internal.hpp` |
 | `core/src/host_ipc.hpp/cpp` | 桌面宿主命名管道 RPC 代理与 MCP 客户端转发（多进程任务归属路由） |
 | `core/third_party/sqlite/` | 静态编译的 SQLite amalgamation 3.49.1（WAL + FTS5，公有领域） |
 | `app/.../SchedulerPage.tsx` | 任务看板、方案串行编排、大脑调度、智能路由 |
@@ -52,7 +52,7 @@ Python 不参与运行时，仅用于构建组装、环境检查、配置迁移�
 | `core/src/httplib.h` | cpp-httplib 单头文件 HTTP 服务器 |
 | `app/src/renderer/src/App.tsx` | 根布局、`Ctrl+1~6` / `Ctrl+K` 快捷键、页面调度 |
 | `app/src/renderer/src/main.tsx` | 桌面化防护（屏蔽右键查看源码、DevTools 快捷键与元素拖拽） |
-| `app/src/renderer/src/components/` | `Sidebar`、`TitleBar`、`CommandPalette`、`HistoryView`、`Toasts`、`ui` |
+| `app/src/renderer/src/components/` | `Sidebar`、`TitleBar`、`CommandPalette`、`HistoryView`、`Toasts`、`ui`；`IndexPanel.tsx` 拆分为 `index/IndexOpsCard.tsx`、`index/IndexThreadsTimelineGrid.tsx`、`index/IndexTaskRecordsCard.tsx`、`index/IndexArtifactsAssetsCards.tsx` 与 `index/indexUtils.ts` |
 | `app/src/renderer/src/pages/` | `AccountsPage`、`ReposPage`、`WorkspacePage`、`TerminalPage`、`SettingsPage` |
 | `app/src/renderer/src/components/TerminalPane.tsx` | xterm.js 终端实例、输入/缩放/复制粘贴与主题同步 |
 | `app/src/renderer/src/store/app.ts` | Zustand 全局状态、主题同步与 RPC 调用 |
