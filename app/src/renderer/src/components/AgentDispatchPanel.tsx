@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   FolderGit2,
   Play,
+  Server,
   ShieldCheck,
   Square,
   X,
@@ -428,6 +429,19 @@ export function AgentDispatchPanel() {
                     task.status === 'starting' ||
                     task.status === 'running' ||
                     task.status === 'waiting_permission'
+                  const canControl =
+                    task.controlAvailable !== false &&
+                    !(task.crossHost && task.ownerHostOnline === false)
+                  const ownerKindLabel =
+                    task.ownerHostKind === 'mcp'
+                      ? en
+                        ? 'MCP host'
+                        : 'MCP 宿主'
+                      : task.ownerHostKind === 'desktop' || task.ownerHostKind === 'native-desktop'
+                        ? en
+                          ? 'Desktop host'
+                          : '桌面宿主'
+                        : task.ownerHostKind || (en ? 'Remote host' : '远程宿主')
                   return (
                     <div
                       key={task.id}
@@ -474,6 +488,21 @@ export function AgentDispatchPanel() {
                                   {t('agentPermissionAutoTakeoverShort')}
                                 </Badge>
                               ) : null}
+                              {task.crossHost ? (
+                                <Badge
+                                  variant={canControl ? 'accent' : 'warning'}
+                                  title={`${ownerKindLabel} · ${task.ownerHostId || ''}`}
+                                >
+                                  <Server className="mr-1 h-3 w-3" />
+                                  {canControl
+                                    ? en
+                                      ? `${ownerKindLabel} · live`
+                                      : `${ownerKindLabel} · 在线`
+                                    : en
+                                      ? `${ownerKindLabel} · offline`
+                                      : `${ownerKindLabel} · 离线`}
+                                </Badge>
+                              ) : null}
                               {task.archivedAt ? (
                                 <Badge variant="warning">{en ? 'Archived' : '已归档'}</Badge>
                               ) : null}
@@ -506,6 +535,13 @@ export function AgentDispatchPanel() {
                             <div className="mt-1 line-clamp-2 text-xs font-medium text-[var(--text-strong)]">
                               {task.prompt || task.summary || '—'}
                             </div>
+                            {task.crossHost && !canControl ? (
+                              <div className="mt-0.5 text-[10px] text-[var(--warning)]">
+                                {en
+                                  ? 'Owner host is offline: read-only indexed snapshot, task controls are unavailable.'
+                                  : '任务所属宿主离线：当前为只读索引快照，无法执行控制操作。'}
+                              </div>
+                            ) : null}
                             {task.payloadState === 'skeleton' ? (
                               <div className="mt-0.5 text-[10px] text-[var(--warning)]">
                                 {en
@@ -519,6 +555,7 @@ export function AgentDispatchPanel() {
                             <Button
                               size="sm"
                               variant="ghost"
+                              disabled={!canControl}
                               onClick={() => void cancelAgentTask(task.id)}
                             >
                               <Square className="h-3 w-3" />
@@ -566,6 +603,7 @@ export function AgentDispatchPanel() {
                                   key={opt.optionId}
                                   size="sm"
                                   variant={opt.kind.startsWith('allow') ? 'primary' : 'ghost'}
+                                  disabled={!canControl}
                                   onClick={() =>
                                     void respondAgentPermission(task.id, 'selected', opt.optionId)
                                   }
@@ -576,6 +614,7 @@ export function AgentDispatchPanel() {
                               <Button
                                 size="sm"
                                 variant="ghost"
+                                disabled={!canControl}
                                 onClick={() => void respondAgentPermission(task.id, 'cancelled')}
                               >
                                 {t('cancel')}
@@ -583,6 +622,7 @@ export function AgentDispatchPanel() {
                               <Button
                                 size="sm"
                                 variant="secondary"
+                                disabled={!canControl}
                                 title={t('agentPermissionAutoTakeover')}
                                 onClick={() => void respondAgentPermission(task.id, 'auto')}
                               >

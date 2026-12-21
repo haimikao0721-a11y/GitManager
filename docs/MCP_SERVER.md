@@ -92,8 +92,8 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 
 - 桌面宿主（`gitcore --serve` 或 `GitNative.exe`）运行时会启动本地命名管道代理并登记到 `hosts` 表（带随机 token）。
 - `gitcore --mcp-server` 派发新任务时优先通过该管道代理给桌面宿主执行，使任务与实时事件出现在桌面端；管道不可达时回退到 MCP 进程本地执行。
-- 已存在任务的控制（`agent_task_get` / `agent_wait` / `agent_permission` / `agent_cancel`）按任务 `owner_host_id` 路由到所属宿主；所属宿主失联会返回明确错误。
-- 没有桌面宿主时，MCP 进程独立执行任务并注册为 `kind=mcp` 宿主；全局并发槽位通过 SQLite `task_slots` 租约跨进程限制。
+- 已存在任务的控制（`agent_task_get` / `agent_wait` / `agent_permission` / `agent_cancel` / 桌面 RPC `agent.task.*`）统一按任务 `owner_host_id` 路由到所属宿主；所属宿主失联时控制调用返回明确错误，`agent.task.get` 回退索引快照。
+- 没有桌面宿主时，MCP 进程独立执行任务并注册为 `kind=mcp` 宿主，同时启动自己的命名管道；桌面端启动后可列出并控制这些 MCP 拥有的任务（权限应答、暂停、取消、回退），任务卡显示 `MCP 宿主 · 在线/离线` 徽标并在离线时禁用控制按钮。全局并发槽位通过 SQLite `task_slots` 租约跨进程限制。
 
 ### 全局 grep 与索引数据
 

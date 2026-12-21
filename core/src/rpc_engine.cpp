@@ -804,6 +804,138 @@ json MergeIndexedTaskFields(json task, const json& indexed) {
     return task;
 }
 
+bool IsTaskControlProxyMethod(const std::string& method) {
+    return method == "agent.task.get" || method == "agent.task.permission" ||
+           method == "agent.task.cancel" || method == "agent.task.pause" ||
+           method == "agent.task.rollback";
+}
+
+std::string TaskIdForControl(const std::string& method, const json& params) {
+    if (method == "agent.task.permission") return S(params, "taskId", S(params, "id"));
+    return S(params, "id", S(params, "taskId"));
+}
+
+void ApplyTaskOwnerFields(json& task, const std::string& ownerHostId, const std::string& ownerKind,
+                          bool ownerOnline, bool selfOwned, bool proxied, bool canControl) {
+    if (!task.is_object()) return;
+    task["ownerHostId"] = ownerHostId;
+    if (!ownerKind.empty()) task["ownerHostKind"] = ownerKind;
+    task["ownerHostOnline"] = ownerOnline;
+    task["selfOwned"] = selfOwned;
+    task["crossHost"] = !selfOwned && !ownerHostId.empty();
+    task["controlAvailable"] = canControl;
+    task["proxied"] = proxied;
+}
+
+bool BuildIndexedTaskFallback(const std::string& taskId, const std::string& ownerHostId,
+                              const std::string& ownerKind, bool ownerOnline, bool ownerOffline,
+                              bool proxied, json& resultOut) {
+    try {
+        if (!AgentIndex::Instance().Ready()) return false;
+        json indexed = AgentIndex::Instance().GetTaskForUi(taskId);
+        if (!indexed.is_object()) return false;
+        ApplyTaskOwnerFields(indexed, ownerHostId, ownerKind, ownerOnline, false, proxied, false);
+        indexed["indexedFallback"] = true;
+        if (ownerOffline) indexed["ownerOffline"] = true;
+        resultOut = json{{"task", indexed},
+                         {"ownerHostId", ownerHostId},
+                         {"ownerHostKind", ownerKind},
+                         {"ownerHostOnline", ownerOnline},
+                         {"proxied", proxied},
+                         {"indexedFallback", true}};
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+// Routes cross-host task control calls (get/permission/cancel/pause/rollback)
+// to the host that owns the task via its local named-pipe IPC endpoint.
+bool TryProxyTaskControl(const std::string& method, const json& params, json& resultOut) {
+    if (!IsTaskControlProxyMethod(method)) return false;
+    if (!params.is_object()) return false;
+    auto& index = AgentIndex::Instance();
+    if (!index.Ready()) return false;
+    const std::string taskId = TaskIdForControl(method, params);
+    if (taskId.empty()) return false;
+    std::string ownerHostId;
+    if (!index.GetTaskOwnerHost(taskId, ownerHostId)) return false;
+    const std::string selfHostId = index.HostId();
+    if (ownerHostId.empty() || ownerHostId == selfHostId) return false;
+
+    int depth = 0;
+    if (params.contains("__proxyDepth") && params["__proxyDepth"].is_number_integer()) {
+        depth = params["__proxyDepth"].get<int>();
+    }
+    if (depth >= 4) {
+        throw RpcError("proxy_loop",
+                       UiText("任务控制代理层级过深。", "Task control proxy depth exceeded."));
+    }
+
+    std::string metaKind;
+    bool metaOnline = false;
+    index.HostMeta(ownerHostId, metaKind, metaOnline);
+    std::string pipeName, token, ownerKind;
+    const bool endpointReady = index.GetHostEndpoint(ownerHostId, pipeName, token, ownerKind);
+    if (!ownerKind.empty()) metaKind = ownerKind;
+    const bool isGet = method == "agent.task.get";
+    auto fallbackGet = [&](bool offline, bool proxiedFlag) {
+        if (!isGet) return false;
+        return BuildIndexedTaskFallback(taskId, ownerHostId, metaKind, !offline, offline,
+                                        proxiedFlag, resultOut);
+    };
+    if (!endpointReady) {
+        if (fallbackGet(true, false)) return true;
+        throw RpcError("owner_host_unavailable",
+                       UiText("任务所属宿主不可用：" + ownerHostId,
+                              "Task owning host is unavailable: " + ownerHostId));
+    }
+
+    json forwarded = params;
+    forwarded["__proxyDepth"] = depth + 1;
+    json response;
+    std::string proxyError;
+    if (!HostPipeRpc(pipeName, token, method, forwarded, response, proxyError)) {
+        if (fallbackGet(true, false)) return true;
+        throw RpcError("owner_host_unavailable",
+                       proxyError.empty()
+                           ? UiText("无法连接任务所属宿主：" + ownerHostId,
+                                    "Cannot reach task owning host: " + ownerHostId)
+                           : proxyError);
+    }
+    if (!response.is_object()) {
+        if (fallbackGet(true, false)) return true;
+        throw RpcError("owner_host_invalid_response", "host proxy returned an invalid response");
+    }
+    if (!response.value("ok", false)) {
+        const json errorObj = response.contains("error") && response["error"].is_object()
+                                  ? response["error"]
+                                  : json::object();
+        const std::string code = errorObj.value("code", "proxy_error");
+        const std::string message = errorObj.value("message", "host proxy error");
+        if (isGet && code == "task_not_found") {
+            if (BuildIndexedTaskFallback(taskId, ownerHostId, metaKind, true, false, true, resultOut)) {
+                return true;
+            }
+        }
+        throw RpcError(code, message);
+    }
+    json payload = response.contains("result") ? response["result"] : json::object();
+    if (!payload.is_object()) {
+        if (fallbackGet(true, false)) return true;
+        throw RpcError("owner_host_invalid_response", "host proxy returned an invalid task result");
+    }
+    payload["proxied"] = true;
+    payload["ownerHostId"] = ownerHostId;
+    payload["ownerHostKind"] = metaKind;
+    payload["ownerHostOnline"] = true;
+    if (payload.contains("task") && payload["task"].is_object()) {
+        ApplyTaskOwnerFields(payload["task"], ownerHostId, metaKind, true, false, true, true);
+    }
+    resultOut = std::move(payload);
+    return true;
+}
+
 }  // namespace
 
 json Dispatch(const std::string& method, const json& params) {
@@ -814,6 +946,10 @@ json Dispatch(const std::string& method, const json& params) {
     std::string paramError;
     if (!ValidateRpcParams(method, params, paramError)) {
         throw RpcError("invalid_params", paramError);
+    }
+    {
+        json proxiedResult;
+        if (TryProxyTaskControl(method, params, proxiedResult)) return proxiedResult;
     }
     auto bindRepoAccount = [&](const std::string& repoPath, const std::string& accountId) -> Config {
         std::string key = NormalizeRepoKey(repoPath);
@@ -1914,16 +2050,24 @@ json Dispatch(const std::string& method, const json& params) {
                        UiText("未找到扩展 @" + idOrAlias, "Extension not found: @" + idOrAlias));
     }
     if (method == "agent.task.list") {
+        auto& index = AgentIndex::Instance();
+        const bool ownerOnly = B(params, "_ownerOnly", false);
         json liveTasks = AgentTaskManager::Instance().ListTasks();
         json indexed = json::object();
         json indexedTotal = nullptr;
         std::unordered_map<std::string, json> indexedById;
-        try {
-            if (AgentIndex::Instance().Ready()) {
-                json indexParams = params;
-                if (!indexParams.is_object()) indexParams = json::object();
-                if (!indexParams.contains("limit")) indexParams["limit"] = 160;
-                indexed = AgentIndex::Instance().TasksForUi(indexParams);
+        const bool indexReady = index.Ready();
+        if (indexReady) {
+            try {
+                json indexParams = json::object();
+                if (ownerOnly) {
+                    indexParams["limit"] = 400;
+                    indexParams["includeArchived"] = true;
+                } else if (params.is_object()) {
+                    indexParams = params;
+                    if (!indexParams.contains("limit")) indexParams["limit"] = 160;
+                }
+                indexed = index.TasksForUi(indexParams);
                 indexedTotal = indexed.value("total", json(nullptr));
                 if (indexed.is_object() && indexed.contains("tasks") && indexed["tasks"].is_array()) {
                     for (const auto& entry : indexed["tasks"]) {
@@ -1933,28 +2077,124 @@ json Dispatch(const std::string& method, const json& params) {
                         }
                     }
                 }
+            } catch (...) {
             }
-        } catch (...) {
         }
+        const std::string selfHostId = indexReady ? index.HostId() : std::string{};
+        const std::string selfHostKind = indexReady ? index.HostKind() : std::string{};
+        std::unordered_set<std::string> localLiveIds;
         json merged = json::array();
-        std::unordered_set<std::string> seen;
         if (liveTasks.is_array()) {
             for (const auto& task : liveTasks) {
                 if (!task.is_object()) continue;
                 const std::string id = task.value("id", std::string{});
                 json enriched = task;
-                auto found = indexedById.find(id);
-                if (!id.empty() && found != indexedById.end()) {
-                    enriched = MergeIndexedTaskFields(std::move(enriched), found->second);
+                bool awaitRemoteOwner = false;
+                auto found = !id.empty() ? indexedById.find(id) : indexedById.end();
+                if (found != indexedById.end()) {
+                    const std::string indexedOwner = found->second.value("ownerHostId", std::string{});
+                    if (!indexedOwner.empty() && !selfHostId.empty() && indexedOwner != selfHostId) {
+                        // Shared agent-tasks.json restoration may load another
+                        // host's task into this manager; the index row is
+                        // authoritative unless the remote host returns a live snapshot.
+                        awaitRemoteOwner = true;
+                    } else {
+                        enriched = MergeIndexedTaskFields(std::move(enriched), found->second);
+                    }
                 }
-                if (!id.empty()) seen.insert(id);
+                if (awaitRemoteOwner) continue;
+                if (!selfHostId.empty()) {
+                    ApplyTaskOwnerFields(enriched, selfHostId, selfHostKind, true, true, false, true);
+                }
+                if (!id.empty()) localLiveIds.insert(id);
                 merged.push_back(std::move(enriched));
             }
         }
-        for (const auto& [id, task] : indexedById) {
-            if (seen.count(id)) continue;
-            seen.insert(id);
-            merged.push_back(task);
+        if (!ownerOnly) {
+            std::unordered_set<std::string> seen(localLiveIds.begin(), localLiveIds.end());
+            for (const auto& [id, task] : indexedById) {
+                if (seen.count(id)) continue;
+                seen.insert(id);
+                merged.push_back(task);
+            }
+        }
+        json remoteHosts = json::array();
+        int remoteHostsQueried = 0;
+        int remoteLiveTasks = 0;
+        if (!ownerOnly && indexReady) {
+            try {
+                const std::vector<std::string> remoteOwnerHosts = index.ActiveTaskOwnerHosts(12);
+                for (const auto& hostId : remoteOwnerHosts) {
+                    json status{{"hostId", hostId}, {"ok", false}, {"online", false}};
+                    auto markRemoteHostOffline = [&](const std::string& error) {
+                        for (auto& row : merged) {
+                            if (row.is_object() &&
+                                row.value("ownerHostId", std::string{}) == hostId) {
+                                row["ownerHostOnline"] = false;
+                                row["controlAvailable"] = false;
+                                row["liveRemote"] = false;
+                            }
+                        }
+                        status["error"] = error;
+                    };
+                    std::string pipe, token, kind, metaKind;
+                    bool metaOnline = false;
+                    index.HostMeta(hostId, metaKind, metaOnline);
+                    if (!index.GetHostEndpoint(hostId, pipe, token, kind)) {
+                        if (!metaKind.empty()) status["kind"] = metaKind;
+                        markRemoteHostOffline("host endpoint unavailable");
+                        remoteHosts.push_back(status);
+                        continue;
+                    }
+                    status["kind"] = kind;
+                    json response;
+                    std::string err;
+                    const json remoteParams{{"_ownerOnly", true}, {"limit", 400}};
+                    if (!HostPipeRpc(pipe, token, "agent.task.list", remoteParams, response, err)) {
+                        markRemoteHostOffline(err.empty() ? "host pipe unavailable" : err);
+                        remoteHosts.push_back(status);
+                        continue;
+                    }
+                    if (!response.is_object() || !response.value("ok", false)) {
+                        std::string message = "host list failed";
+                        if (response.is_object() && response.contains("error") &&
+                            response["error"].is_object()) {
+                            message = response["error"].value("message", message);
+                        }
+                        markRemoteHostOffline(message);
+                        remoteHosts.push_back(status);
+                        continue;
+                    }
+                    status["ok"] = true;
+                    status["online"] = true;
+                    ++remoteHostsQueried;
+                    const json result = response.value("result", json::object());
+                    if (result.is_object() && result.contains("tasks") &&
+                        result["tasks"].is_array()) {
+                        for (const auto& remoteTask : result["tasks"]) {
+                            if (!remoteTask.is_object()) continue;
+                            const std::string id = remoteTask.value("id", std::string{});
+                            if (id.empty()) continue;
+                            json enriched = remoteTask;
+                            ApplyTaskOwnerFields(enriched, hostId, kind, true, false, true, true);
+                            enriched["liveRemote"] = true;
+                            bool replaced = false;
+                            for (auto& existing : merged) {
+                                if (existing.is_object() &&
+                                    existing.value("id", std::string{}) == id) {
+                                    existing = enriched;
+                                    replaced = true;
+                                    break;
+                                }
+                            }
+                            if (!replaced) merged.push_back(enriched);
+                            ++remoteLiveTasks;
+                        }
+                    }
+                    remoteHosts.push_back(status);
+                }
+            } catch (...) {
+            }
         }
         std::sort(merged.begin(), merged.end(), [](const json& left, const json& right) {
             const std::string lt = left.value("updatedAt", std::string{});
@@ -1964,6 +2204,13 @@ json Dispatch(const std::string& method, const json& params) {
         });
         json result{{"tasks", merged}};
         if (!indexedTotal.is_null()) result["indexedTotal"] = indexedTotal;
+        if (ownerOnly) {
+            result["ownerOnly"] = true;
+        } else {
+            result["remoteHosts"] = remoteHosts;
+            result["remoteHostsQueried"] = remoteHostsQueried;
+            result["remoteLiveTasks"] = remoteLiveTasks;
+        }
         return result;
     }
     if (method == "agent.task.history") {
@@ -1985,6 +2232,11 @@ json Dispatch(const std::string& method, const json& params) {
                 if (AgentIndex::Instance().Ready()) task = AgentIndex::Instance().GetTaskForUi(id);
             } catch (...) {
                 task = nullptr;
+            }
+            if (task.is_object()) {
+                task["indexedFallback"] = true;
+                task["localLive"] = false;
+                task["controlAvailable"] = false;
             }
         } else {
             try {

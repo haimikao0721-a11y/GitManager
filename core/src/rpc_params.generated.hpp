@@ -60,6 +60,7 @@ inline constexpr RpcParamType kRpcParamTypes[] = {
     {"agent.task.delete", "force", "boolean"},
     {"agent.task.delete", "id", "string"},
     {"agent.task.get", "id", "string"},
+    {"agent.task.list", "_ownerOnly", "boolean"},
     {"agent.task.pause", "id", "string"},
     {"agent.task.permission", "optionId", "string"},
     {"agent.task.permission", "outcome", "string"},

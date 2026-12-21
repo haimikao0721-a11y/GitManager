@@ -1932,6 +1932,12 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"autoContinues", task.autoContinues},
         {"maxAutoContinues", task.maxAutoContinues},
         {"usage", task.usage},
+        {"ownerHostId", AgentIndex::Instance().HostId()},
+        {"ownerHostKind", AgentIndex::Instance().HostKind()},
+        {"ownerHostOnline", true},
+        {"selfOwned", true},
+        {"crossHost", false},
+        {"controlAvailable", true},
     };
 }
 

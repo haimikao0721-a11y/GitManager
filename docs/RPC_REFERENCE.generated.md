@@ -199,7 +199,7 @@
 
 ### `agent.task.list`
 
-- 无显式参数
+- `_ownerOnly`: `boolean`
 
 ### `agent.task.pause`
 

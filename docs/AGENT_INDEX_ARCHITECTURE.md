@@ -13,7 +13,8 @@
   - 源数据索引 `source_assets`：`/app/attachment` 上传与 `agent.asset.index`（MCP `agent_asset_index`）只记录位置/哈希/MIME/大小/归属，不复制内容也不删除源文件；过期或删除只清理索引行。
   - 前端评审/红蓝对抗/赛马历史自动通过 `agent.artifact.sync` 镜像到 `artifacts` 与 `tags`（kind/repo/status/alias/verdict/verify），记录作者别名、模型与验证/门禁标签；`agent.artifact.list` 可查询来源与验证结论。
   - 前端 Git 基线/改动快照通过 `agent.checkpoint.sync` 写入 `checkpoints` 与 `storage/checkpoints/<task>.json`（内容链接受载荷 TTL/归档保护），节点恢复会带出最新检查点元数据；`agent.checkpoint.validate` 校验仓库/基线提交/快照路径，`agent.checkpoint.restore` 从基线提交创建新分支与 worktree 并回写基线文件快照，不改动原工作区。
-  - 跨宿主任务事件：任务控制/状态事件写入 `task_events`（不含流式 chunk，载荷有界、30 分钟清理）；桌面宿主后台线程按 `seq` 轮询其它宿主事件并通过 `AgentTaskManager::EmitMirroredEvent` 推送到 WebView2/事件接收端，`agent.events.poll` 提供诊断与测试；双宿主测试验证第二个宿主可读取另一宿主任务事件。
+  - 跨宿主任务事件：任务控制/状态事件写入 `task_events`（不含流式 chunk，载荷有界、30 分钟清理）；桌面宿主后台线程按 `seq` 轮询其它宿主事件并通过 `AgentTaskManager::EmitMirroredEvent` 推送到 WebView2/事件接收端（镜像事件带 owner 宿主标签，可控制时 `controlAvailable=true`），`agent.events.poll` 提供诊断与测试；双宿主测试验证第二个宿主可读取另一宿主任务事件。
+  - 跨宿主任务控制：`agent.task.get`/`permission`/`cancel`/`pause`/`rollback` 统一按 `tasks.owner_host_id` 经宿主命名管道代理到任务 owner；`agent.task.list` 对运行中跨宿主任务拉取 owner 的实时快照（含 `pendingPermission`）并返回 `remoteHosts`/`remoteLiveTasks`；owner 离线时 `agent.task.get` 回退 SQLite 索引快照（`ownerOffline=true`、`controlAvailable=false`），控制调用返回 `owner_host_unavailable`。独立 `--mcp-server`（`kind=mcp`）也注册命名管道，桌面端可查看、应答权限与取消 MCP 进程拥有的任务；任务卡/抽屉/索引列表显示宿主徽标并在离线时禁用控制按钮。
   - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复、检查点校验/恢复（显示校验项与恢复 worktree 路径）、任务记录与正文读取（输出/提示词/思考）、产物与源数据的归档/删除以及过期清理；「用量与额度」页重构为统一 SQLite 持久化报表：以 `usage_daily` 日聚合保证原始记录过期后计数不缺失，补充按 Agent/模型/日统计、任务状态/上下文用量/成本，并可读取近期任务正文。
   - 统一 Agent 任务读取：`agent.task.list` / `agent.task.get` 合并实时任务管理器与 SQLite 索引历史，并用索引内容补全本地恢复快照中被截断的正文；`agent.task.history` 支持 offset 分页、状态分组、仓库/关键词搜索（`tasks.prompt_preview` 与 summary/error/model/alias/repo/id）并返回 `total/hasMore`；Agent 工作台接入后端分页历史、搜索框、仓库筛选、归档显示切换与“加载更多”，实时任务覆盖在历史结果之上；本地管理器清空或重启后仍可列出历史任务并加载输出/思考尾部与提示词，骨架任务明确标记且显示摘要；任务卡展示归档/骨架状态与内容截断提示并周期刷新（5s），用量页 15s 自动刷新并显示近期任务摘要与正文查看器。
   - 用量分析增强：`agent.usage.report` 支持 repo/alias/model 筛选、facet 列表、按仓库统计、成功率/平均耗时、上一周期汇总；`agent.usage.export` 导出日聚合/任务明细 CSV（UTF-8 BOM，默认写入 `exports/`）；UsagePage 增加筛选器、按仓库表、环比摘要、CSV 导出按钮与本地任务数/成本预算提醒（localStorage `gitmgr.usageBudget.v1`）。
@@ -190,7 +191,7 @@ data/
 
 - **数据面**：所有进程直接读 SQLite（WAL）与文件；读取不代理。
 - **执行面**：每个运行任务有唯一 `owner_host_id` + `owner_epoch`；只有 owner 能更新该任务状态/发送权限响应。
-- **宿主发现**：桌面（`GitNative.exe` 或 `gitcore --serve`）启动后在数据目录注册 `hosts` 记录与带当前用户 ACL 的命名管道（含随机 token）。Native 模式无 HTTP 端口，因此不依赖 loopback HTTP 做代理。
+- **宿主发现**：桌面（`GitNative.exe` 或 `gitcore --serve`）以及需要独立执行任务的 `gitcore --mcp-server` 启动后在数据目录注册 `hosts` 记录与带当前用户 ACL 的命名管道（含随机 token）。Native 模式无 HTTP 端口，因此不依赖 loopback HTTP 做代理。
 
 ### 6.2 路由规则
 
@@ -198,11 +199,10 @@ data/
    - 桌面宿主存活且管道可达 → 代理给桌面宿主执行（owner = desktop）；
    - 否则由 `--mcp-server` 自己作为 owner 执行；
    - 代理调用失败时用 `clientTaskId` 幂等键查 DB 确认未创建，再本地兜底，避免重复任务。
-2. 运行中任务的控制（权限应答、取消、暂停）：按 `owner_host_id` 路由到 owner 进程（本地或命名管道）；owner 失联则报错。
-3. `agent_wait`/`agent_task_get`：轮询 DB 快照与 `task_events`，不依赖代理连接存活。
-4. 前端实时事件：
-   - 桌面核心订阅本进程 EventSink；同时按 `task_events.seq` 尾随其它宿主拥有的任务事件，合并后推送给 UI；
-   - 若 MCP 独立宿主先启动、桌面后启动：已有 MCP 任务继续由 MCP 跑完，桌面负责新任务，查看/应答 MCP 任务通过管道到 owner 或 DB 状态。
+2. 任务控制（`agent.task.get` / `permission` / `cancel` / `pause` / `rollback`）：所有宿主 RPC 与 MCP 控制工具统一按 `owner_host_id` 路由到 owner 进程（本地或命名管道，带代理深度保护与本地 owner 自检）；owner 失联时控制调用返回 `owner_host_unavailable`，`agent.task.get` 回退索引快照并标记 `ownerOffline`。
+3. `agent.task.list`：本地实时任务 + SQLite 索引历史 + 对 `ActiveTaskOwnerHosts` 中运行中跨宿主任务拉取 owner 实时快照（含授权选项）合并；owner 宿主的 `_ownerOnly` 内部响应只返回本进程实时任务，避免递归代理。
+4. `agent_wait`/`agent_task_get`/`agent_permission`/`agent_cancel`：MCP 工具经统一控制路由到 owner，不依赖代理连接存活；前端实时事件按 `task_events.seq` 尾随其它宿主拥有的任务事件并补充 owner 标签。
+   - 若 MCP 独立宿主先启动、桌面后启动：已有 MCP 任务继续由 MCP 跑完，桌面负责新任务，桌面/UI 通过管道应答权限、暂停或取消 MCP 拥有的任务，owner 离线时展示只读索引快照。
 5. 清理器：通过 `runtime_locks('sweeper')` 租约选出唯一进程执行；事务内认领，文件按引用检查删除；小批次限速。
 
 ### 6.3 租约与故障语义

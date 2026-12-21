@@ -189,10 +189,14 @@ Content-Type: application/json
 | `extensions.probeAcp` | `{id\|alias, cwd?}` | ACP `initialize`/`authenticate` 探测 |
 | `extensions.models` | `{id\|alias, cwd?}` | 拉取 `session/new` 的 `configOptions`（模型等） |
 | `agent.task.start` | `{alias\|id, prompt, repoPath?, filePath?, attachments?, configValues?, autoApprove?, autonomy?, parentId?, threadId?, displayPrompt?}` | 新建后台 ACP 任务；追问也走这里 |
-| `agent.task.list` | – | `{tasks}` |
-| `agent.task.get` | `{id}` | 单个任务快照 |
-| `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission` |
-| `agent.task.cancel` | `{id}` | 取消任务 |
+| `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并本地实时任务、SQLite 索引历史与其它活跃宿主拥有的运行中任务（通过 owner 宿主命名管道拉取实时快照）；单行含 `ownerHostId`/`ownerHostKind`/`ownerHostOnline`/`crossHost`/`controlAvailable`，返回 `remoteHosts`/`remoteHostsQueried`/`remoteLiveTasks` |
+| `agent.task.get` | `{id}` | 单个任务快照；任务属于其它宿主时按 `owner_host_id` 经命名管道代理到 owner，owner 离线时回退 SQLite 索引快照（`proxied=false`、`indexedFallback=true`、`ownerOffline=true`、`controlAvailable=false`） |
+| `agent.task.permission` | `{taskId, outcome, optionId?}` | 回答 `session/request_permission`；跨宿主任务路由到 owner 宿主应答应答 |
+| `agent.task.cancel` | `{id}` | 取消任务；跨宿主任务路由到 owner 宿主，owner 离线返回 `owner_host_unavailable` |
+| `agent.task.pause` | `{id}` | 暂停运行中任务；跨宿主任务同样路由到 owner 宿主 |
+| `agent.task.rollback` | `{id, steps?}` | 回退同一会话后续轮次；跨宿主任务路由到 owner 宿主 |
+
+跨宿主任务控制：`agent.task.get` / `permission` / `cancel` / `pause` / `rollback` 在 `Dispatch` 入口检查 SQLite 中任务的 `owner_host_id`；若 owner 是另一个宿主则通过 `hosts` 表中登记的命名管道与 token 代理调用（带代理深度保护），owner 宿主的本地调用不再二次代理。独立运行的 `gitcore --mcp-server` 的 `kind=mcp` 宿主也会启动命名管道，使桌面端/其它宿主可以查看与控制在 MCP 进程内运行的任务。成功代理的响应附带 `proxied=true` 与 `ownerHostId`/`ownerHostKind`/`ownerHostOnline`；任务对象在跨宿主时标记 `crossHost=true` 与 `controlAvailable`。桌面 UI 的任务卡、抽屉与索引任务列表显示宿主导航徽标，owner 离线时禁用暂停/停止/权限按钮并提示只读索引快照。
 
 追问统一走 `agent.task.start`：调用方把有界上文放进 `prompt`，并传 `parentId`/`threadId`；旧的 `agent.task.followUp` 已移除。追问若命中 `agentCapabilities.loadSession`，会先尝试 `session/load` 复用父任务会话，失败再回退 `session/new`。`attachments` 为绝对路径数组。调度时会根据 ACP `initialize` 返回的 `agentCapabilities.promptCapabilities` 自动转换：图片走 `image` block，音频走 `audio` block，文本/Office Open XML（docx/xlsx/pptx）优先提取文本，其余走 `resource` 或 `resource_link`。未声明的能力会自动降级，不会中断任务。
 
@@ -274,8 +278,8 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.thread.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 线程归档/取消归档/删除；归档级联保护子树；删除归档需 `force=true` |
 | `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录列表 |
 | `agent.task.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 单任务归档/取消归档/删除 |
-| `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并实时任务管理器与 SQLite 索引历史的统一列表（`indexed` 任务自动加载输出/思考尾部与提示词，骨架任务带 `payloadState`/`summary`/`archivedAt`）；返回 `tasks` 与 `indexedTotal` |
-| `agent.task.get` | `{id}` | 优先实时任务快照，管理器清空/重启后回退 SQLite 索引读取历史任务与可读正文 |
+| `agent.task.list` | `{limit?, repoPath?, threadId?, status?, includeArchived?}` | 合并本地实时任务、SQLite 索引历史与其它活跃宿主拥有的任务实时快照；`indexed` 任务自动加载输出/思考尾部与提示词，骨架任务带 `payloadState`/`summary`/`archivedAt`；返回 `tasks`、`indexedTotal`、`remoteHosts`、`remoteHostsQueried`、`remoteLiveTasks` 与 owner 状态字段 |
+| `agent.task.get` | `{id}` | 优先实时任务快照并按 owner 宿主代理；管理器清空/重启或 owner 离线时回退 SQLite 索引读取历史任务与可读正文 |
 | `agent.task.history` | `{query?, repoPath?, threadId?, status?: ""\|"running"\|"completed"\|"failed"\|<status>, includeArchived?, limit?, offset?}` | SQLite 索引任务的分页/搜索历史：`query` 匹配 id/别名/仓库/模型/摘要/错误/提示词预览；返回 `tasks`（含有界正文/摘要/归档/骨架状态）、`total`、`shown`、`offset`、`limit`、`hasMore` |
 | `agent.task.transcript` | `{taskId, kind?, offset?, limit?}` | 窗口读取流式 transcript（`output` / `prompt` / `thought`） |
 | `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录原始列表（含 `payloadState`、`summary`、`outputRef` 等） |

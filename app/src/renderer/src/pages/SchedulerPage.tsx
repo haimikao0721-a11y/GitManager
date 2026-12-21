@@ -6,10 +6,12 @@ import {
   CheckCircle2,
   Layers,
   ListChecks,
+  Pause,
   Play,
   RefreshCw,
   RotateCcw,
   Route,
+  Server,
   ShieldCheck,
   Square,
   XCircle
@@ -360,6 +362,7 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
   const { language } = useI18n()
   const en = language === 'en'
   const cancelAgentTask = useAppStore((state) => state.cancelAgentTask)
+  const pauseAgentTask = useAppStore((state) => state.pauseAgentTask)
   const respondAgentPermission = useAppStore((state) => state.respondAgentPermission)
   const followUpAgentTask = useAppStore((state) => state.followUpAgentTask)
   const startAgentTask = useAppStore((state) => state.startAgentTask)
@@ -369,6 +372,7 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
   const [followAttachments, setFollowAttachments] = useState<AgentAttachment[]>([])
   const [followBusy, setFollowBusy] = useState(false)
   const [retryBusy, setRetryBusy] = useState(false)
+  const [pauseBusy, setPauseBusy] = useState(false)
   const running =
     task.status === 'queued' ||
     task.status === 'starting' ||
@@ -376,6 +380,26 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
     task.status === 'waiting_permission'
   const model = task.configValues?.model || ''
   const mode = task.configValues?.mode || ''
+  const canControl = task.controlAvailable !== false && !(task.crossHost && task.ownerHostOnline === false)
+  const ownerKindLabel =
+    task.ownerHostKind === 'mcp'
+      ? en
+        ? 'MCP host'
+        : 'MCP 宿主'
+      : task.ownerHostKind === 'desktop' || task.ownerHostKind === 'native-desktop'
+        ? en
+          ? 'Desktop host'
+          : '桌面宿主'
+        : task.ownerHostKind || (en ? 'Remote host' : '远程宿主')
+  const pauseCurrentTask = async () => {
+    if (pauseBusy || !canControl) return
+    setPauseBusy(true)
+    try {
+      await pauseAgentTask(task.id)
+    } finally {
+      setPauseBusy(false)
+    }
+  }
 
   const sendFollowUp = async () => {
     if (!followText.trim() || followBusy) return
@@ -418,6 +442,21 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge variant="outline" className="code-font">@{task.alias}</Badge>
             {statusBadge(task.status, en)}
+            {task.crossHost ? (
+              <Badge
+                variant={canControl ? 'accent' : 'warning'}
+                title={`${ownerKindLabel} · ${task.ownerHostId || ''}`}
+              >
+                <Server className="mr-1 h-3 w-3" />
+                {canControl
+                  ? en
+                    ? `${ownerKindLabel} · live`
+                    : `${ownerKindLabel} · 在线`
+                  : en
+                    ? `${ownerKindLabel} · offline`
+                    : `${ownerKindLabel} · 离线`}
+              </Badge>
+            ) : null}
             {task.archivedAt ? (
               <Badge variant="warning">{en ? 'Archived' : '已归档'}</Badge>
             ) : null}
@@ -466,16 +505,62 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
                 : '重载荷与完整输出已过期清理，仅保留骨架摘要。'}
             </div>
           ) : null}
+          {task.crossHost && !canControl ? (
+            <div className="mt-1 text-[10px] text-[var(--warning)]">
+              {en
+                ? 'Owner host is offline: read-only indexed snapshot, task controls are unavailable.'
+                : '任务所属宿主离线：当前为只读索引快照，无法执行控制操作。'}
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <span className="text-[10px] tabular-nums text-[var(--faint)]">
             {formatDuration(task.durationMs)}
           </span>
           {running ? (
-            <Button size="sm" variant="ghost" onClick={() => void cancelAgentTask(task.id)}>
-              <Square className="h-3 w-3" />
-              {en ? 'Stop' : '停止'}
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={pauseBusy}
+                disabled={!canControl}
+                onClick={() => void pauseCurrentTask()}
+                title={
+                  canControl
+                    ? en
+                      ? task.crossHost
+                        ? 'Pause via owner host IPC'
+                        : 'Pause task'
+                      : '暂停任务'
+                    : en
+                      ? 'Owner host offline'
+                      : '任务所属宿主离线'
+                }
+              >
+                <Pause className="h-3 w-3" />
+                {en ? 'Pause' : '暂停'}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!canControl}
+                onClick={() => void cancelAgentTask(task.id)}
+                title={
+                  canControl
+                    ? en
+                      ? task.crossHost
+                        ? 'Cancel via owner host IPC'
+                        : 'Stop task'
+                      : '停止任务'
+                    : en
+                      ? 'Owner host offline'
+                      : '任务所属宿主离线'
+                }
+              >
+                <Square className="h-3 w-3" />
+                {en ? 'Stop' : '停止'}
+              </Button>
+            </>
           ) : (
             <>
               {task.status === 'failed' || task.status === 'cancelled' ? (
@@ -534,17 +619,24 @@ export function SchedulerTaskCard({ task }: { task: AgentTask }) {
                 key={opt.optionId}
                 size="sm"
                 variant={opt.kind.startsWith('allow') ? 'primary' : 'ghost'}
+                disabled={!canControl}
                 onClick={() => void respondAgentPermission(task.id, 'selected', opt.optionId)}
               >
                 {opt.name || opt.optionId}
               </Button>
             ))}
-            <Button size="sm" variant="ghost" onClick={() => void respondAgentPermission(task.id, 'cancelled')}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!canControl}
+              onClick={() => void respondAgentPermission(task.id, 'cancelled')}
+            >
               {en ? 'Cancel' : '取消'}
             </Button>
             <Button
               size="sm"
               variant="secondary"
+              disabled={!canControl}
               title={
                 en
                   ? 'Approve the current and all future permission requests for this task'

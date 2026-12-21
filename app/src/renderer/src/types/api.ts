@@ -300,6 +300,16 @@ export interface AgentTask {
   thoughtTruncated?: boolean
   indexed?: boolean
   role?: string
+  ownerHostId?: string
+  ownerHostKind?: string
+  ownerHostOnline?: boolean
+  selfOwned?: boolean
+  crossHost?: boolean
+  controlAvailable?: boolean
+  proxied?: boolean
+  liveRemote?: boolean
+  ownerOffline?: boolean
+  indexedFallback?: boolean
 }
 
 export interface AgentUsageRecord {
