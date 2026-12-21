@@ -2108,6 +2108,9 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.usage.report") {
         return AgentIndex::Instance().UsageReport(params);
     }
+    if (method == "agent.usage.export") {
+        return AgentIndex::Instance().ExportUsageCsv(params);
+    }
     if (method == "agent.events.poll") {
         const long long afterSeq = readLongLong("afterSeq", 0);
         const int limit = static_cast<int>(std::clamp<long long>(readLongLong("limit", 50), 1, 200));

@@ -5,6 +5,7 @@ import {
   Clock3,
   Coins,
   Database,
+  Download,
   ExternalLink,
   FileText,
   Gauge,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import { Badge, Button, Card, EmptyState, Spinner } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Input, Select, Spinner } from '@/components/ui'
 import { formatModelLabel } from '@/lib/agentConfig'
 import { cn, shortPath } from '@/lib/utils'
 
@@ -24,6 +25,8 @@ type UsageAgentRow = {
   completed?: number
   failed?: number
   durationMs?: number
+  avgDurationMs?: number
+  successRate?: number
   totalTokens?: number
   contextUsed?: number
   maxContext?: number
@@ -32,6 +35,7 @@ type UsageAgentRow = {
 }
 
 type UsageModelRow = UsageAgentRow & { model?: string }
+type UsageRepoRow = UsageAgentRow & { repoPath?: string }
 
 type UsageDailyRow = {
   day?: string
@@ -80,16 +84,46 @@ type UsageReport = {
     completed?: number
     failed?: number
     durationMs?: number
+    avgDurationMs?: number
+    successRate?: number
     totalTokens?: number
     contextUsed?: number
     maxContext?: number
     costAmount?: number
     currency?: string
   }
+  previousTotals?: {
+    tasks?: number
+    completed?: number
+    failed?: number
+    durationMs?: number
+    totalTokens?: number
+    costAmount?: number
+    currency?: string
+  }
+  facets?: { repos?: string[]; aliases?: string[]; models?: string[] }
   byAgent?: UsageAgentRow[]
   byModel?: UsageModelRow[]
+  byRepo?: UsageRepoRow[]
   daily?: UsageDailyRow[]
   recent?: UsageRecentRow[]
+}
+
+type UsageBudget = { tasks: number; cost: number }
+const USAGE_BUDGET_KEY = 'gitmgr.usageBudget.v1'
+
+function loadBudget(): UsageBudget {
+  try {
+    const raw = window.localStorage.getItem(USAGE_BUDGET_KEY)
+    if (!raw) return { tasks: 0, cost: 0 }
+    const parsed = JSON.parse(raw)
+    return {
+      tasks: Number(parsed?.tasks) || 0,
+      cost: Number(parsed?.cost) || 0
+    }
+  } catch {
+    return { tasks: 0, cost: 0 }
+  }
 }
 
 const USAGE_LINKS = [
@@ -139,6 +173,11 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
   const en = language === 'en'
   const toast = useAppStore((state) => state.toast)
   const [days, setDays] = useState(7)
+  const [repoFilter, setRepoFilter] = useState('')
+  const [aliasFilter, setAliasFilter] = useState('')
+  const [modelFilter, setModelFilter] = useState('')
+  const [exportBusy, setExportBusy] = useState('')
+  const [budget, setBudget] = useState<UsageBudget>(loadBudget)
   const [report, setReport] = useState<UsageReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -158,7 +197,10 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
     setError('')
     try {
       const res = await window.api.invoke<UsageReport>('agent.usage.report', {
-        days: rangeDays
+        days: rangeDays,
+        repoPath: repoFilter || undefined,
+        alias: aliasFilter || undefined,
+        model: modelFilter || undefined
       })
       setReport(res)
     } catch (err) {
@@ -166,7 +208,7 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [aliasFilter, modelFilter, repoFilter])
 
   useEffect(() => {
     void loadReport(days)
@@ -175,6 +217,39 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
     }, 15000)
     return () => window.clearInterval(timer)
   }, [days, loadReport])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(USAGE_BUDGET_KEY, JSON.stringify(budget))
+    } catch {
+      // Budget preferences are local-only.
+    }
+  }, [budget])
+
+  const exportCsv = useCallback(
+    async (mode: 'daily' | 'tasks') => {
+      setExportBusy(mode)
+      try {
+        const res = await window.api.invoke<{ path?: string; rows?: number }>('agent.usage.export', {
+          mode,
+          days,
+          repoPath: repoFilter || undefined,
+          alias: aliasFilter || undefined,
+          model: modelFilter || undefined
+        })
+        toast(
+          'success',
+          en ? 'Usage CSV exported' : '用量 CSV 已导出',
+          `${String(res.path ?? '')} (${res.rows ?? 0} rows)`
+        )
+      } catch (err) {
+        toast('error', en ? 'Export failed' : '导出失败', err instanceof Error ? err.message : String(err))
+      } finally {
+        setExportBusy('')
+      }
+    },
+    [aliasFilter, days, en, modelFilter, repoFilter, toast]
+  )
 
   const totals = report?.totals ?? {}
   const dailyAscending = useMemo(
@@ -188,7 +263,14 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
   const maxDaily = Math.max(1, ...chartDays.map((day) => Number(day.tasks ?? 0)))
   const byAgent = report?.byAgent ?? []
   const byModel = report?.byModel ?? []
+  const byRepo = report?.byRepo ?? []
   const recent = report?.recent ?? []
+  const facets = report?.facets ?? {}
+  const previousTotals = report?.previousTotals ?? {}
+  const budgetExceededTasks = budget.tasks > 0 && Number(totals.tasks ?? 0) > budget.tasks
+  const budgetExceededCost = budget.cost > 0 && Number(totals.costAmount ?? 0) > budget.cost
+  const hasActiveFilter = Boolean(repoFilter || aliasFilter || modelFilter)
+  const successPct = (value: unknown) => `${Math.round((Number(value) || 0) * 100)}%`
 
   const readTranscript = useCallback(
     async (record: UsageRecentRow, kind: 'output' | 'prompt' | 'thought') => {
@@ -256,11 +338,93 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
             {report?.generatedAt ? formatTime(report.generatedAt) : ''}
           </span>
         </div>
-        <Button size="sm" variant="secondary" onClick={() => void loadReport(days)} disabled={loading}>
-          {loading ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />}
-          {en ? 'Refresh' : '刷新'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button size="sm" variant="secondary" onClick={() => void exportCsv('daily')} loading={exportBusy === 'daily'}>
+            <Download className="h-3.5 w-3.5" />
+            {en ? 'Daily CSV' : '日汇总 CSV'}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void exportCsv('tasks')} loading={exportBusy === 'tasks'}>
+            <Download className="h-3.5 w-3.5" />
+            {en ? 'Tasks CSV' : '任务明细 CSV'}
+          </Button>
+          <Button size="sm" variant="secondary" onClick={() => void loadReport(days)} disabled={loading}>
+            {loading ? <Spinner /> : <RefreshCw className="h-3.5 w-3.5" />}
+            {en ? 'Refresh' : '刷新'}
+          </Button>
+        </div>
       </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={repoFilter}
+          onChange={(event) => setRepoFilter(event.target.value)}
+          className="h-7 max-w-[280px] text-[11px]"
+          title={en ? 'Filter by repository' : '按仓库筛选'}
+        >
+          <option value="">{en ? 'All repositories' : '全部仓库'}</option>
+          {(facets.repos ?? []).map((repo) => (
+            <option key={repo} value={repo}>{shortPath(repo)}</option>
+          ))}
+        </Select>
+        <Select
+          value={aliasFilter}
+          onChange={(event) => setAliasFilter(event.target.value)}
+          className="h-7 w-36 text-[11px]"
+          title={en ? 'Filter by Agent' : '按 Agent 筛选'}
+        >
+          <option value="">{en ? 'All agents' : '全部 Agent'}</option>
+          {(facets.aliases ?? []).map((alias) => (
+            <option key={alias} value={alias}>@{alias}</option>
+          ))}
+        </Select>
+        <Select
+          value={modelFilter}
+          onChange={(event) => setModelFilter(event.target.value)}
+          className="h-7 max-w-[220px] text-[11px]"
+          title={en ? 'Filter by model' : '按模型筛选'}
+        >
+          <option value="">{en ? 'All models' : '全部模型'}</option>
+          {(facets.models ?? []).map((model) => (
+            <option key={model} value={model}>{formatModelLabel(model)}</option>
+          ))}
+        </Select>
+        {hasActiveFilter ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setRepoFilter('')
+              setAliasFilter('')
+              setModelFilter('')
+            }}
+          >
+            <X className="h-3.5 w-3.5" />
+            {en ? 'Clear filters' : '清除筛选'}
+          </Button>
+        ) : null}
+        <span className="ml-auto flex flex-wrap items-center gap-2 text-[10px] text-[var(--faint)]">
+          <span>
+            {en ? 'Prev period' : '上一周期'}: {Number(previousTotals.tasks ?? 0)} {en ? 'tasks' : '任务'} ·{' '}
+            {formatDuration(Number(previousTotals.durationMs ?? 0))} ·{' '}
+            {Number(previousTotals.totalTokens ?? 0)} tok ·{' '}
+            {formatCost(Number(previousTotals.costAmount ?? 0), previousTotals.currency)}
+          </span>
+          <span>
+            {en ? 'Success' : '成功率'} {successPct(totals.successRate)} · {en ? 'Avg' : '平均'}{' '}
+            {formatDuration(Number(totals.avgDurationMs ?? 0))}
+          </span>
+        </span>
+      </div>
+
+      {budgetExceededTasks || budgetExceededCost ? (
+        <Card className="border border-[var(--warning-border)] bg-[var(--warning-soft)] p-2.5 text-[11px] text-[var(--warning)]">
+          {en ? 'Budget alert:' : '预算提醒：'}
+          {budgetExceededTasks ? ` ${en ? 'tasks' : '任务数'} ${Number(totals.tasks ?? 0)} > ${budget.tasks}` : ''}
+          {budgetExceededCost
+            ? ` ${en ? 'cost' : '成本'} ${formatCost(Number(totals.costAmount ?? 0), totals.currency)} > ${formatCost(budget.cost, totals.currency)}`
+            : ''}
+        </Card>
+      ) : null}
 
       {error ? (
         <Card className="border border-[var(--danger-border)] bg-[var(--danger-soft)] p-3 text-xs text-[var(--danger)]">
@@ -381,7 +545,7 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                 {en ? 'Per Agent' : '按 Agent 统计'}
               </span>
               <span className="text-[10px] text-[var(--faint)]">
-                {en ? 'tasks · ok · failed · time · context · cost' : '任务 · 成功 · 失败 · 耗时 · 上下文 · 成本'}
+                {en ? 'tasks · ok · failed · rate · avg · total · context · cost' : '任务 · 成功 · 失败 · 成功率 · 平均 · 总耗时 · 上下文 · 成本'}
               </span>
             </div>
             {byAgent.length === 0 ? (
@@ -399,6 +563,45 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                     <span className="text-[11px] tabular-nums text-[var(--muted)]">{item.tasks ?? 0} {en ? 'tasks' : '任务'}</span>
                     <span className="text-[11px] tabular-nums text-[var(--success)]">{item.completed ?? 0}</span>
                     <span className="text-[11px] tabular-nums text-[var(--danger)]">{item.failed ?? 0}</span>
+                    <span className="w-10 text-right text-[11px] tabular-nums text-[var(--faint)]">{successPct(item.successRate)}</span>
+                    <span className="w-14 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.avgDurationMs ?? 0))}</span>
+                    <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
+                    <span className="w-24 text-right text-[11px] tabular-nums text-[var(--faint)]">{item.contextUsed ?? item.totalTokens ?? 0} tok</span>
+                    <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatCost(Number(item.costAmount ?? 0), item.currency)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+
+          <Card className="overflow-hidden">
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+              <span className="text-sm font-semibold text-[var(--text-strong)]">
+                {en ? 'Per repository' : '按仓库统计'}
+              </span>
+              <span className="text-[10px] text-[var(--faint)]">
+                {en ? 'tasks · ok · failed · rate · avg · total · context · cost' : '任务 · 成功 · 失败 · 成功率 · 平均 · 总耗时 · 上下文 · 成本'}
+              </span>
+            </div>
+            {byRepo.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[var(--muted)]">
+                {en ? 'No repository usage recorded in this window.' : '该窗口内还没有仓库用量记录。'}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border)]">
+                {byRepo.map((item, index) => (
+                  <div key={`${item.repoPath}:${index}`} className="flex flex-wrap items-center gap-2.5 px-4 py-2.5">
+                    <span
+                      className="min-w-0 flex-1 truncate text-[11px] text-[var(--text)]"
+                      title={item.repoPath || ''}
+                    >
+                      {item.repoPath ? shortPath(item.repoPath) : '—'}
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[var(--muted)]">{item.tasks ?? 0} {en ? 'tasks' : '任务'}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--success)]">{item.completed ?? 0}</span>
+                    <span className="text-[11px] tabular-nums text-[var(--danger)]">{item.failed ?? 0}</span>
+                    <span className="w-10 text-right text-[11px] tabular-nums text-[var(--faint)]">{successPct(item.successRate)}</span>
+                    <span className="w-14 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.avgDurationMs ?? 0))}</span>
                     <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
                     <span className="w-24 text-right text-[11px] tabular-nums text-[var(--faint)]">{item.contextUsed ?? item.totalTokens ?? 0} tok</span>
                     <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatCost(Number(item.costAmount ?? 0), item.currency)}</span>
@@ -414,7 +617,7 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                 {en ? 'Per model' : '按模型统计'}
               </span>
               <span className="text-[10px] text-[var(--faint)]">
-                {en ? 'tasks · ok · failed · time · context · cost' : '任务 · 成功 · 失败 · 耗时 · 上下文 · 成本'}
+                {en ? 'tasks · ok · failed · rate · avg · total · context · cost' : '任务 · 成功 · 失败 · 成功率 · 平均 · 总耗时 · 上下文 · 成本'}
               </span>
             </div>
             {byModel.length === 0 ? (
@@ -435,6 +638,8 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
                     <span className="text-[11px] tabular-nums text-[var(--muted)]">{item.tasks ?? 0} {en ? 'tasks' : '任务'}</span>
                     <span className="text-[11px] tabular-nums text-[var(--success)]">{item.completed ?? 0}</span>
                     <span className="text-[11px] tabular-nums text-[var(--danger)]">{item.failed ?? 0}</span>
+                    <span className="w-10 text-right text-[11px] tabular-nums text-[var(--faint)]">{successPct(item.successRate)}</span>
+                    <span className="w-14 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.avgDurationMs ?? 0))}</span>
                     <span className="w-16 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
                     <span className="w-24 text-right text-[11px] tabular-nums text-[var(--faint)]">{item.contextUsed ?? item.totalTokens ?? 0} tok</span>
                     <span className="w-20 text-right text-[11px] tabular-nums text-[var(--faint)]">{formatCost(Number(item.costAmount ?? 0), item.currency)}</span>
@@ -504,6 +709,57 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
         </div>
 
         <div className="space-y-3">
+          <Card className="p-3.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-strong)]">
+                {en ? 'Budget alerts (this range)' : '预算提醒（当前区间）'}
+              </span>
+              <span className="text-[10px] text-[var(--faint)]">
+                {en ? 'local preferences' : '本地偏好'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-[10px] text-[var(--muted)]">
+              <label className="space-y-1">
+                <span>{en ? 'Task count budget (0=off)' : '任务数预算（0=关闭）'}</span>
+                <Input
+                  type="number"
+                  min="0"
+                  value={budget.tasks || ''}
+                  placeholder="0"
+                  onChange={(event) =>
+                    setBudget((current) => ({
+                      ...current,
+                      tasks: Math.max(0, Number(event.target.value) || 0)
+                    }))
+                  }
+                  className="h-7 text-[11px]"
+                />
+              </label>
+              <label className="space-y-1">
+                <span>{en ? 'Cost budget (0=off)' : '成本预算（0=关闭）'}</span>
+                <Input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={budget.cost || ''}
+                  placeholder="0"
+                  onChange={(event) =>
+                    setBudget((current) => ({
+                      ...current,
+                      cost: Math.max(0, Number(event.target.value) || 0)
+                    }))
+                  }
+                  className="h-7 text-[11px]"
+                />
+              </label>
+            </div>
+            <div className="mt-1.5 text-[10px] text-[var(--faint)]">
+              {en
+                ? `Current: ${totals.tasks ?? 0} tasks · ${formatCost(Number(totals.costAmount ?? 0), totals.currency)}`
+                : `当前：${totals.tasks ?? 0} 个任务 · ${formatCost(Number(totals.costAmount ?? 0), totals.currency)}`}
+            </div>
+          </Card>
+
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3.5 py-2.5">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text-strong)]">

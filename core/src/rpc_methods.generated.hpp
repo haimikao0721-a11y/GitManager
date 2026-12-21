@@ -61,6 +61,7 @@ inline constexpr const char* kRpcMethodNames[] = {
     "agent.thread.list",
     "agent.thread.timeline",
     "agent.thread.unarchive",
+    "agent.usage.export",
     "agent.usage.report",
     "appearance.clearBackground",
     "appearance.deleteCombo",
