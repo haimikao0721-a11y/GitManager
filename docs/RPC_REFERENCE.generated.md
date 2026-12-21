@@ -113,6 +113,28 @@
 
 - 无显式参数
 
+### `agent.index.backup`
+
+- `path`: `string`
+
+### `agent.index.backups`
+
+- 无显式参数
+
+### `agent.index.diagnostics`
+
+- `deep`: `boolean`
+
+### `agent.index.orphans`
+
+- `apply`: `boolean`
+
+### `agent.index.restore`
+
+- `confirm`: `boolean`
+- `name`: `string`
+- `path`: `string`
+
 ### `agent.index.status`
 
 - 无显式参数

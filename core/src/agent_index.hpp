@@ -74,6 +74,12 @@ public:
     std::string TranscriptPath(const std::string& taskId, const std::string& kind) const;
 
     json Status();
+    json Diagnostics(bool deep = false);
+    json BackupDatabase(const std::string& pathIn, std::string* error = nullptr);
+    json ListBackups();
+    json RestoreDatabase(const std::string& pathOrName, bool confirm,
+                         std::string* error = nullptr);
+    json CleanupOrphans(bool apply);
     json GetRetention();
     json SetRetention(const json& patch);
 
