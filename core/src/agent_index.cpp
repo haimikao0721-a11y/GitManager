@@ -1225,6 +1225,16 @@ struct AgentIndex::Impl {
         const double costAmount =
             sqlite3_column_type(st, 26) != SQLITE_NULL ? sqlite3_column_double(st, 26) : 0.0;
         const std::string currency = RowStr(st, 27);
+        const std::string ownerHostId = RowStr(st, 28);
+        const std::string ownerHostKindRaw = RowStr(st, 29);
+        const bool hasOwnerLease = sqlite3_column_type(st, 30) != SQLITE_NULL;
+        const long long ownerLease = hasOwnerLease ? RowInt(st, 30) : 0;
+        const bool ownerHasPipe = !RowStr(st, 31).empty();
+        const bool selfOwned = !ownerHostId.empty() && ownerHostId == hostId;
+        const bool ownerOnline =
+            selfOwned || (!ownerHostId.empty() && ownerHasPipe && ownerLease >= NowMs());
+        const bool crossHost = !ownerHostId.empty() && !selfOwned;
+        const bool controlAvailable = selfOwned || (!ownerHostId.empty() && ownerOnline);
 
         std::string prompt;
         if (!promptRef.empty()) prompt = ContentSliceByRefLocked(promptRef, false, 8192);
@@ -1278,6 +1288,12 @@ struct AgentIndex::Impl {
                            {"cost", json{{"amount", costAmount}, {"currency", currency}}}}},
             {"summary", summary},
             {"payloadState", payloadState},
+            {"ownerHostId", ownerHostId},
+            {"ownerHostKind", ownerHostId.empty() ? std::string() : (selfOwned ? hostKind : ownerHostKindRaw)},
+            {"ownerHostOnline", ownerOnline},
+            {"selfOwned", selfOwned},
+            {"crossHost", crossHost},
+            {"controlAvailable", controlAvailable},
             {"archivedAt", archivedAt > 0 ? json(archivedAt) : json(nullptr)},
             {"expiresAt", expiresAt > 0 ? json(expiresAt) : json(nullptr)},
             {"payloadExpiresAt", payloadExpiresAt > 0 ? json(payloadExpiresAt) : json(nullptr)},
@@ -1293,8 +1309,11 @@ struct AgentIndex::Impl {
         "t.repo_path,t.status,t.stop_reason,t.error,t.summary,t.payload_state,t.autonomy,"
         "t.auto_approve,t.created_at,t.finished_at,t.duration_ms,t.prompt_ref,t.output_ref,"
         "t.thought_ref,t.archived_at,t.expires_at,t.payload_expires_at,"
-        "u.total_tokens,u.context_size,u.cost_amount,u.currency "
-        "FROM tasks t LEFT JOIN usage_records u ON u.id=t.id ";
+        "u.total_tokens,u.context_size,u.cost_amount,u.currency,"
+        "t.owner_host_id,h.kind AS owner_host_kind,h.lease_expires_at AS owner_host_lease,"
+        "h.pipe_name AS owner_host_pipe "
+        "FROM tasks t LEFT JOIN usage_records u ON u.id=t.id "
+        "LEFT JOIN hosts h ON h.host_id=t.owner_host_id ";
 
     json TasksForUiLocked(const json& params) {
         const std::string repoPath = Trim(JStr(params, "repoPath"));
@@ -6095,6 +6114,41 @@ bool AgentIndex::GetTaskOwnerHost(const std::string& taskId, std::string& ownerH
     if (sqlite3_step(st.stmt) != SQLITE_ROW) return false;
     ownerHostId = RowStr(st.stmt, 0);
     return !ownerHostId.empty();
+}
+
+bool AgentIndex::HostMeta(const std::string& hostId, std::string& kind, bool& online) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready || hostId.empty()) return false;
+    SqliteStmt st;
+    if (!d.Prepare("SELECT kind, pipe_name, lease_expires_at FROM hosts WHERE host_id=?", st))
+        return false;
+    BindText(st.stmt, 1, hostId);
+    if (sqlite3_step(st.stmt) != SQLITE_ROW) return false;
+    kind = RowStr(st.stmt, 0);
+    online = !RowStr(st.stmt, 1).empty() && RowInt(st.stmt, 2) >= NowMs();
+    return true;
+}
+
+std::vector<std::string> AgentIndex::ActiveTaskOwnerHosts(int limitIn) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    std::vector<std::string> hosts;
+    if (!d.ready) return hosts;
+    const int limit = std::clamp(limitIn, 1, 64);
+    SqliteStmt st;
+    if (!d.Prepare("SELECT DISTINCT owner_host_id FROM tasks WHERE owner_host_id<>'' "
+                   "AND owner_host_id<>? AND status IN ('queued','starting','running',"
+                   "'waiting_permission','paused') ORDER BY owner_host_id LIMIT ?",
+                   st))
+        return hosts;
+    BindText(st.stmt, 1, d.hostId);
+    sqlite3_bind_int(st.stmt, 2, limit);
+    while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+        const std::string hostId = RowStr(st.stmt, 0);
+        if (!hostId.empty()) hosts.push_back(hostId);
+    }
+    return hosts;
 }
 
 bool AgentIndex::AdmissionAllows() {

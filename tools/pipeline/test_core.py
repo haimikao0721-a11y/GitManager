@@ -1631,6 +1631,7 @@ def main() -> int:
                 mock_extension("mock-agent", "mockagent", agent_log, "agent"),
                 mock_extension("mock-fallback", "mockfallback", fallback_log, "fallback"),
                 mock_extension("mock-steps", "mocksteps", steps_log, "steps"),
+                mock_extension("mock-perm", "mockperm", work / "mock-perm.log", "permission"),
             ):
                 agent_cfg["agentExtensions"].append(ext)
             core.rpc("config.save", {"config": agent_cfg})
@@ -2320,8 +2321,139 @@ def main() -> int:
                     and sum(1 for host in mirror_hosts if host.get("kind") == "desktop") >= 2,
                     "second host receives cross-host task events and sees both hosts registered",
                 )
+
+                # Cross-host task control: tasks owned by mirror_core are shown
+                # live on core and controlled through the owner host IPC proxy.
+                mirror_host_id = mirror_core.rpc("agent.index.status", {}).get("hostId")
+
+                def wait_cross_status(task_id: str, statuses: set[str], timeout: float = 15.0) -> dict:
+                    deadline = time.time() + timeout
+                    latest: dict = {}
+                    while time.time() < deadline:
+                        try:
+                            latest = core.rpc("agent.task.get", {"id": task_id}).get("task") or {}
+                        except Exception:
+                            latest = {}
+                        if latest.get("status") in statuses:
+                            return latest
+                        time.sleep(0.1)
+                    return latest
+
+                mirror_perm_task = mirror_core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockperm",
+                        "prompt": "Cross-host permission task.",
+                        "repoPath": str(repo),
+                        "autonomy": "collaborate",
+                    },
+                )["task"]
+                waiting_remote = wait_cross_status(mirror_perm_task["id"], {"waiting_permission"})
+                remote_list = core.rpc("agent.task.list", {"limit": 120})
+                listed_remote = next(
+                    (item for item in remote_list.get("tasks", []) if item.get("id") == mirror_perm_task["id"]),
+                    None,
+                )
+                check(
+                    waiting_remote.get("status") == "waiting_permission"
+                    and waiting_remote.get("ownerHostId") == mirror_host_id
+                    and waiting_remote.get("crossHost") is True
+                    and waiting_remote.get("proxied") is True
+                    and waiting_remote.get("ownerHostOnline") is True
+                    and bool((waiting_remote.get("pendingPermission") or {}).get("options")),
+                    "cross-host agent.task.get proxies to the task owner and returns live pending permission",
+                )
+                check(
+                    listed_remote is not None
+                    and listed_remote.get("ownerHostId") == mirror_host_id
+                    and listed_remote.get("crossHost") is True
+                    and listed_remote.get("ownerHostOnline") is True
+                    and listed_remote.get("controlAvailable") is True
+                    and listed_remote.get("liveRemote") is True
+                    and bool((listed_remote.get("pendingPermission") or {}).get("options"))
+                    and remote_list.get("remoteLiveTasks", 0) >= 1
+                    and any(
+                        host.get("hostId") == mirror_host_id and host.get("ok")
+                        for host in remote_list.get("remoteHosts", [])
+                    ),
+                    "cross-host agent.task.list merges live owner-host tasks with pending permission state",
+                )
+                permission_result = core.rpc(
+                    "agent.task.permission",
+                    {"taskId": mirror_perm_task["id"], "outcome": "selected", "optionId": "allow-once"},
+                )
+                finished_remote = wait_cross_status(
+                    mirror_perm_task["id"], {"completed", "failed", "cancelled"}
+                )
+                check(
+                    permission_result.get("ok") is True
+                    and permission_result.get("proxied") is True
+                    and permission_result.get("ownerHostId") == mirror_host_id
+                    and finished_remote.get("status") == "completed"
+                    and "PERMISSION_ALLOWED:allow-once" in (finished_remote.get("outputText") or ""),
+                    "cross-host agent.task.permission is routed to owner host and resumes the remote task",
+                )
+
+                cancel_remote_task = mirror_core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockperm",
+                        "prompt": "Cross-host cancel task.",
+                        "repoPath": str(repo),
+                        "autonomy": "collaborate",
+                    },
+                )["task"]
+                wait_cross_status(cancel_remote_task["id"], {"waiting_permission"})
+                cancel_result = core.rpc("agent.task.cancel", {"id": cancel_remote_task["id"]})
+                cancelled_remote = wait_cross_status(
+                    cancel_remote_task["id"], {"cancelled", "failed", "completed"}
+                )
+                check(
+                    cancel_result.get("ok") is True
+                    and cancel_result.get("proxied") is True
+                    and cancelled_remote.get("status") == "cancelled",
+                    "cross-host agent.task.cancel is routed to owner host",
+                )
+
+                pause_remote_task = mirror_core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockperm",
+                        "prompt": "Cross-host pause task.",
+                        "repoPath": str(repo),
+                        "autonomy": "collaborate",
+                    },
+                )["task"]
+                wait_cross_status(pause_remote_task["id"], {"waiting_permission"})
+                pause_result = core.rpc("agent.task.pause", {"id": pause_remote_task["id"]})
+                paused_remote = wait_cross_status(
+                    pause_remote_task["id"], {"paused", "cancelled", "failed", "completed"}
+                )
+                check(
+                    pause_result.get("ok") is True
+                    and pause_result.get("proxied") is True
+                    and paused_remote.get("status") == "paused",
+                    "cross-host agent.task.pause is routed to owner host",
+                )
+                offline_remote_task_id = pause_remote_task["id"]
             finally:
                 mirror_core.stop()
+            offline_remote = core.rpc("agent.task.get", {"id": offline_remote_task_id})
+            offline_remote_task = offline_remote.get("task") or {}
+            offline_cancel_blocked = False
+            try:
+                core.rpc("agent.task.cancel", {"id": offline_remote_task_id})
+            except Exception:
+                offline_cancel_blocked = True
+            check(
+                offline_remote.get("proxied") is False
+                and offline_remote.get("indexedFallback") is True
+                and offline_remote_task.get("id") == offline_remote_task_id
+                and offline_remote_task.get("ownerOffline") is True
+                and offline_remote_task.get("controlAvailable") is False
+                and offline_cancel_blocked,
+                "agent.task.get falls back to indexed snapshot when owner host is offline; controls reject",
+            )
             global_state_res = core.rpc("agent.globalState.get", {})
             global_state_path = Path(global_state_res.get("path") or "")
             global_state = global_state_res.get("state") or {}
@@ -3285,6 +3417,12 @@ def main() -> int:
                     raise RuntimeError("standalone MCP server closed unexpectedly")
                 return json.loads(line)
 
+            standalone_owner_route_ok = False
+            standalone_listed_ok = False
+            standalone_permission_ok = False
+            standalone_cancel_ok = False
+            standalone_stdio_after_control_ok = False
+            standalone_desktop = None
             try:
                 standalone_init = standalone_request(
                     "initialize",
@@ -3327,7 +3465,131 @@ def main() -> int:
                     if not standalone_state_result.get("isError")
                     else {}
                 )
+
+                # Desktop UI ownership: a standalone MCP host starts a task
+                # while no desktop host exists; a desktop host on the same
+                # data directory then sees the live remote task and controls
+                # it through the MCP host's IPC endpoint.
+                def standalone_tool(name: str, arguments: dict) -> dict:
+                    resp = standalone_request("tools/call", {"name": name, "arguments": arguments})
+                    result = resp.get("result") or {}
+                    content = (result.get("content") or [{}])[0]
+                    if result.get("isError"):
+                        raise RuntimeError(content.get("text", "standalone MCP tool failed"))
+                    return json.loads(content.get("text", "{}"))
+
+                standalone_perm_start = standalone_tool(
+                    "agent_dispatch",
+                    {
+                        "alias": "mockperm",
+                        "prompt": "MCP-owned permission task.",
+                        "wait": False,
+                    },
+                )
+                standalone_perm_id = standalone_perm_start.get("taskId") or ""
+                standalone_cancel_start = standalone_tool(
+                    "agent_dispatch",
+                    {
+                        "alias": "mockperm",
+                        "prompt": "MCP-owned cancel task.",
+                        "wait": False,
+                    },
+                )
+                standalone_cancel_id = standalone_cancel_start.get("taskId") or ""
+                standalone_desktop = Core(
+                    args.core,
+                    args.web,
+                    standalone_work,
+                    instance=f"{standalone_work.name}-desktop",
+                )
+                standalone_desktop.wait()
+
+                def wait_standalone_status(task_id: str, statuses: set[str], timeout: float = 15.0) -> dict:
+                    deadline = time.time() + timeout
+                    latest: dict = {}
+                    while time.time() < deadline:
+                        try:
+                            latest = standalone_desktop.rpc("agent.task.get", {"id": task_id}).get("task") or {}
+                        except Exception:
+                            latest = {}
+                        if latest.get("status") in statuses:
+                            return latest
+                        time.sleep(0.1)
+                    return latest
+
+                mcp_hosts = standalone_desktop.rpc("agent.hosts.list", {}).get("hosts", [])
+                mcp_host_id = next((host.get("hostId") for host in mcp_hosts if host.get("kind") == "mcp"), "")
+                standalone_waiting = wait_standalone_status(standalone_perm_id, {"waiting_permission"})
+                standalone_owner_route_ok = (
+                    bool(mcp_host_id)
+                    and standalone_waiting.get("status") == "waiting_permission"
+                    and standalone_waiting.get("ownerHostId") == mcp_host_id
+                    and standalone_waiting.get("ownerHostKind") == "mcp"
+                    and standalone_waiting.get("crossHost") is True
+                    and standalone_waiting.get("proxied") is True
+                    and standalone_waiting.get("ownerHostOnline") is True
+                    and bool((standalone_waiting.get("pendingPermission") or {}).get("options"))
+                )
+                standalone_task_list = standalone_desktop.rpc("agent.task.list", {"limit": 120})
+                standalone_listed = next(
+                    (item for item in standalone_task_list.get("tasks", []) if item.get("id") == standalone_perm_id),
+                    None,
+                )
+                standalone_listed_ok = (
+                    standalone_listed is not None
+                    and standalone_listed.get("ownerHostId") == mcp_host_id
+                    and standalone_listed.get("ownerHostKind") == "mcp"
+                    and standalone_listed.get("crossHost") is True
+                    and standalone_listed.get("ownerHostOnline") is True
+                    and standalone_listed.get("controlAvailable") is True
+                    and standalone_listed.get("liveRemote") is True
+                    and bool((standalone_listed.get("pendingPermission") or {}).get("options"))
+                    and standalone_task_list.get("remoteLiveTasks", 0) >= 1
+                    and any(
+                        host.get("hostId") == mcp_host_id and host.get("ok")
+                        for host in standalone_task_list.get("remoteHosts", [])
+                    )
+                )
+                standalone_perm_res = standalone_desktop.rpc(
+                    "agent.task.permission",
+                    {"taskId": standalone_perm_id, "outcome": "selected", "optionId": "allow-once"},
+                )
+                standalone_done = wait_standalone_status(
+                    standalone_perm_id, {"completed", "failed", "cancelled"}
+                )
+                standalone_permission_ok = (
+                    standalone_perm_res.get("ok") is True
+                    and standalone_perm_res.get("proxied") is True
+                    and standalone_perm_res.get("ownerHostId") == mcp_host_id
+                    and standalone_done.get("status") == "completed"
+                    and "PERMISSION_ALLOWED:allow-once" in (standalone_done.get("outputText") or "")
+                )
+
+                wait_standalone_status(standalone_cancel_id, {"waiting_permission"})
+                standalone_cancel_res = standalone_desktop.rpc(
+                    "agent.task.cancel", {"id": standalone_cancel_id}
+                )
+                standalone_cancelled = wait_standalone_status(
+                    standalone_cancel_id, {"cancelled", "failed", "completed"}
+                )
+                standalone_cancel_ok = (
+                    standalone_cancel_res.get("ok") is True
+                    and standalone_cancel_res.get("proxied") is True
+                    and standalone_cancelled.get("status") == "cancelled"
+                )
+
+                # The standalone MCP host's own stdio tool still reports the
+                # completed task after external control.
+                stdio_task_get = standalone_tool("agent_task_get", {"taskId": standalone_perm_id})
+                standalone_stdio_after_control_ok = (
+                    (stdio_task_get.get("task") or {}).get("status") == "completed"
+                )
             finally:
+                if standalone_desktop is not None:
+                    try:
+                        standalone_desktop.stop()
+                    except Exception:
+                        pass
                 try:
                     standalone_mcp.stdin.close()
                 except Exception:
@@ -3347,6 +3609,14 @@ def main() -> int:
                 == str(standalone_db)
                 and standalone_db.exists(),
                 "standalone MCP server executes task locally when no desktop host is running",
+            )
+            check(
+                standalone_owner_route_ok and standalone_listed_ok,
+                "desktop host lists standalone-MCP-owned task live with owner host metadata",
+            )
+            check(
+                standalone_permission_ok and standalone_cancel_ok and standalone_stdio_after_control_ok,
+                "desktop host routes permission and cancel to standalone MCP host owning the task",
             )
 
             audit_log = core.config.parent / "logs" / "agent-audit.log"

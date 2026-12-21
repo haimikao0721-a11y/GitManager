@@ -7,7 +7,8 @@
 namespace gs {
 
 // Starts the local named-pipe RPC broker so other processes (for example
-// `gitcore --mcp-server`) can proxy task control calls to this desktop host.
+// the desktop host or a standalone `gitcore --mcp-server` owning tasks) can
+// receive proxied task control calls from other hosts.
 void StartHostIpcService();
 
 // Sends one newline-delimited JSON-RPC proxy request to a host pipe.

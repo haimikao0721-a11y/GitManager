@@ -11,6 +11,7 @@ import {
   History,
   RefreshCw,
   RotateCcw,
+  Server,
   ShieldCheck,
   Trash2
 } from 'lucide-react'
@@ -1219,6 +1220,25 @@ export function IndexPanel() {
                       >
                         {String(task.status ?? '')}
                       </Badge>
+                      {task.crossHost ? (
+                        <Badge
+                          variant={task.ownerHostOnline === false ? 'warning' : 'accent'}
+                          title={`${String(task.ownerHostKind ?? '')} · ${String(task.ownerHostId ?? '')}`}
+                        >
+                          <Server className="mr-1 h-3 w-3" />
+                          {task.ownerHostKind === 'mcp'
+                            ? en
+                              ? 'MCP host'
+                              : 'MCP 宿主'
+                            : task.ownerHostKind === 'desktop' || task.ownerHostKind === 'native-desktop'
+                              ? en
+                                ? 'Desktop host'
+                                : '桌面宿主'
+                              : String(task.ownerHostKind || (en ? 'Remote host' : '远程宿主'))}
+                          {' · '}
+                          {task.ownerHostOnline === false ? (en ? 'offline' : '离线') : en ? 'live' : '在线'}
+                        </Badge>
+                      ) : null}
                       {archived ? <Badge variant="warning">{en ? 'archived' : '已归档'}</Badge> : null}
                       {skeleton ? <Badge variant="warning">{en ? 'skeleton' : '仅骨架'}</Badge> : null}
                       {task.configValues?.model ? (

@@ -113,8 +113,23 @@ void StartTaskEventMirrorThread() {
                     if (!event.is_object()) continue;
                     const long long seq = event.value("seq", 0LL);
                     lastSeq = std::max(lastSeq, seq);
-                    const json& task = event.contains("task") && event["task"].is_object() ? event["task"] : json();
+                    const std::string ownerHostId = event.value("ownerHostId", std::string{});
+                    json task = event.contains("task") && event["task"].is_object() ? event["task"] : json();
                     if (!task.is_object() || task.empty()) continue;
+                    if (!ownerHostId.empty()) {
+                        task["ownerHostId"] = ownerHostId;
+                        task["selfOwned"] = false;
+                        task["crossHost"] = ownerHostId != AgentIndex::Instance().HostId();
+                        std::string ownerKind;
+                        bool ownerOnline = false;
+                        if (AgentIndex::Instance().HostMeta(ownerHostId, ownerKind, ownerOnline)) {
+                            task["ownerHostKind"] = ownerKind;
+                            task["ownerHostOnline"] = ownerOnline;
+                        } else {
+                            task["ownerHostOnline"] = false;
+                        }
+                        task["controlAvailable"] = ownerOnline;
+                    }
                     AgentTaskManager::Instance().EmitMirroredEvent(event.value("event", ""), task);
                 }
             } catch (...) {
@@ -174,7 +189,7 @@ void StartHostIpcService() {
     auto& index = AgentIndex::Instance();
     if (!index.Ready()) return;
     const std::string kind = index.HostKind();
-    if (kind != "desktop" && kind != "native-desktop") {
+    if (kind != "desktop" && kind != "native-desktop" && kind != "mcp") {
         started.store(false);
         return;
     }

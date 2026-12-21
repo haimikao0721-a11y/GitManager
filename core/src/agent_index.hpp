@@ -153,6 +153,8 @@ public:
     bool GetHostEndpoint(const std::string& hostId, std::string& pipeName,
                          std::string& token, std::string& kind);
     bool GetTaskOwnerHost(const std::string& taskId, std::string& ownerHostId);
+    bool HostMeta(const std::string& hostId, std::string& kind, bool& online);
+    std::vector<std::string> ActiveTaskOwnerHosts(int limit = 16);
 
 private:
     AgentIndex();

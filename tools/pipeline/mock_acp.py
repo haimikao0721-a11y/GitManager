@@ -156,7 +156,62 @@ def main() -> int:
             reply(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
             prompt_count += 1
-            if auth_mode == "steps":
+            if auth_mode == "permission":
+                perm_id = 900000 + prompt_count
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": perm_id,
+                        "method": "session/request_permission",
+                        "params": {
+                            "sessionId": session_id,
+                            "toolCall": {
+                                "toolCallId": "perm-1",
+                                "title": "Run integration command",
+                                "kind": "execute",
+                            },
+                            "options": [
+                                {
+                                    "optionId": "allow-once",
+                                    "name": "Allow once",
+                                    "kind": "allow_once",
+                                },
+                                {
+                                    "optionId": "allow-always",
+                                    "name": "Allow always",
+                                    "kind": "allow_always",
+                                },
+                                {
+                                    "optionId": "reject-once",
+                                    "name": "Reject",
+                                    "kind": "reject_once",
+                                },
+                            ],
+                        },
+                    }
+                )
+                outcome = {}
+                while True:
+                    raw_perm = sys.stdin.readline()
+                    if not raw_perm:
+                        break
+                    line_perm = raw_perm.strip()
+                    if not line_perm:
+                        continue
+                    try:
+                        msg_perm = json.loads(line_perm)
+                    except json.JSONDecodeError:
+                        continue
+                    log(msg_perm)
+                    if msg_perm.get("id") == perm_id:
+                        outcome = (msg_perm.get("result") or {}).get("outcome") or {}
+                        break
+                if outcome.get("outcome") == "selected":
+                    notify("PERMISSION_ALLOWED:" + str(outcome.get("optionId", "")) + "\n")
+                else:
+                    notify("PERMISSION_CANCELLED\n")
+                reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "steps":
                 # Exercise ACP's pending -> in_progress -> completed sequence;
                 # the last update intentionally omits the title.
                 update = {

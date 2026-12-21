@@ -93,8 +93,20 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
   const pendingCheckpointFinalizations = new Set<string>()
 
   const mergeTaskWithCheckpoint = (incoming: AgentTask, existing?: AgentTask): AgentTask => {
+    const merged: AgentTask = { ...incoming }
+    if (!merged.ownerHostId && existing?.ownerHostId) merged.ownerHostId = existing.ownerHostId
+    if (!merged.ownerHostKind && existing?.ownerHostKind) merged.ownerHostKind = existing.ownerHostKind
+    if (merged.ownerHostOnline === undefined && existing?.ownerHostOnline !== undefined) {
+      merged.ownerHostOnline = existing.ownerHostOnline
+    }
+    if (merged.controlAvailable === undefined && existing?.controlAvailable !== undefined) {
+      merged.controlAvailable = existing.controlAvailable
+    }
+    if (merged.crossHost === undefined && existing?.crossHost !== undefined) {
+      merged.crossHost = existing.crossHost
+    }
     const gitCheckpoint = incoming.gitCheckpoint ?? existing?.gitCheckpoint
-    return gitCheckpoint ? { ...incoming, gitCheckpoint } : incoming
+    return gitCheckpoint ? { ...merged, gitCheckpoint } : merged
   }
 
   const finalizeTaskCheckpoint = (task: AgentTask) => {
