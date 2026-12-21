@@ -3939,6 +3939,359 @@ def main() -> int:
                 "desktop host routes permission and cancel to standalone MCP host owning the task",
             )
 
+            # MCP security: read-only mode, repository allowlist, secret redaction
+            # and audit logging across isolated and shared-index MCP servers.
+            def start_policy_mcp(config_path: Path, repo_path: Path, extra_args: list[str]) -> tuple[subprocess.Popen, object, object, dict]:
+                process = subprocess.Popen(
+                    [
+                        str(args.core),
+                        "--mcp-server",
+                        "--config",
+                        str(config_path),
+                        "--repo",
+                        str(repo_path),
+                        *extra_args,
+                    ],
+                    cwd=str(Path(args.core).parent),
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    bufsize=1,
+                )
+                counter = {"id": 0}
+
+                def request(method: str, params: dict | None = None) -> dict:
+                    counter["id"] += 1
+                    request_id = counter["id"]
+                    process.stdin.write(
+                        json.dumps(
+                            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}}
+                        )
+                        + "\n"
+                    )
+                    process.stdin.flush()
+                    line = process.stdout.readline()
+                    if not line:
+                        raise RuntimeError(
+                            "security MCP server closed unexpectedly: "
+                            + (process.stderr.read() if process.stderr else "")
+                        )
+                    return json.loads(line)
+
+                def tool(name: str, arguments: dict) -> tuple[bool, str, dict]:
+                    response = request("tools/call", {"name": name, "arguments": arguments})
+                    if "error" in response:
+                        raise RuntimeError(f"MCP protocol error for {name}: {response['error']}")
+                    result = response.get("result") or {}
+                    content = result.get("content") or []
+                    text = content[0].get("text", "") if content else ""
+                    try:
+                        parsed = json.loads(text)
+                    except Exception:
+                        parsed = {}
+                    return bool(result.get("isError")), text, parsed if isinstance(parsed, dict) else {}
+
+                init = request(
+                    "initialize",
+                    {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "mcp-security-test", "version": "1"},
+                    },
+                )
+                process.stdin.write(
+                    json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
+                )
+                process.stdin.flush()
+                return process, request, tool, init
+
+            def stop_mcp_process(process: subprocess.Popen) -> None:
+                try:
+                    process.stdin.close()
+                except Exception:
+                    pass
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+            sec_root = work / "mcp-security"
+            sec_repo = sec_root / "repo"
+            sec_repo.mkdir(parents=True, exist_ok=True)
+            git(sec_repo, "init")
+            git(sec_repo, "config", "user.email", "sec@example.org")
+            git(sec_repo, "config", "user.name", "Security Tester")
+            raw_sk = "sk-test1234567890abcdef"
+            raw_ghp = "ghp_abcdefghijklmnopqrstuvwxyz"
+            raw_password = "supersecretvalue"
+            raw_bearer = "tok_abcdef1234567890"
+            (sec_repo / "secret.txt").write_text(
+                f"api_key={raw_sk}\n"
+                f"github={raw_ghp}\n"
+                f"password: {raw_password}\n"
+                f"Authorization: Bearer {raw_bearer}\n",
+                encoding="utf-8",
+            )
+            (sec_repo / "README.md").write_text("security test repo\n", encoding="utf-8")
+            git(sec_repo, "add", ".")
+            git(sec_repo, "commit", "-m", "security fixture")
+            sec_config = sec_root / "config" / "config.json"
+            sec_config.parent.mkdir(parents=True, exist_ok=True)
+            sec_config.write_text(
+                json.dumps(core.rpc("config.get")["config"], ensure_ascii=False),
+                encoding="utf-8",
+            )
+            sec_ro_proc, sec_ro_req, sec_ro_tool, sec_ro_init = start_policy_mcp(
+                sec_config, sec_repo, ["--mcp-read-only", "--mcp-allow-repo", str(sec_repo)]
+            )
+            try:
+                sec_tools = {
+                    tool.get("name")
+                    for tool in (sec_ro_req("tools/list", {}) or {}).get("result", {}).get("tools", [])
+                }
+                sec_expected_tools = {
+                    "agent_task_pause",
+                    "agent_checkpoints",
+                    "agent_checkpoint_validate",
+                    "agent_checkpoint_compare",
+                    "agent_checkpoint_restore",
+                    "agent_checkpoint_rollback",
+                    "agent_queue_status",
+                    "mcp_policy_status",
+                }
+                check(
+                    (sec_ro_init.get("result") or {}).get("serverInfo", {}).get("name")
+                    == "gitmanager-core"
+                    and sec_expected_tools <= sec_tools
+                    and "read-only" in ((sec_ro_init.get("result") or {}).get("instructions") or ""),
+                    f"external MCP exposes security/checkpoint/queue tools and policy instructions (missing: {sorted(sec_expected_tools - sec_tools)})",
+                )
+                err, text, policy_status = sec_ro_tool("mcp_policy_status", {})
+                check(
+                    not err
+                    and policy_status.get("readOnly") is True
+                    and policy_status.get("redact") is True
+                    and policy_status.get("allowlistActive") is True
+                    and len(policy_status.get("allowedRepos") or []) == 1
+                    and str(policy_status.get("auditLog", "")).endswith("mcp-audit.log"),
+                    "mcp_policy_status reports read-only, allowlist, redaction and audit log policy",
+                )
+                err, secret_text, secret_payload = sec_ro_tool(
+                    "repo_file", {"file": "secret.txt", "ref": "HEAD"}
+                )
+                secret_content = secret_payload.get("content", "") if not err else ""
+                check(
+                    not err
+                    and "api_key=" in secret_content
+                    and "[REDACTED]" in secret_content
+                    and all(
+                        raw not in secret_text
+                        for raw in (raw_sk, raw_ghp, raw_password, raw_bearer)
+                    ),
+                    "MCP tool output redacts API keys, tokens, passwords and bearer credentials",
+                )
+                denied_dispatch, denied_text, _ = sec_ro_tool(
+                    "agent_dispatch",
+                    {
+                        "alias": "mock",
+                        "prompt": "READONLY_PROMPT_SECRET_123",
+                        "repoPath": str(sec_repo),
+                    },
+                )
+                denied_restore, restore_text, _ = sec_ro_tool(
+                    "agent_checkpoint_restore", {"checkpointId": "chk_none"}
+                )
+                denied_asset, asset_text, _ = sec_ro_tool(
+                    "agent_asset_index", {"path": str(sec_repo / "secret.txt")}
+                )
+                denied_pause, pause_text, _ = sec_ro_tool(
+                    "agent_task_pause", {"taskId": "task_none"}
+                )
+                denied_permission, permission_text, _ = sec_ro_tool(
+                    "agent_permission", {"taskId": "task_none", "outcome": "cancelled"}
+                )
+                denied_cancel, cancel_text, _ = sec_ro_tool(
+                    "agent_cancel", {"taskId": "task_none"}
+                )
+                denied_rollback, rollback_text, _ = sec_ro_tool(
+                    "agent_checkpoint_rollback", {"checkpointId": "chk_none"}
+                )
+                check(
+                    denied_dispatch
+                    and denied_restore
+                    and denied_asset
+                    and denied_pause
+                    and denied_permission
+                    and denied_cancel
+                    and denied_rollback
+                    and all(
+                        "read-only" in text.lower()
+                        for text in (
+                            denied_text,
+                            restore_text,
+                            asset_text,
+                            pause_text,
+                            permission_text,
+                            cancel_text,
+                            rollback_text,
+                        )
+                    ),
+                    "MCP read-only mode blocks dispatch/permission/cancel/pause/asset/checkpoint write tools",
+                )
+                denied_repo, denied_repo_text, _ = sec_ro_tool(
+                    "repo_status", {"repoPath": str(work / "outside-repo")}
+                )
+                check(
+                    denied_repo and "allowlist" in denied_repo_text.lower(),
+                    "MCP repository allowlist rejects repositories outside configured roots",
+                )
+                bad_file_err, bad_file_text, _ = sec_ro_tool(
+                    "repo_file", {"file": f"{raw_ghp}.txt", "ref": "HEAD"}
+                )
+                sec_audit_path = sec_config.parent / "logs" / "mcp-audit.log"
+                time.sleep(0.15)
+                sec_audit_text = (
+                    sec_audit_path.read_text(encoding="utf-8", errors="ignore")
+                    if sec_audit_path.exists()
+                    else ""
+                )
+                check(
+                    sec_audit_path.exists()
+                    and '"event":"server_start"' in sec_audit_text
+                    and '"readOnly":true' in sec_audit_text
+                    and '"outcome":"ok"' in sec_audit_text
+                    and '"outcome":"denied"' in sec_audit_text
+                    and raw_sk not in sec_audit_text
+                    and raw_ghp not in sec_audit_text
+                    and raw_password not in sec_audit_text
+                    and "READONLY_PROMPT_SECRET_123" not in sec_audit_text
+                    and "[REDACTED]" in sec_audit_text,
+                    "MCP audit log records allow/deny outcomes and redacts secrets/prompts",
+                )
+            finally:
+                stop_mcp_process(sec_ro_proc)
+
+            sec_allow_proc, sec_allow_req, sec_allow_tool, _ = start_policy_mcp(
+                core.config, repo, ["--mcp-allow-repo", str(repo)]
+            )
+            try:
+                err, text, allow_status = sec_allow_tool("mcp_policy_status", {})
+                err_status, _, repo_status_allowed = sec_allow_tool("repo_status", {})
+                check(
+                    not err
+                    and allow_status.get("allowlistActive") is True
+                    and allow_status.get("readOnly") is False
+                    and not err_status
+                    and repo_status_allowed.get("repoPath") == str(repo),
+                    "MCP allowlist policy permits default allowed repository reads",
+                )
+                err_v2_repo, text_v2_repo, _ = sec_allow_tool(
+                    "repo_status", {"repoPath": str(v2_repo)}
+                )
+                check(
+                    err_v2_repo and "allowlist" in text_v2_repo.lower(),
+                    "MCP allowlist rejects disallowed repository path argument",
+                )
+                err_roots, text_roots, _ = sec_allow_tool(
+                    "repo_list", {"roots": [str(work)]}
+                )
+                check(
+                    err_roots and "allowlist" in text_roots.lower(),
+                    "MCP allowlist rejects explicit scan roots outside allowed repositories",
+                )
+                err_threads, _, threads_payload = sec_allow_tool(
+                    "agent_threads", {"includeArchived": True, "limit": 200}
+                )
+                listed_threads = threads_payload.get("threads", []) if not err_threads else []
+                check(
+                    not err_threads
+                    and len(listed_threads) >= 1
+                    and all(
+                        str(t.get("repoPath", "")).lower() != str(v2_repo).lower()
+                        for t in listed_threads
+                    )
+                    and threads_payload.get("allowlistFiltered") is True,
+                    "MCP allowlist filters indexed agent_threads to allowed repositories",
+                )
+                err_timeline, text_timeline, _ = sec_allow_tool(
+                    "agent_timeline", {"threadId": v2_thread_id}
+                )
+                err_task_v2, text_task_v2, _ = sec_allow_tool(
+                    "agent_task_get", {"taskId": v2_task_id}
+                )
+                err_task_ok, _, task_payload = sec_allow_tool(
+                    "agent_task_get", {"taskId": started["id"]}
+                )
+                err_transcript_v2, text_transcript_v2, _ = sec_allow_tool(
+                    "agent_task_transcript", {"taskId": v2_task_id}
+                )
+                check(
+                    err_timeline
+                    and "allowlist" in text_timeline.lower()
+                    and err_task_v2
+                    and "allowlist" in text_task_v2.lower()
+                    and not err_task_ok
+                    and (task_payload.get("task") or {}).get("id") == started["id"]
+                    and err_transcript_v2
+                    and "allowlist" in text_transcript_v2.lower(),
+                    "MCP allowlist enforces timeline/task/transcript access by owning repository",
+                )
+                err_cp_list, _, cp_payload = sec_allow_tool(
+                    "agent_checkpoints", {"includeArchived": True, "limit": 200}
+                )
+                cp_rows = cp_payload.get("checkpoints", []) if not err_cp_list else []
+                err_cp_val, text_cp_val, _ = sec_allow_tool(
+                    "agent_checkpoint_validate", {"checkpointId": v2_checkpoint_id}
+                )
+                err_cp_cmp, text_cp_cmp, _ = sec_allow_tool(
+                    "agent_checkpoint_compare", {"fromCheckpointId": v2_checkpoint_id}
+                )
+                check(
+                    not err_cp_list
+                    and all(
+                        str(cp.get("worktreePath", "")).lower() != str(v2_repo).lower()
+                        for cp in cp_rows
+                    )
+                    and cp_payload.get("allowlistFiltered") is True
+                    and err_cp_val
+                    and "allowlist" in text_cp_val.lower()
+                    and err_cp_cmp
+                    and "allowlist" in text_cp_cmp.lower(),
+                    "MCP allowlist filters checkpoint list and blocks disallowed checkpoint validate/compare",
+                )
+                err_grep, _, grep_payload = sec_allow_tool(
+                    "agent_grep_search", {"query": "first part", "limit": 50}
+                )
+                err_global, _, global_payload = sec_allow_tool("agent_global_state", {})
+                recent_threads = ((global_payload.get("state") or {}).get("recentThreads") or [])
+                check(
+                    not err_grep
+                    and all(hit.get("sourceId") != v2_task_id for hit in grep_payload.get("hits", []))
+                    and grep_payload.get("allowlistFiltered") is True
+                    and not err_global
+                    and (global_payload.get("state") or {}).get("allowlistFiltered") is True
+                    and all(
+                        str(thread.get("repoPath", "")).lower() != str(v2_repo).lower()
+                        for thread in recent_threads
+                    ),
+                    "MCP allowlist filters grep hits and global state recent threads",
+                )
+                err_asset_index, text_asset_index, _ = sec_allow_tool(
+                    "agent_asset_index", {"path": str(work / "asset-b.jpg")}
+                )
+                err_queue, _, queue_payload = sec_allow_tool("agent_queue_status", {})
+                check(
+                    err_asset_index
+                    and "allowlist" in text_asset_index.lower()
+                    and not err_queue
+                    and (queue_payload.get("resources") or {}).get("index", {}).get("ready") is True,
+                    "MCP allowlist blocks asset indexing outside allowed repos and exposes queue status",
+                )
+            finally:
+                stop_mcp_process(sec_allow_proc)
+
             audit_log = core.config.parent / "logs" / "agent-audit.log"
             audit_text = audit_log.read_text(encoding="utf-8", errors="ignore") if audit_log.exists() else ""
             check(

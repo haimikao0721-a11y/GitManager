@@ -10,6 +10,11 @@ gitcore.exe --mcp-server [--config <config.json>] [--repo <仓库路径>]
 
 - `--config`：指定 `config.json` 路径（默认与桌面端一致，使用数据目录探测顺序）。核心会以该配置父目录作为数据目录，读取 `terminal-blocks.json`、`evidence-packs.json`，并使用其中的 `scanRoots` 与已启用 ACP 扩展。
 - `--repo`：默认仓库路径；多数仓库工具与 `gitmgr://repo/*` 资源在未显式传 `repoPath` 时使用它。
+- `--mcp-read-only`（别名 `--mcp-ro`）：只读模式，禁用所有写入/副作用工具（见下方“安全策略”）。
+- `--mcp-allow-repo <路径>`：可重复传入，启用仓库白名单；空白名单表示不限制仓库。
+- `--mcp-allow-repos <p1;p2;...>`：分号分隔的仓库白名单（便于脚本调用）。
+- `--mcp-no-redact`：关闭工具输出/资源内容/审计参数中的密钥脱敏（默认开启脱敏）。
+- 环境变量：`GITMGR_MCP_ALLOW_REPOS`（分号分隔白名单）、`GITMGR_MCP_READ_ONLY=1`、`GITMGR_MCP_REDACT=0`（等价于关闭脱敏）；命令行参数与环境变量会合并。
 - 未传 `--repo` 且工具参数没有 `repoPath` 时，按顺序解析：参数 `repoPath` → `--repo` → 当前目录向上最近的 `.git` 祖先 → 当前目录。
 
 MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio MCP）：
@@ -87,6 +92,14 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 | `agent_global_state` | – | 读取共享全局状态文件内容（索引位置、保留策略、宿主、近期线程关键节点） |
 | `agent_assets` | `{kind?, ownerType?, ownerId?, includeArchived?, limit?}` | 列出源数据索引（图片/视频/音频/文档等文件的位置与元数据） |
 | `agent_asset_index` | `{path, kind?, ownerType?, ownerId?, authorAlias?, authorModel?}` | 将已存在的本地媒体/文档文件登记为源数据索引，不复制或移动内容 |
+| `agent_task_pause` | `{taskId}` | 暂停运行中的任务（写工具；只读模式禁用） |
+| `agent_checkpoints` | `{repoPath?, threadId?, taskId?, checkpointId?, includeArchived?, limit?}` | 列出 SQLite 索引中的检查点（分支/HEAD/restoreAvailable/补丁与快照引用），受仓库白名单过滤 |
+| `agent_checkpoint_validate` | `{checkpointId}` | 校验检查点仓储、基线提交、v2 补丁/未跟踪快照与路径安全 |
+| `agent_checkpoint_compare` | `{fromCheckpointId?\|fromNodeId?, toCheckpointId?\|toNodeId?, mode?}` | 对比两个检查点，或默认对比基线 vs after 快照/当前工作区 |
+| `agent_checkpoint_restore` | `{checkpointId, state?: "baseline"\|"after", branch?, applySnapshots?}` | 在新分支/worktree 中恢复检查点（写工具；只读模式禁用，不改动原工作区） |
+| `agent_checkpoint_rollback` | `{checkpointId?\|nodeId?, state?, branch?, applySnapshots?}` | 按检查点或任意节点关联检查点安全回滚到新 worktree（写工具；只读模式禁用） |
+| `agent_queue_status` | – | 读取资源档位/保留策略/索引状态与并发限制 |
+| `mcp_policy_status` | – | 返回当前 MCP 安全策略（readOnly/redact/allowlist/audit 日志路径）与计数 |
 
 ### 任务代理与独立运行
 
@@ -112,7 +125,8 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 | `gitmgr://terminal/evidence` | `application/json` | 最多 30 个证物袋的元数据（不含 Markdown） |
 | `gitmgr://terminal/evidence/<id>` | `text/markdown` | 指定证物袋的 Markdown 内容 |
 | `gitmgr://state/global` | `application/json` | 共享全局状态视图（索引位置、保留策略、宿主、近期线程与关键节点） |
-| `gitmgr://agent/threads` | `application/json` | SQLite 索引中的 Agent 会话线程列表 |
+| `gitmgr://agent/threads` | `application/json` | SQLite 索引中的 Agent 会话线程列表（受白名单过滤） |
+| `gitmgr://agent/checkpoints` | `application/json` | SQLite 索引中的检查点列表（受白名单过滤） |
 | `gitmgr://repo/status` | `application/json` | 默认仓库状态（需配置 `--repo` 或当前目录可解析仓库） |
 | `gitmgr://repo/diff` | `application/json` | 默认仓库未暂存 Diff |
 | `gitmgr://repo/history` | `application/json` | 默认仓库最近 40 条提交 |
@@ -136,11 +150,23 @@ MCP 客户端配置示例（Claude Desktop / Cursor / Codex / OpenCode 等 stdio
 - 桌面端/独立模式切换：`gitcore --mcp-server` 在发现运行中的桌面宿主（`desktop` / `native-desktop`）时会把新任务代理给桌面宿主执行；没有桌面宿主或管道连接失败时在自己进程内执行。任务所属宿主记录在 SQLite `tasks.owner_host_id`，后续 `agent_task_get` / `agent_wait` / `agent_permission` / `agent_cancel` 按 owner 路由到对应宿主命名管道。
 - 多进程并发：并发槽位由 SQLite `task_slots` 租约跨进程共享，所有入口（桌面、MCP、评审/赛马/Fusion 子任务）共用同一并发上限；owner 宿主失联时其他进程可接管槽位，但不会自动重放已中断任务。
 
+## 安全策略（白名单 / 只读 / 脱敏 / 审计）
+
+- **仓库白名单（allowlist）**：配置一个或多个允许的仓库/目录根后，所有仓库参数（`repoPath`、`--repo` 默认仓库、`repo_list.roots`）必须位于白名单目录内（规范化绝对路径、大小写不敏感、按路径分隔符边界匹配），否则返回 `isError` 且文本包含 `allowlist` 拒绝原因。白名单同时约束：
+  - `repo_list` 结果只返回允许仓库；显式 `roots` 在白名单外直接拒绝；
+  - `terminal_recent_commands` / `terminal_evidence` 及 `gitmgr://terminal/evidence/<id>` 过滤或拒绝非白名单仓库的同步条目；
+  - `agent_threads` / `agent_global_state` 的线程列表、`agent_timeline`、`agent_task_get/wait/permission/cancel/pause/transcript`、`agent_checkpoints`、`agent_checkpoint_validate/compare/restore/rollback`、`agent_grep_search`（按来源反查仓库）以及 `agent_asset_index` 路径都执行同一白名单检查；未知/无仓库归属的任务与来源默认拒绝（fail closed）。
+  - 任务/检查点/资源对外可见字段仍保持兼容，过滤结果附带 `allowlistFiltered: true`。
+- **只读模式**：`--mcp-read-only` 时下列写工具在 `CallTool` 前被拒绝（`isError: true`，文本含 `read-only MCP mode`）：`agent_dispatch`、`agent_permission`、`agent_cancel`、`agent_task_pause`、`agent_asset_index`、`agent_checkpoint_restore`、`agent_checkpoint_rollback`。仓库读取、终端/索引查询、`agent_wait`/`agent_task_get`、检查点列表/校验/对比、`agent_queue_status`、`mcp_policy_status` 与资源读取仍可用。
+- **脱敏（默认开启）**：工具 JSON 输出、资源内容、工具错误文本与审计日志中的字符串都递归脱敏；覆盖 PEM 私钥块、`sk-*`/`rk-*`/`pk-*`、GitHub `ghp_*`/`gho_*`/`ghs_*`/`github_pat_*`、Slack `xox*-*`、AWS `AKIA*`、Google `AIza*`、JWT、`Bearer <token>`、`password/token/secret/api_key/authorization` 键值与 URL 内嵌凭据，替换为 `[REDACTED]`/`[REDACTED_PRIVATE_KEY]`。`mcp_policy_status` 的 counters 统计脱敏次数。需要原始输出时显式传 `--mcp-no-redact`（不建议）。
+- **审计日志**：默认写入 `<dataDir>/logs/mcp-audit.log`，每行 `ISO时间 + JSON`（超过 5 MB 轮转为 `.1`）。记录 `server_start`（readOnly/redact/allowedRepos/auditLog）、每次 `tools/call`（工具名、outcome `ok`/`denied`/`error`/`unknown`、耗时、脱敏后的参数摘要、截断错误）与 `resources/read`（URI、outcome、耗时）。参数摘要只保留仓库/任务/检查点/模式/文件等安全字段与长度，**不记录 prompt、文件正文或配置值内容**，并对字符串再次脱敏；被白名单或只读模式拒绝的调用同样记录为 `denied`。`mcp_policy_status.counters` 提供 `toolCalls`/`resourceReads`/`denied`/`errors`/`redactions` 计数。
+
 ## 安全说明
 
 - 只读仓库工具不会修改工作区、分支或配置；`repo_list` 的 `roots` 参数也不会写入 `scanRoots`。
-- `agent_dispatch` 会真正启动本机已启用的 ACP CLI 子进程并把提示词发送给对应 provider；默认 `collaborate` 风格不自动批准权限请求。`auto` / `unattended` 或显式 `autoApprove` 会按既有策略自动批准非破坏性权限，破坏性操作仍需权限应答。
-- 服务本身仅通过 stdio 与宿主通信，不监听网络端口；日志和审计仍写入数据目录 `logs/`（5 MB 轮转）。
+- `agent_dispatch` 会真正启动本机已启用的 ACP CLI 子进程并把提示词发送给对应 provider；默认 `collaborate` 风格不自动批准权限请求。`auto` / `unattended` 或显式 `autoApprove` 会按既有策略自动批准非破坏性权限，破坏性操作仍需权限应答。MCP 只读模式会阻止 `agent_dispatch` 及所有任务控制/检查点写入工具。
+- 检查点恢复/回滚只在新分支/worktree 中应用补丁与未跟踪文件，失败时清理新 worktree，不修改原工作区；外部 provider 会话状态与 shell/网络副作用不可回滚。
+- 服务本身仅通过 stdio 与宿主通信，不监听网络端口；日志和审计仍写入数据目录 `logs/`（5 MB 轮转）。白名单为空时保持历史兼容（允许本机所有可解析仓库）；生产/共享环境建议显式配置 `--mcp-allow-repo` 或 `GITMGR_MCP_ALLOW_REPOS`。
 
 ## 相关文档
 

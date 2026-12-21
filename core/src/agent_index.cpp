@@ -4738,6 +4738,102 @@ json AgentIndex::RollbackCheckpoint(const json& params) {
     return result;
 }
 
+json AgentIndex::ListCheckpoints(const json& params) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(JStr(params, "checkpointId"));
+    const std::string threadId = Trim(JStr(params, "threadId"));
+    const std::string taskId = Trim(JStr(params, "taskId"));
+    const std::string repoPath = Trim(JStr(params, "repoPath"));
+    const bool includeArchived = JBool(params, "includeArchived", false);
+    const int limit = static_cast<int>(std::clamp<long long>(JInt(params, "limit", 100), 1, 500));
+    std::string sql = "SELECT * FROM checkpoints WHERE 1=1";
+    std::vector<std::string> bindings;
+    if (!checkpointId.empty()) {
+        sql += " AND id=?";
+        bindings.push_back(checkpointId);
+    }
+    if (!threadId.empty()) {
+        sql += " AND thread_id=?";
+        bindings.push_back(threadId);
+    }
+    if (!taskId.empty()) {
+        sql += " AND task_id=?";
+        bindings.push_back(taskId);
+    }
+    if (!repoPath.empty()) {
+        sql += " AND worktree_path=?";
+        bindings.push_back(repoPath);
+    }
+    if (!includeArchived) sql += " AND archived_at IS NULL";
+    sql += " ORDER BY created_at DESC, id DESC LIMIT ?";
+    SqliteStmt st;
+    if (!d.Prepare(sql, st)) throw std::runtime_error("failed to list checkpoints");
+    int idx = 1;
+    for (const auto& binding : bindings) BindText(st.stmt, idx++, binding);
+    sqlite3_bind_int(st.stmt, idx, limit);
+    json rows = json::array();
+    while (sqlite3_step(st.stmt) == SQLITE_ROW) rows.push_back(RowJson(st.stmt));
+    return json{{"ok", true}, {"checkpoints", rows}, {"count", rows.size()}, {"limit", limit}};
+}
+
+std::string AgentIndex::GetTaskRepoPath(const std::string& taskIdIn) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    const std::string taskId = Trim(taskIdIn);
+    if (!d.ready || taskId.empty()) return {};
+    SqliteStmt st;
+    if (!d.Prepare("SELECT repo_path FROM tasks WHERE id=?", st)) return {};
+    BindText(st.stmt, 1, taskId);
+    if (sqlite3_step(st.stmt) != SQLITE_ROW) return {};
+    return RowStr(st.stmt, 0);
+}
+
+std::string AgentIndex::GetThreadRepoPath(const std::string& threadIdIn) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    const std::string threadId = Trim(threadIdIn);
+    if (!d.ready || threadId.empty()) return {};
+    SqliteStmt st;
+    if (!d.Prepare("SELECT repo_path FROM threads WHERE id=?", st)) return {};
+    BindText(st.stmt, 1, threadId);
+    if (sqlite3_step(st.stmt) != SQLITE_ROW) return {};
+    return RowStr(st.stmt, 0);
+}
+
+std::string AgentIndex::GetSourceRepoPath(const std::string& sourceType, const std::string& sourceId) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) return {};
+    const std::string type = LowerAscii(Trim(sourceType));
+    const std::string id = Trim(sourceId);
+    if (id.empty()) return {};
+    if (type == "task") return GetTaskRepoPath(id);
+    if (type == "evidence" || type == "terminal_command") {
+        const std::string artifactId = type == "evidence" ? ("evidence:" + id) : id;
+        SqliteStmt st;
+        if (d.Prepare("SELECT summary FROM artifacts WHERE id=?", st)) {
+            BindText(st.stmt, 1, artifactId);
+            if (sqlite3_step(st.stmt) == SQLITE_ROW) {
+                const json summary = json::parse(RowStr(st.stmt, 0), nullptr, false);
+                if (!summary.is_discarded() && summary.is_object()) {
+                    const std::string repoPath = JStr(summary, "repoPath");
+                    if (!repoPath.empty()) return repoPath;
+                }
+            }
+        }
+        SqliteStmt tag;
+        if (d.Prepare("SELECT value FROM tags WHERE entity_type='artifact' AND entity_id=? "
+                      "AND namespace='repo' ORDER BY rowid DESC LIMIT 1",
+                      tag)) {
+            BindText(tag.stmt, 1, artifactId);
+            if (sqlite3_step(tag.stmt) == SQLITE_ROW) return RowStr(tag.stmt, 0);
+        }
+    }
+    return {};
+}
+
 namespace {
 
 std::string CsvEscape(const std::string& value) {

@@ -15,6 +15,7 @@
 #include <chrono>
 #include <iostream>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <thread>
 
@@ -1089,6 +1090,7 @@ int main(int argc, char** argv) {
     bool selfTest = false;
     bool mcpBridge = false;
     bool mcpServer = false;
+    McpPolicyOptions mcpPolicy;
     int webPort = 17893;
     std::string webRoot;
     std::string mcpPipe;
@@ -1127,6 +1129,20 @@ int main(int argc, char** argv) {
             mcpBridge = true;
         } else if (arg == "--mcp-server") {
             mcpServer = true;
+        } else if (arg == "--mcp-read-only" || arg == "--mcp-ro") {
+            mcpPolicy.readOnly = true;
+        } else if (arg == "--mcp-no-redact") {
+            mcpPolicy.redact = false;
+        } else if (arg == "--mcp-allow-repo" && i + 1 < args.size()) {
+            const std::string allowPath = Trim(args[++i]);
+            if (!allowPath.empty()) mcpPolicy.allowedRepos.push_back(allowPath);
+        } else if (arg == "--mcp-allow-repos" && i + 1 < args.size()) {
+            std::istringstream stream(args[++i]);
+            std::string item;
+            while (std::getline(stream, item, ';')) {
+                item = Trim(item);
+                if (!item.empty()) mcpPolicy.allowedRepos.push_back(item);
+            }
         } else if (arg == "--pipe" && i + 1 < args.size()) {
             mcpPipe = args[++i];
         } else if (arg == "--token" && i + 1 < args.size()) {
@@ -1148,13 +1164,33 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (mcpServer) {
+        const std::string envRepos = GetEnvUtf8("GITMGR_MCP_ALLOW_REPOS");
+        if (!envRepos.empty()) {
+            std::istringstream stream(envRepos);
+            std::string item;
+            while (std::getline(stream, item, ';')) {
+                item = Trim(item);
+                if (!item.empty()) mcpPolicy.allowedRepos.push_back(item);
+            }
+        }
+        const std::string envReadOnly = ToLower(Trim(GetEnvUtf8("GITMGR_MCP_READ_ONLY")));
+        if (envReadOnly == "1" || envReadOnly == "true" || envReadOnly == "yes" || envReadOnly == "on") {
+            mcpPolicy.readOnly = true;
+        }
+        const std::string envRedact = ToLower(Trim(GetEnvUtf8("GITMGR_MCP_REDACT")));
+        if (envRedact == "0" || envRedact == "false" || envRedact == "no" || envRedact == "off") {
+            mcpPolicy.redact = false;
+        }
+    }
+
     if (mcpBridge) {
         return RunMcpBridgeClient(mcpPipe, mcpToken, mcpCoordinator, mcpRepo);
     }
 
     InitBackendState({}, mcpServer ? "mcp" : "desktop");
 
-    if (mcpServer) return RunMcpServer(mcpRepo);
+    if (mcpServer) return RunMcpServer(mcpRepo, mcpPolicy);
 
     if (selfTest) return SelfTest();
 

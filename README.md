@@ -77,6 +77,7 @@ Git管理器是一个本地优先的 Windows 桌面 Git 工具。它把多个 Gi
 
 - `gitcore --mcp-server [--config <config.json>] [--repo <仓库>]` 以标准 MCP over stdio 对外部 Agent / IDE 暴露能力：仓库状态、Diff、历史、分支、Stash、Worktree、提交详情、文件读取等只读工具（`repo_*`），同步自桌面端终端的最近命令块与证物袋（`terminal_*`），以及本地 ACP 任务派发、等待、查询、权限应答与取消（`agent_*`）。
 - 同时提供 `gitmgr://repos`、`gitmgr://terminal/commands`、`gitmgr://terminal/evidence[/<id>]` 与默认仓库的 `gitmgr://repo/status|diff|history|branches` 资源；默认协议版本 `2024-11-05`，支持协商至 `2025-06-18`。
+- 外部 MCP 安全：`gitcore --mcp-server` 支持仓库白名单（`--mcp-allow-repo` / `GITMGR_MCP_ALLOW_REPOS`）、只读模式（`--mcp-read-only`）、默认密钥脱敏与 `logs/mcp-audit.log` 审计日志，并新增检查点查询/校验/对比/恢复/回滚、任务暂停、队列状态与策略状态工具；详见 [MCP 服务文档](docs/MCP_SERVER.md)。
 - 桌面端通过 `terminal.blocks.sync` / `terminal.evidence.sync` 把命令块与证物袋尽力同步到数据目录供 MCP 服务读取；详见 [MCP 服务文档](docs/MCP_SERVER.md)。
 
 ### 外观与动态背景

@@ -101,6 +101,10 @@ public:
     json CompareCheckpoints(const json& params);
     json RollbackCheckpoint(const json& params);
     std::string FindCheckpointForNode(const std::string& nodeId, json* nodeOut = nullptr);
+    json ListCheckpoints(const json& params);
+    std::string GetTaskRepoPath(const std::string& taskId);
+    std::string GetThreadRepoPath(const std::string& threadId);
+    std::string GetSourceRepoPath(const std::string& sourceType, const std::string& sourceId);
     json ValidateCheckpoint(const std::string& checkpointId);
     json RestoreCheckpoint(const std::string& checkpointId, const json& params);
     json UsageReport(const json& params);

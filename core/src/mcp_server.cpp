@@ -6,11 +6,16 @@
 #include "version.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
+#include <fstream>
 #include <io.h>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -127,6 +132,289 @@ std::string TruncateUtf8(std::string value, size_t maxBytes) {
     return value;
 }
 
+// ---------------------------------------------------------------------------
+// Security policy: allowlist, read-only mode, redaction and audit log
+// ---------------------------------------------------------------------------
+
+struct PolicyDenied : std::runtime_error {
+    explicit PolicyDenied(const std::string& message) : std::runtime_error(message) {}
+};
+
+struct McpPolicyState {
+    bool readOnly = false;
+    bool redact = true;
+    std::vector<std::string> allowedRepos;
+    std::vector<std::string> allowedReposLower;
+    std::string auditLogPath;
+    std::mutex auditMutex;
+    std::atomic<long long> toolCalls{0};
+    std::atomic<long long> resourceReads{0};
+    std::atomic<long long> denied{0};
+    std::atomic<long long> errors{0};
+    std::atomic<long long> redactions{0};
+};
+
+std::unique_ptr<McpPolicyState> g_policy;
+
+std::string NormalizePolicyPath(const std::string& raw) {
+    std::string trimmed = Trim(raw);
+    if (trimmed.empty()) return {};
+    std::error_code ec;
+    fs::path path = PathFromUtf8(trimmed);
+    if (path.is_relative()) {
+        std::error_code absEc;
+        fs::path absolute = fs::absolute(path, absEc);
+        if (!absEc) path = absolute;
+    }
+    std::error_code canonEc;
+    fs::path canonical = fs::weakly_canonical(path, canonEc);
+    if (!canonEc) path = canonical;
+    else path = path.lexically_normal();
+    std::string out = PathToUtf8(path);
+    std::replace(out.begin(), out.end(), '\\', '/');
+    while (out.size() > 1 && out.back() == '/' &&
+           !(out.size() == 3 && out[1] == ':')) {
+        out.pop_back();
+    }
+    return out;
+}
+
+bool PolicyHasAllowlist() {
+    return g_policy && !g_policy->allowedReposLower.empty();
+}
+
+bool PolicyAllowsPath(const std::string& path) {
+    if (!PolicyHasAllowlist()) return true;
+    if (Trim(path).empty()) return false;
+    const std::string normalized = ToLower(NormalizePolicyPath(path));
+    if (normalized.empty()) return false;
+    for (const auto& allowed : g_policy->allowedReposLower) {
+        const std::string prefix = (!allowed.empty() && allowed.back() == '/') ? allowed : (allowed + "/");
+        if (normalized == allowed || StartsWith(normalized, prefix)) return true;
+    }
+    return false;
+}
+
+void RequireRepoAllowed(const std::string& path, const char* label = "repository") {
+    if (!PolicyHasAllowlist()) return;
+    if (!PolicyAllowsPath(path)) {
+        throw PolicyDenied(std::string(label) + " is outside the MCP repository allowlist: " + path);
+    }
+}
+
+void RequireTaskAllowed(const std::string& taskId) {
+    if (!PolicyHasAllowlist()) return;
+    const std::string repo = AgentIndex::Instance().Ready()
+                                 ? AgentIndex::Instance().GetTaskRepoPath(taskId)
+                                 : std::string{};
+    if (repo.empty() || !PolicyAllowsPath(repo)) {
+        throw PolicyDenied("task is outside the MCP repository allowlist: " + taskId);
+    }
+}
+
+void RequireThreadAllowed(const std::string& threadId) {
+    if (!PolicyHasAllowlist()) return;
+    const std::string repo = AgentIndex::Instance().Ready()
+                                 ? AgentIndex::Instance().GetThreadRepoPath(threadId)
+                                 : std::string{};
+    if (repo.empty() || !PolicyAllowsPath(repo)) {
+        throw PolicyDenied("thread is outside the MCP repository allowlist: " + threadId);
+    }
+}
+
+json FindCheckpointRowPolicy(const std::string& checkpointId) {
+    if (checkpointId.empty() || !AgentIndex::Instance().Ready()) return nullptr;
+    try {
+        const json listing = AgentIndex::Instance().ListCheckpoints(
+            json{{"checkpointId", checkpointId}, {"includeArchived", true}, {"limit", 1}});
+        if (listing.is_object() && listing.contains("checkpoints") &&
+            listing["checkpoints"].is_array() && !listing["checkpoints"].empty()) {
+            return listing["checkpoints"][0];
+        }
+    } catch (...) {
+    }
+    return nullptr;
+}
+
+void RequireCheckpointRowAllowed(const json& row) {
+    if (!PolicyHasAllowlist()) return;
+    const std::string repo = row.is_object() ? ObjString(row, "worktreePath") : std::string{};
+    if (repo.empty() || !PolicyAllowsPath(repo)) {
+        throw PolicyDenied("checkpoint is outside the MCP repository allowlist");
+    }
+}
+
+void RequireCheckpointAllowed(const std::string& checkpointId) {
+    if (!PolicyHasAllowlist()) return;
+    const json row = FindCheckpointRowPolicy(checkpointId);
+    if (row.is_object()) RequireCheckpointRowAllowed(row);
+}
+
+void RequireNodeAllowed(const std::string& nodeId) {
+    if (!PolicyHasAllowlist() || nodeId.empty()) return;
+    const std::string checkpointId = AgentIndex::Instance().FindCheckpointForNode(nodeId);
+    if (!checkpointId.empty()) RequireCheckpointAllowed(checkpointId);
+}
+
+std::string RedactSecrets(std::string text) {
+    if (!g_policy || !g_policy->redact || text.empty()) return text;
+    // PEM private key blocks wholesale.
+    size_t searchPos = 0;
+    while (true) {
+        const size_t begin = text.find("-----BEGIN ", searchPos);
+        if (begin == std::string::npos) break;
+        const size_t beginEnd = text.find("-----", begin + 11);
+        if (beginEnd == std::string::npos) break;
+        const std::string label = text.substr(begin + 11, beginEnd - (begin + 11));
+        if (label.find("PRIVATE KEY") == std::string::npos) {
+            searchPos = beginEnd + 5;
+            continue;
+        }
+        const size_t end = text.find("PRIVATE KEY-----", beginEnd + 5);
+        if (end == std::string::npos) {
+            searchPos = beginEnd + 5;
+            continue;
+        }
+        const size_t endPos = end + std::string("PRIVATE KEY-----").size();
+        text.replace(begin, endPos - begin, "[REDACTED_PRIVATE_KEY]");
+        searchPos = begin + std::string("[REDACTED_PRIVATE_KEY]").size();
+    }
+    struct Rule {
+        std::regex pattern;
+        const char* replacement;
+    };
+    static const std::vector<Rule> rules = {
+        {std::regex(R"(\b(?:sk|rk|pk)-[A-Za-z0-9_-]{10,}\b)"), "[REDACTED]"},
+        {std::regex(R"(\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{10,}\b)"), "[REDACTED]"},
+        {std::regex(R"(\bgithub_pat_[A-Za-z0-9_]{10,}\b)"), "[REDACTED]"},
+        {std::regex(R"(\bxox[baprs]-[A-Za-z0-9-]{10,}\b)"), "[REDACTED]"},
+        {std::regex(R"(\bAKIA[0-9A-Z]{16}\b)"), "[REDACTED]"},
+        {std::regex(R"(\bAIza[0-9A-Za-z_-]{20,}\b)"), "[REDACTED]"},
+        {std::regex(R"(\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b)"), "[REDACTED]"},
+        {std::regex(R"((\bBearer\s+)[A-Za-z0-9._~+/=-]{8,})", std::regex::ECMAScript | std::regex::icase),
+         "$1[REDACTED]"},
+        {std::regex(R"(((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)["']?\s*[:=]\s*["']?)([^\s"',;&]{4,}))",
+                    std::regex::ECMAScript | std::regex::icase),
+         "$1[REDACTED]"},
+        {std::regex(R"(([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)([^@\s/]+)(@))"), "$1[REDACTED]$3"},
+    };
+    for (const auto& rule : rules) {
+        text = std::regex_replace(text, rule.pattern, rule.replacement);
+    }
+    return text;
+}
+
+void RedactJsonStrings(json& value) {
+    if (!g_policy || !g_policy->redact) return;
+    if (value.is_string()) {
+        const std::string original = value.get<std::string>();
+        std::string redacted = RedactSecrets(original);
+        if (redacted != original) {
+            value = std::move(redacted);
+            g_policy->redactions.fetch_add(1);
+        }
+    } else if (value.is_array()) {
+        for (auto& item : value) RedactJsonStrings(item);
+    } else if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it) RedactJsonStrings(it.value());
+    }
+}
+
+json AuditArgsSummary(const json& args) {
+    json safe = json::object();
+    if (!args.is_object()) return safe;
+    static const char* kScalarKeys[] = {
+        "repoPath", "alias", "taskId", "threadId", "checkpointId", "nodeId",
+        "fromCheckpointId", "fromNodeId", "toCheckpointId", "toNodeId", "mode",
+        "state", "branch", "file", "ref", "evidenceId", "kind", "sourceType",
+        "ownerType", "ownerId", "path", "staged", "autonomy", "autoApprove",
+        "wait", "timeoutMs", "limit", "maxChars", "offset", "includeArchived",
+        "includeMarkdown", "includeStatus", "phase", "query",
+    };
+    for (const char* key : kScalarKeys) {
+        if (!args.contains(key)) continue;
+        const json& value = args[key];
+        if (value.is_string()) safe[key] = TruncateUtf8(value.get<std::string>(), 300);
+        else if (value.is_boolean() || value.is_number()) safe[key] = value;
+    }
+    if (args.contains("query") && args["query"].is_string()) {
+        safe["queryChars"] = args["query"].get<std::string>().size();
+    }
+    if (args.contains("prompt") && args["prompt"].is_string()) {
+        safe["promptChars"] = args["prompt"].get<std::string>().size();
+    }
+    if (args.contains("file") && args["file"].is_string()) {
+        safe["file"] = TruncateUtf8(args["file"].get<std::string>(), 300);
+    }
+    if (args.contains("roots") && args["roots"].is_array()) {
+        json roots = json::array();
+        for (const auto& item : args["roots"]) {
+            if (item.is_string() && roots.size() < 10) {
+                roots.push_back(TruncateUtf8(item.get<std::string>(), 300));
+            }
+        }
+        safe["roots"] = roots;
+    }
+    if (args.contains("configValues") && args["configValues"].is_object()) {
+        json keys = json::array();
+        for (auto it = args["configValues"].begin(); it != args["configValues"].end(); ++it) {
+            keys.push_back(it.key());
+        }
+        safe["configKeys"] = keys;
+    }
+    return safe;
+}
+
+void AuditLog(const json& entry) {
+    if (!g_policy || g_policy->auditLogPath.empty()) return;
+    try {
+        std::lock_guard<std::mutex> lock(g_policy->auditMutex);
+        const fs::path path = PathFromUtf8(g_policy->auditLogPath);
+        EnsureDirectory(path.parent_path());
+        std::error_code ec;
+        if (fs::exists(path, ec) && fs::file_size(path, ec) > 5ULL * 1024 * 1024) {
+            fs::path rotated = path;
+            rotated += L".1";
+            fs::remove(rotated, ec);
+            fs::rename(path, rotated, ec);
+        }
+        json entryCopy = entry;
+        RedactJsonStrings(entryCopy);
+        std::ofstream out(path, std::ios::app | std::ios::binary);
+        if (out) {
+            out << IsoNow() << " " << entryCopy.dump(-1, ' ', false, json::error_handler_t::replace)
+                << "\n";
+            out.flush();
+        }
+    } catch (...) {
+    }
+}
+
+void InitPolicy(const McpPolicyOptions& options) {
+    g_policy = std::make_unique<McpPolicyState>();
+    g_policy->readOnly = options.readOnly;
+    g_policy->redact = options.redact;
+    for (const auto& raw : options.allowedRepos) {
+        const std::string normalized = NormalizePolicyPath(raw);
+        if (normalized.empty()) continue;
+        const std::string lower = ToLower(normalized);
+        if (std::find(g_policy->allowedReposLower.begin(), g_policy->allowedReposLower.end(), lower) !=
+            g_policy->allowedReposLower.end()) {
+            continue;
+        }
+        g_policy->allowedRepos.push_back(normalized);
+        g_policy->allowedReposLower.push_back(lower);
+    }
+    const fs::path dataRoot = PathFromUtf8(g_dataDir);
+    EnsureDirectory(dataRoot / L"logs");
+    g_policy->auditLogPath = PathToUtf8(dataRoot / L"logs" / L"mcp-audit.log");
+    AuditLog(json{{"event", "server_start"},
+                 {"readOnly", g_policy->readOnly},
+                 {"redact", g_policy->redact},
+                 {"allowedRepos", g_policy->allowedRepos},
+                 {"auditLog", g_policy->auditLogPath}});
+}
+
 std::string ResolveRepo(const json& args, const std::string& defaultRepo, bool required = true) {
     std::string path = Trim(AString(args, "repoPath"));
     if (path.empty()) path = Trim(defaultRepo);
@@ -148,6 +436,7 @@ std::string ResolveRepo(const json& args, const std::string& defaultRepo, bool r
         throw std::runtime_error(
             "repoPath is required (pass --repo to gitcore --mcp-server or set repoPath in arguments)");
     }
+    if (!path.empty()) RequireRepoAllowed(path);
     return path;
 }
 
@@ -259,10 +548,23 @@ json HandleRepoList(const json& args) {
         for (const auto& item : args["roots"]) {
             if (!item.is_string()) continue;
             const std::string root = Trim(item.get<std::string>());
-            if (!root.empty() && roots.size() < 40) roots.push_back(root);
+            if (!root.empty() && roots.size() < 40) {
+                RequireRepoAllowed(root, "scan root");
+                roots.push_back(root);
+            }
         }
     }
     json result = ScanRepos(snapshot, roots);
+    if (result.is_object() && result.contains("repos") && result["repos"].is_array()) {
+        json filtered = json::array();
+        for (const auto& repo : result["repos"]) {
+            if (!repo.is_object()) continue;
+            const std::string path = ObjString(repo, "path");
+            if (!PolicyAllowsPath(path)) continue;
+            filtered.push_back(repo);
+        }
+        result["repos"] = filtered;
+    }
     if (ABool(args, "includeStatus", false) && result.is_object() && result.contains("repos") &&
         result["repos"].is_array()) {
         json enriched = json::array();
@@ -433,6 +735,7 @@ json HandleTerminalRecentCommands(const json& args, const std::string& defaultRe
             if (!repo.is_object()) continue;
             const std::string repoPath = ObjString(repo, "repoPath");
             if (!filter.empty() && ToLower(repoPath) != ToLower(filter)) continue;
+            if (!PolicyAllowsPath(repoPath)) continue;
             if (!repo.contains("tabs") || !repo["tabs"].is_array()) continue;
             for (const auto& tab : repo["tabs"]) {
                 if (!tab.is_object() || !tab.contains("blocks") || !tab["blocks"].is_array()) {
@@ -486,6 +789,13 @@ json HandleTerminalEvidence(const json& args, const std::string& defaultRepo) {
     for (const auto& raw : stored) {
         if (!raw.is_object()) continue;
         const std::string id = ObjString(raw, "id");
+        const std::string repoPath = ObjString(raw, "repoPath");
+        if (!PolicyAllowsPath(repoPath)) {
+            if (!evidenceId.empty() && id == evidenceId) {
+                throw PolicyDenied("evidence pack is outside the MCP repository allowlist: " + id);
+            }
+            continue;
+        }
         if (!evidenceId.empty()) {
             if (id != evidenceId) continue;
             json pack = raw;
@@ -498,7 +808,6 @@ json HandleTerminalEvidence(const json& args, const std::string& defaultRepo) {
             }
             return json{{"count", 1}, {"packs", json::array({pack})}};
         }
-        const std::string repoPath = ObjString(raw, "repoPath");
         if (!filter.empty() && ToLower(repoPath) != ToLower(filter)) continue;
         matched += 1;
         if (packs.size() < static_cast<size_t>(limit)) {
@@ -579,6 +888,7 @@ json HandleAgentDispatch(const json& args, const std::string& defaultRepo) {
 json HandleAgentWait(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
     json got = AgentControlCall("agent.task.get", json{{"id", taskId}});
     json task = got.is_object() && got.contains("task") ? got["task"] : json::object();
     const int timeoutMs = static_cast<int>(ClampInt(AInt(args, "timeoutMs", 120000), 1000, 600000));
@@ -595,6 +905,7 @@ json HandleAgentWait(const json& args) {
 json HandleAgentTaskGet(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
     json got = AgentControlCall("agent.task.get", json{{"id", taskId}});
     if (got.is_object() && got.contains("task")) got["task"] = SanitizeTask(got["task"]);
     return got;
@@ -603,6 +914,7 @@ json HandleAgentTaskGet(const json& args) {
 json HandleAgentPermission(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
     const std::string outcome = Trim(AString(args, "outcome", "selected"));
     if (outcome != "selected" && outcome != "cancelled" && outcome != "auto") {
         throw std::runtime_error("outcome must be selected, cancelled or auto");
@@ -619,12 +931,35 @@ json HandleAgentPermission(const json& args) {
 json HandleAgentCancel(const json& args) {
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
     return AgentControlCall("agent.task.cancel", json{{"id", taskId}});
+}
+
+json HandleAgentPause(const json& args) {
+    const std::string taskId = Trim(AString(args, "taskId"));
+    if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
+    return AgentControlCall("agent.task.pause", json{{"id", taskId}});
 }
 
 json HandleAgentThreads(const json& args) {
     if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
-    return AgentIndex::Instance().ListThreads(args);
+    const std::string repoFilter = Trim(AString(args, "repoPath"));
+    if (!repoFilter.empty()) RequireRepoAllowed(repoFilter);
+    json result = AgentIndex::Instance().ListThreads(args);
+    if (PolicyHasAllowlist() && result.is_object() && result.contains("threads") &&
+        result["threads"].is_array()) {
+        json filtered = json::array();
+        for (const auto& thread : result["threads"]) {
+            if (!thread.is_object()) continue;
+            if (!PolicyAllowsPath(ObjString(thread, "repoPath"))) continue;
+            filtered.push_back(thread);
+        }
+        result["threads"] = filtered;
+        result["count"] = filtered.size();
+        result["allowlistFiltered"] = true;
+    }
+    return result;
 }
 
 json HandleAgentTimeline(const json& args) {
@@ -632,6 +967,7 @@ json HandleAgentTimeline(const json& args) {
     std::string threadId = Trim(AString(args, "threadId"));
     if (threadId.empty()) threadId = Trim(AString(args, "id"));
     if (threadId.empty()) throw std::runtime_error("threadId is required");
+    RequireThreadAllowed(threadId);
     const int limit = static_cast<int>(ClampInt(AInt(args, "limit", 200), 1, 1000));
     return AgentIndex::Instance().Timeline(threadId, limit);
 }
@@ -640,6 +976,7 @@ json HandleAgentTaskTranscript(const json& args) {
     if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
     const std::string taskId = Trim(AString(args, "taskId"));
     if (taskId.empty()) throw std::runtime_error("taskId is required");
+    RequireTaskAllowed(taskId);
     const std::string kind = Trim(AString(args, "kind", "output"));
     const long long offset = std::max<long long>(0, AInt(args, "offset", 0));
     const long long limit = ClampInt(AInt(args, "limit", 16000), 1, 1024 * 1024);
@@ -653,26 +990,180 @@ json HandleAgentGrepSearch(const json& args) {
     const std::string mode = AString(args, "mode", "literal");
     const int limit = static_cast<int>(ClampInt(AInt(args, "limit", 20), 1, 100));
     const std::string sourceType = Trim(AString(args, "sourceType"));
-    return AgentIndex::Instance().GrepSearch(query, mode, limit, sourceType);
+    json result = AgentIndex::Instance().GrepSearch(query, mode, limit, sourceType);
+    if (PolicyHasAllowlist() && result.is_object() && result.contains("hits") &&
+        result["hits"].is_array()) {
+        json filtered = json::array();
+        for (const auto& hit : result["hits"]) {
+            if (!hit.is_object()) continue;
+            const std::string repo = AgentIndex::Instance().GetSourceRepoPath(
+                ObjString(hit, "sourceType"), ObjString(hit, "sourceId"));
+            if (!PolicyAllowsPath(repo)) continue;
+            filtered.push_back(hit);
+        }
+        result["hits"] = filtered;
+        result["count"] = filtered.size();
+        result["allowlistFiltered"] = true;
+    }
+    return result;
 }
 
 json HandleAgentGlobalState() {
     if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
-    return AgentIndex::Instance().GlobalState();
+    json result = AgentIndex::Instance().GlobalState();
+    if (PolicyHasAllowlist() && result.is_object() && result.contains("state") &&
+        result["state"].is_object()) {
+        json& state = result["state"];
+        if (state.contains("recentThreads") && state["recentThreads"].is_array()) {
+            json filtered = json::array();
+            for (const auto& thread : state["recentThreads"]) {
+                if (thread.is_object() && PolicyAllowsPath(ObjString(thread, "repoPath"))) {
+                    filtered.push_back(thread);
+                }
+            }
+            state["recentThreads"] = filtered;
+        }
+        state["allowlistFiltered"] = true;
+    }
+    return result;
 }
 
 json HandleAgentAssets(const json& args) {
     if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
-    return AgentIndex::Instance().ListSourceAssets(args);
+    json result = AgentIndex::Instance().ListSourceAssets(args);
+    if (PolicyHasAllowlist() && result.is_object() && result.contains("assets") &&
+        result["assets"].is_array()) {
+        json filtered = json::array();
+        for (const auto& asset : result["assets"]) {
+            if (!asset.is_object()) continue;
+            const std::string ownerType = ObjString(asset, "ownerType");
+            if (ownerType == "task" || ownerType == "thread") {
+                const std::string ownerId = ObjString(asset, "ownerId");
+                const std::string repo =
+                    ownerType == "task" ? AgentIndex::Instance().GetTaskRepoPath(ownerId)
+                                        : AgentIndex::Instance().GetThreadRepoPath(ownerId);
+                if (!PolicyAllowsPath(repo)) continue;
+            }
+            filtered.push_back(asset);
+        }
+        result["assets"] = filtered;
+        if (result.contains("count")) result["count"] = filtered.size();
+        result["allowlistFiltered"] = true;
+    }
+    return result;
 }
 
 json HandleAgentAssetIndex(const json& args) {
     if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
     const std::string path = Trim(AString(args, "path"));
     if (path.empty()) throw std::runtime_error("path is required");
+    RequireRepoAllowed(path, "asset path");
     return AgentIndex::Instance().IndexSourceAsset(
         path, AString(args, "ownerType", "attachment"), AString(args, "ownerId"),
         AString(args, "kind"), AString(args, "authorAlias"), AString(args, "authorModel"));
+}
+
+json HandleAgentCheckpoints(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string repoPath = Trim(AString(args, "repoPath"));
+    if (!repoPath.empty()) RequireRepoAllowed(repoPath);
+    const std::string threadId = Trim(AString(args, "threadId"));
+    if (!threadId.empty()) RequireThreadAllowed(threadId);
+    const std::string taskId = Trim(AString(args, "taskId"));
+    if (!taskId.empty()) RequireTaskAllowed(taskId);
+    json result = AgentIndex::Instance().ListCheckpoints(args);
+    if (PolicyHasAllowlist() && result.is_object() && result.contains("checkpoints") &&
+        result["checkpoints"].is_array()) {
+        json filtered = json::array();
+        for (const auto& row : result["checkpoints"]) {
+            if (row.is_object() && PolicyAllowsPath(ObjString(row, "worktreePath"))) filtered.push_back(row);
+        }
+        result["checkpoints"] = filtered;
+        result["count"] = filtered.size();
+        result["allowlistFiltered"] = true;
+    }
+    return result;
+}
+
+json HandleAgentCheckpointValidate(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(AString(args, "checkpointId"));
+    if (checkpointId.empty()) throw std::runtime_error("checkpointId is required");
+    RequireCheckpointAllowed(checkpointId);
+    return AgentIndex::Instance().ValidateCheckpoint(checkpointId);
+}
+
+json HandleAgentCheckpointCompare(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string fromId = Trim(AString(args, "fromCheckpointId"));
+    const std::string fromNode = Trim(AString(args, "fromNodeId"));
+    if (fromId.empty() && fromNode.empty()) {
+        throw std::runtime_error("fromCheckpointId or fromNodeId is required");
+    }
+    if (!fromId.empty()) RequireCheckpointAllowed(fromId);
+    else RequireNodeAllowed(fromNode);
+    const std::string toId = Trim(AString(args, "toCheckpointId"));
+    const std::string toNode = Trim(AString(args, "toNodeId"));
+    if (!toId.empty()) RequireCheckpointAllowed(toId);
+    else if (!toNode.empty()) RequireNodeAllowed(toNode);
+    json result = AgentIndex::Instance().CompareCheckpoints(args);
+    if (PolicyHasAllowlist() && result.is_object()) {
+        if (result.contains("from") && result["from"].is_object()) {
+            RequireRepoAllowed(ObjString(result["from"], "repoPath"), "checkpoint repository");
+        }
+        if (result.contains("to") && result["to"].is_object() &&
+            ObjString(result["to"], "source") != "current") {
+            RequireRepoAllowed(ObjString(result["to"], "repoPath"), "checkpoint repository");
+        }
+    }
+    return result;
+}
+
+json HandleAgentCheckpointRestore(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(AString(args, "checkpointId"));
+    if (checkpointId.empty()) throw std::runtime_error("checkpointId is required");
+    RequireCheckpointAllowed(checkpointId);
+    json params = args;
+    params["checkpointId"] = checkpointId;
+    return AgentIndex::Instance().RestoreCheckpoint(checkpointId, params);
+}
+
+json HandleAgentCheckpointRollback(const json& args) {
+    if (!AgentIndex::Instance().Ready()) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(AString(args, "checkpointId"));
+    const std::string nodeId = Trim(AString(args, "nodeId"));
+    if (checkpointId.empty() && nodeId.empty()) {
+        throw std::runtime_error("checkpointId or nodeId is required");
+    }
+    if (!checkpointId.empty()) RequireCheckpointAllowed(checkpointId);
+    else RequireNodeAllowed(nodeId);
+    json params = args;
+    params["checkpointId"] = checkpointId;
+    params["nodeId"] = nodeId;
+    return AgentIndex::Instance().RollbackCheckpoint(params);
+}
+
+json HandleAgentQueueStatus() {
+    json resources = Dispatch("system.resources", json::object());
+    return json{{"ok", true}, {"resources", resources}};
+}
+
+json HandleMcpPolicyStatus() {
+    if (!g_policy) throw std::runtime_error("MCP policy is not initialized");
+    return json{
+        {"ok", true},
+        {"readOnly", g_policy->readOnly},
+        {"redact", g_policy->redact},
+        {"allowlistActive", PolicyHasAllowlist()},
+        {"allowedRepos", g_policy->allowedRepos},
+        {"auditLog", g_policy->auditLogPath},
+        {"counters", json{{"toolCalls", g_policy->toolCalls.load()},
+                          {"resourceReads", g_policy->resourceReads.load()},
+                          {"denied", g_policy->denied.load()},
+                          {"errors", g_policy->errors.load()},
+                          {"redactions", g_policy->redactions.load()}}},
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -693,6 +1184,10 @@ json IntProp(const char* description) {
 
 json BoolProp(const char* description) {
     return Prop("boolean", description);
+}
+
+json ArrayProp(const char* description) {
+    return json{{"type", "array"}, {"items", json{{"type", "string"}}}, {"description", description}};
 }
 
 json ObjProp(const char* description) {
@@ -872,6 +1367,55 @@ json ToolsList() {
                     {"authorAlias", StrProp("Optional source alias")},
                     {"authorModel", StrProp("Optional source model")}},
                json::array({"path"}))));
+    tools.push_back(Tool(
+        "agent_task_pause",
+        "Pause a running agent task (write tool; blocked in read-only MCP mode).",
+        Schema(json{{"taskId", StrProp("Task id")}}, json::array({"taskId"}))));
+    tools.push_back(Tool(
+        "agent_checkpoints",
+        "List indexed Git checkpoints with restore availability and patch/snapshot metadata.",
+        Schema(json{{"repoPath", StrProp("Optional repository path filter")},
+                    {"threadId", StrProp("Optional thread id filter")},
+                    {"taskId", StrProp("Optional task id filter")},
+                    {"checkpointId", StrProp("Optional exact checkpoint id")},
+                    {"includeArchived", BoolProp("Include archived checkpoints (default false)")},
+                    {"limit", IntProp("Maximum checkpoints (default 100, max 500)")}})));
+    tools.push_back(Tool(
+        "agent_checkpoint_validate",
+        "Validate a checkpoint's repository, baseline commit and v2 patch/untracked snapshot payloads.",
+        Schema(json{{"checkpointId", StrProp("Checkpoint id")}}, json::array({"checkpointId"}))));
+    tools.push_back(Tool(
+        "agent_checkpoint_compare",
+        "Compare two checkpoints, or compare a checkpoint baseline against its after-state/current worktree.",
+        Schema(json{{"fromCheckpointId", StrProp("Source checkpoint id")},
+                    {"fromNodeId", StrProp("Or resolve source checkpoint from an indexed node")},
+                    {"toCheckpointId", StrProp("Target checkpoint id")},
+                    {"toNodeId", StrProp("Or resolve target checkpoint from an indexed node")},
+                    {"mode", EnumProp("Compare mode (default after snapshot if present, else current worktree)", {"after", "current", "checkpoint"})}})));
+    tools.push_back(Tool(
+        "agent_checkpoint_restore",
+        "Restore a checkpoint baseline or after-state into a new branch/worktree (write tool; never touches the original workspace).",
+        Schema(json{{"checkpointId", StrProp("Checkpoint id")},
+                    {"state", EnumProp("Snapshot state to restore (default baseline)", {"baseline", "after"})},
+                    {"branch", StrProp("Optional new branch name")},
+                    {"applySnapshots", BoolProp("Apply patches and untracked snapshots (default true)")}},
+               json::array({"checkpointId"}))));
+    tools.push_back(Tool(
+        "agent_checkpoint_rollback",
+        "Rollback to a checkpoint or arbitrary node checkpoint in a new branch/worktree (write tool; never touches the original workspace).",
+        Schema(json{{"checkpointId", StrProp("Checkpoint id (or use nodeId)")},
+                    {"nodeId", StrProp("Node id; resolves its associated checkpoint")},
+                    {"state", EnumProp("Snapshot state (default baseline)", {"baseline", "after"})},
+                    {"branch", StrProp("Optional new branch name")},
+                    {"applySnapshots", BoolProp("Apply patches and untracked snapshots (default true)")}})));
+    tools.push_back(Tool(
+        "agent_queue_status",
+        "Read the resource profile, retention policy, index status and concurrency limits.",
+        Schema(json::object())));
+    tools.push_back(Tool(
+        "mcp_policy_status",
+        "Read the active MCP security policy (read-only, repository allowlist, redaction, audit log) and counters.",
+        Schema(json::object())));
     return tools;
 }
 
@@ -883,9 +1427,20 @@ bool IsKnownTool(const std::string& name) {
         "repo_file",          "terminal_recent_commands", "terminal_evidence",
         "agents_list",        "agent_dispatch",    "agent_wait",
         "agent_task_get",     "agent_permission",  "agent_cancel",
-        "agent_threads",      "agent_timeline",    "agent_task_transcript",
-        "agent_grep_search",  "agent_global_state", "agent_assets",
-        "agent_asset_index",
+        "agent_task_pause",   "agent_threads",     "agent_timeline",
+        "agent_task_transcript", "agent_grep_search", "agent_global_state",
+        "agent_assets",       "agent_asset_index", "agent_checkpoints",
+        "agent_checkpoint_validate", "agent_checkpoint_compare",
+        "agent_checkpoint_restore", "agent_checkpoint_rollback",
+        "agent_queue_status", "mcp_policy_status",
+    };
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+bool IsWriteTool(const std::string& name) {
+    static const std::vector<std::string> names{
+        "agent_dispatch", "agent_permission", "agent_cancel", "agent_task_pause",
+        "agent_asset_index", "agent_checkpoint_restore", "agent_checkpoint_rollback",
     };
     return std::find(names.begin(), names.end(), name) != names.end();
 }
@@ -909,6 +1464,7 @@ json CallTool(const std::string& name, const json& args, const std::string& defa
     if (name == "agent_task_get") return HandleAgentTaskGet(args);
     if (name == "agent_permission") return HandleAgentPermission(args);
     if (name == "agent_cancel") return HandleAgentCancel(args);
+    if (name == "agent_task_pause") return HandleAgentPause(args);
     if (name == "agent_threads") return HandleAgentThreads(args);
     if (name == "agent_timeline") return HandleAgentTimeline(args);
     if (name == "agent_task_transcript") return HandleAgentTaskTranscript(args);
@@ -916,7 +1472,23 @@ json CallTool(const std::string& name, const json& args, const std::string& defa
     if (name == "agent_global_state") return HandleAgentGlobalState();
     if (name == "agent_assets") return HandleAgentAssets(args);
     if (name == "agent_asset_index") return HandleAgentAssetIndex(args);
+    if (name == "agent_checkpoints") return HandleAgentCheckpoints(args);
+    if (name == "agent_checkpoint_validate") return HandleAgentCheckpointValidate(args);
+    if (name == "agent_checkpoint_compare") return HandleAgentCheckpointCompare(args);
+    if (name == "agent_checkpoint_restore") return HandleAgentCheckpointRestore(args);
+    if (name == "agent_checkpoint_rollback") return HandleAgentCheckpointRollback(args);
+    if (name == "agent_queue_status") return HandleAgentQueueStatus();
+    if (name == "mcp_policy_status") return HandleMcpPolicyStatus();
     throw ProtocolError(-32602, "Unknown tool: " + name);
+}
+
+json CallToolWithPolicy(const std::string& name, const json& args, const std::string& defaultRepo) {
+    if (IsWriteTool(name) && g_policy && g_policy->readOnly) {
+        throw PolicyDenied("tool '" + name + "' is disabled in read-only MCP mode");
+    }
+    json output = CallTool(name, args, defaultRepo);
+    RedactJsonStrings(output);
+    return output;
 }
 
 // ---------------------------------------------------------------------------
@@ -952,6 +1524,9 @@ json ListResources(const std::string& defaultRepo) {
         "application/json");
     add("gitmgr://agent/threads", "Agent threads",
         "Indexed agent session threads", "application/json");
+    add("gitmgr://agent/checkpoints", "Agent checkpoints",
+        "Indexed Git checkpoints with restore availability and snapshot metadata",
+        "application/json");
     const json packs = LoadJsonFile(DataFile(L"evidence-packs.json"));
     if (packs.is_array()) {
         size_t count = 0;
@@ -969,7 +1544,7 @@ json ListResources(const std::string& defaultRepo) {
         }
     }
     const std::string repo = Trim(defaultRepo);
-    if (!repo.empty()) {
+    if (!repo.empty() && PolicyAllowsPath(repo)) {
         add("gitmgr://repo/status", "Repository status",
             "Working tree status for " + repo, "application/json");
         add("gitmgr://repo/diff", "Repository diff",
@@ -1007,6 +1582,10 @@ json ReadResource(const std::string& uri, const std::string& defaultRepo) {
         return content("application/json",
                        HandleAgentThreads(json{{"limit", 50}, {"includeArchived", true}}).dump(2));
     }
+    if (uri == "gitmgr://agent/checkpoints") {
+        return content("application/json",
+                       HandleAgentCheckpoints(json{{"limit", 100}, {"includeArchived", true}}).dump(2));
+    }
     const std::string evidencePrefix = "gitmgr://terminal/evidence/";
     if (uri.rfind(evidencePrefix, 0) == 0) {
         const std::string id = uri.substr(evidencePrefix.size());
@@ -1014,6 +1593,9 @@ json ReadResource(const std::string& uri, const std::string& defaultRepo) {
         if (packs.is_array()) {
             for (const auto& pack : packs) {
                 if (!pack.is_object() || ObjString(pack, "id") != id) continue;
+                if (!PolicyAllowsPath(ObjString(pack, "repoPath"))) {
+                    throw PolicyDenied("evidence pack is outside the MCP repository allowlist: " + id);
+                }
                 const std::string markdown = ObjString(pack, "markdown");
                 if (markdown.empty()) break;
                 return content("text/markdown",
@@ -1099,15 +1681,27 @@ private:
     json DispatchRequest(const std::string& method, const json& params) {
         if (method == "initialize") {
             const std::string requested = Trim(AString(params, "protocolVersion"));
+            std::string instructions =
+                "Local Git Manager core: inspect repositories, diffs, history, files, synced "
+                "terminal command blocks and evidence packs, and dispatch/monitor local ACP agents.";
+            if (g_policy) {
+                if (g_policy->readOnly) {
+                    instructions += " Policy: read-only (mutating tools are blocked).";
+                }
+                if (PolicyHasAllowlist()) {
+                    instructions += " Policy: repository allowlist enforced.";
+                }
+                if (g_policy->redact) {
+                    instructions += " Policy: secrets are redacted from outputs.";
+                }
+            }
             return json{
                 {"protocolVersion", NegotiateProtocolVersion(requested)},
                 {"capabilities",
                  json{{"tools", json{{"listChanged", false}}},
                       {"resources", json{{"subscribe", false}, {"listChanged", false}}}}},
                 {"serverInfo", json{{"name", "gitmanager-core"}, {"version", GITMANAGER_VERSION}}},
-                {"instructions",
-                 "Local Git Manager core: inspect repositories, diffs, history, files, synced "
-                 "terminal command blocks and evidence packs, and dispatch/monitor local ACP agents."},
+                {"instructions", instructions},
             };
         }
         if (method == "ping") return json::object();
@@ -1122,18 +1716,58 @@ private:
             const json args = params.contains("arguments") && params["arguments"].is_object()
                                   ? params["arguments"]
                                   : json::object();
-            if (!IsKnownTool(name)) throw ProtocolError(-32602, "Unknown tool: " + name);
+            if (!IsKnownTool(name)) {
+                if (g_policy) g_policy->errors.fetch_add(1);
+                AuditLog(json{{"event", "tool_call"},
+                              {"tool", name},
+                              {"outcome", "unknown"},
+                              {"args", AuditArgsSummary(args)}});
+                throw ProtocolError(-32602, "Unknown tool: " + name);
+            }
+            if (g_policy) g_policy->toolCalls.fetch_add(1);
+            const auto started = std::chrono::steady_clock::now();
+            auto elapsedMs = [&]() -> long long {
+                return std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - started)
+                    .count();
+            };
             try {
-                const json output = CallTool(name, args, defaultRepo_);
+                const json output = CallToolWithPolicy(name, args, defaultRepo_);
+                AuditLog(json{{"event", "tool_call"},
+                              {"tool", name},
+                              {"outcome", "ok"},
+                              {"durationMs", elapsedMs()},
+                              {"args", AuditArgsSummary(args)}});
                 return json{
                     {"content", json::array({json{{"type", "text"}, {"text", output.dump(2)}}})},
                     {"isError", false},
                 };
             } catch (const ProtocolError&) {
                 throw;
-            } catch (const std::exception& error) {
+            } catch (const PolicyDenied& error) {
+                if (g_policy) g_policy->denied.fetch_add(1);
+                const std::string message = RedactSecrets(error.what());
+                AuditLog(json{{"event", "tool_call"},
+                              {"tool", name},
+                              {"outcome", "denied"},
+                              {"durationMs", elapsedMs()},
+                              {"args", AuditArgsSummary(args)},
+                              {"error", message}});
                 return json{
-                    {"content", json::array({json{{"type", "text"}, {"text", error.what()}}})},
+                    {"content", json::array({json{{"type", "text"}, {"text", message}}})},
+                    {"isError", true},
+                };
+            } catch (const std::exception& error) {
+                if (g_policy) g_policy->errors.fetch_add(1);
+                const std::string message = RedactSecrets(error.what());
+                AuditLog(json{{"event", "tool_call"},
+                              {"tool", name},
+                              {"outcome", "error"},
+                              {"durationMs", elapsedMs()},
+                              {"args", AuditArgsSummary(args)},
+                              {"error", TruncateUtf8(message, 500)}});
+                return json{
+                    {"content", json::array({json{{"type", "text"}, {"text", message}}})},
                     {"isError", true},
                 };
             }
@@ -1141,7 +1775,47 @@ private:
         if (method == "resources/read") {
             const std::string uri = Trim(AString(params, "uri"));
             if (uri.empty()) throw ProtocolError(-32602, "Invalid params: missing uri");
-            return ReadResource(uri, defaultRepo_);
+            if (g_policy) g_policy->resourceReads.fetch_add(1);
+            const auto started = std::chrono::steady_clock::now();
+            auto elapsedMs = [&]() -> long long {
+                return std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - started)
+                    .count();
+            };
+            try {
+                json result = ReadResource(uri, defaultRepo_);
+                RedactJsonStrings(result);
+                AuditLog(json{{"event", "resource_read"},
+                              {"uri", uri},
+                              {"outcome", "ok"},
+                              {"durationMs", elapsedMs()}});
+                return result;
+            } catch (const PolicyDenied& error) {
+                if (g_policy) g_policy->denied.fetch_add(1);
+                const std::string message = RedactSecrets(error.what());
+                AuditLog(json{{"event", "resource_read"},
+                              {"uri", uri},
+                              {"outcome", "denied"},
+                              {"durationMs", elapsedMs()},
+                              {"error", message}});
+                throw ProtocolError(-32002, message);
+            } catch (const ProtocolError& error) {
+                if (g_policy) g_policy->errors.fetch_add(1);
+                AuditLog(json{{"event", "resource_read"},
+                              {"uri", uri},
+                              {"outcome", "error"},
+                              {"durationMs", elapsedMs()},
+                              {"error", TruncateUtf8(error.what(), 500)}});
+                throw;
+            } catch (const std::exception& error) {
+                if (g_policy) g_policy->errors.fetch_add(1);
+                AuditLog(json{{"event", "resource_read"},
+                              {"uri", uri},
+                              {"outcome", "error"},
+                              {"durationMs", elapsedMs()},
+                              {"error", TruncateUtf8(RedactSecrets(error.what()), 500)}});
+                throw;
+            }
         }
         throw ProtocolError(-32601, "Method not found: " + method);
     }
@@ -1156,7 +1830,8 @@ void WriteMcpLine(const json& value) {
 
 }  // namespace
 
-int RunMcpServer(const std::string& defaultRepo) {
+int RunMcpServer(const std::string& defaultRepo, const McpPolicyOptions& policy) {
+    InitPolicy(policy);
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     McpServer server(defaultRepo);
