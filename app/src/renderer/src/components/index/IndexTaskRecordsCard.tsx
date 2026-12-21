@@ -1,5 +1,5 @@
 import { FileText, History, Server } from 'lucide-react'
-import { Badge, Button, Card, Select } from '@/components/ui'
+import { Badge, Button, Card, Input, Select } from '@/components/ui'
 import { formatTime, JsonObj, type TaskViewerState } from './indexUtils'
 
 type Props = {
@@ -8,6 +8,8 @@ type Props = {
   filteredTasks: JsonObj[]
   taskFilter: string
   setTaskFilter: (value: string) => void
+  taskSearch: string
+  setTaskSearch: (value: string) => void
   taskBusy: string
   taskViewer: TaskViewerState | null
   setTaskViewer: (value: TaskViewerState | null) => void
@@ -25,6 +27,8 @@ export function IndexTaskRecordsCard(props: Props) {
     filteredTasks,
     taskFilter,
     setTaskFilter,
+    taskSearch,
+    setTaskSearch,
     taskBusy,
     taskViewer,
     setTaskViewer,
@@ -40,11 +44,19 @@ export function IndexTaskRecordsCard(props: Props) {
             <FileText className="h-3.5 w-3.5 text-[var(--accent)]" />
             {en ? 'Task records & content' : '任务记录与正文读取'}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={taskSearch}
+              onChange={(event) => setTaskSearch(event.target.value)}
+              placeholder={en ? 'Search id, alias, prompt, repo…' : '搜索 ID、别名、提示词、仓库…'}
+              aria-label={en ? 'Search task records' : '搜索任务记录'}
+              className="h-7 w-52 text-[11px]"
+            />
             <Select
               value={taskFilter}
               onChange={(event) => setTaskFilter(event.target.value)}
               className="h-7 w-40 text-[11px]"
+              aria-label={en ? 'Filter task records by status' : '按状态筛选任务记录'}
             >
               <option value="all">{en ? 'All statuses' : '全部状态'}</option>
               <option value="running">{en ? 'Running' : '执行中'}</option>
@@ -149,6 +161,8 @@ export function IndexTaskRecordsCard(props: Props) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title={en ? 'Open task thread timeline' : '查看任务会话时间线'}
+                      aria-label={en ? 'Open task thread timeline' : '查看任务会话时间线'}
                       onClick={() => void recallTimeline({ id: String(task.threadId || id), title: task.prompt || id })}
                     >
                       <History className="h-3.5 w-3.5" />

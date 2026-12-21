@@ -8,7 +8,7 @@ import {
   RotateCcw,
   Trash2
 } from 'lucide-react'
-import { Badge, Button, Card, EmptyState } from '@/components/ui'
+import { Badge, Button, Card, EmptyState, Select } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import {
   formatTime,
@@ -24,6 +24,8 @@ type Props = {
   busyKey: string
   checkpointResult: JsonObj | null
   compareResult: JsonObj | null
+  compareTargetId: string
+  setCompareTargetId: (value: string) => void
   restoreResult: JsonObj | null
   recallTimeline: (thread: JsonObj) => Promise<void>
   setThreadArchived: (thread: JsonObj, archived: boolean) => Promise<void>
@@ -43,6 +45,8 @@ export function IndexThreadsTimelineGrid(props: Props) {
     busyKey,
     checkpointResult,
     compareResult,
+    compareTargetId,
+    setCompareTargetId,
     restoreResult,
     recallTimeline,
     setThreadArchived,
@@ -194,6 +198,7 @@ export function IndexThreadsTimelineGrid(props: Props) {
                             size="sm"
                             variant="ghost"
                             title={en ? 'Fork from this node' : '从此节点 Fork 新会话'}
+                            aria-label={en ? 'Fork from this node' : '从此节点 Fork 新会话'}
                             onClick={() => void restoreNode(node)}
                             loading={busyKey === `restore-node:${node.id}`}
                           >
@@ -206,6 +211,11 @@ export function IndexThreadsTimelineGrid(props: Props) {
                               en
                                 ? 'Rollback to this node in a new worktree/branch (using its associated checkpoint)'
                                 : '从此节点回滚到新的 worktree/分支（使用关联检查点）'
+                            }
+                            aria-label={
+                              en
+                                ? 'Rollback to this node worktree'
+                                : '回滚到节点 worktree'
                             }
                             onClick={() => void rollbackNode(node)}
                             loading={busyKey === `rollback-node:${node.id}`}
@@ -220,15 +230,32 @@ export function IndexThreadsTimelineGrid(props: Props) {
               </div>
 
               <div className="p-3">
-                <div className="mb-1.5 flex items-center justify-between">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="text-[10px] font-semibold uppercase tracking-wide text-[var(--faint)]">
                     {en ? 'Git checkpoints' : 'Git 检查点'}
                   </div>
-                  {checkpointResult ? (
-                    <Badge variant={checkpointResult.valid ? 'success' : 'danger'}>
-                      {checkpointResult.valid ? (en ? 'valid' : '校验有效') : en ? 'invalid' : '校验失败'}
-                    </Badge>
-                  ) : null}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {timeline.checkpoints.length > 0 ? (
+                      <Select
+                        value={compareTargetId}
+                        onChange={(event) => setCompareTargetId(event.target.value)}
+                        className="h-6 max-w-[210px] text-[10px]"
+                        title={en ? 'Compare target checkpoint (default: auto after/current)' : '对比目标检查点（默认：自动 after/当前工作区）'}
+                      >
+                        <option value="">{en ? 'Compare: auto (after/current)' : '对比：自动（after/当前）'}</option>
+                        {timeline.checkpoints.map((cp) => (
+                          <option key={String(cp.id)} value={String(cp.id)}>
+                            {String(cp.id)} @ {String(cp.gitHeadOid ?? '').slice(0, 7)}
+                          </option>
+                        ))}
+                      </Select>
+                    ) : null}
+                    {checkpointResult ? (
+                      <Badge variant={checkpointResult.valid ? 'success' : 'danger'}>
+                        {checkpointResult.valid ? (en ? 'valid' : '校验有效') : en ? 'invalid' : '校验失败'}
+                      </Badge>
+                    ) : null}
+                  </div>
                 </div>
                 {timeline.checkpoints.length === 0 ? (
                   <div className="text-[11px] text-[var(--faint)]">

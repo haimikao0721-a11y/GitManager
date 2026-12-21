@@ -92,6 +92,24 @@ export function IndexArtifactsAssetsCards(props: Props) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title={
+                        archived
+                          ? en
+                            ? 'Unarchive artifact'
+                            : '取消归档产物'
+                          : en
+                            ? 'Archive artifact'
+                            : '归档产物'
+                      }
+                      aria-label={
+                        archived
+                          ? en
+                            ? 'Unarchive artifact'
+                            : '取消归档产物'
+                          : en
+                            ? 'Archive artifact'
+                            : '归档产物'
+                      }
                       onClick={() => void archiveArtifact(artifact, !archived)}
                       loading={busyKey === `artifact-archive:${id}`}
                     >
@@ -100,6 +118,8 @@ export function IndexArtifactsAssetsCards(props: Props) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title={en ? 'Delete artifact' : '删除产物'}
+                      aria-label={en ? 'Delete artifact' : '删除产物'}
                       onClick={() => void deleteArtifact(artifact)}
                       loading={busyKey === `artifact-delete:${id}`}
                     >
@@ -150,6 +170,24 @@ export function IndexArtifactsAssetsCards(props: Props) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title={
+                        archived
+                          ? en
+                            ? 'Unarchive source asset'
+                            : '取消归档源数据'
+                          : en
+                            ? 'Archive source asset'
+                            : '归档源数据'
+                      }
+                      aria-label={
+                        archived
+                          ? en
+                            ? 'Unarchive source asset'
+                            : '取消归档源数据'
+                          : en
+                            ? 'Archive source asset'
+                            : '归档源数据'
+                      }
                       onClick={() => void archiveAsset(asset, !archived)}
                       loading={busyKey === `asset-archive:${id}`}
                     >
@@ -158,6 +196,8 @@ export function IndexArtifactsAssetsCards(props: Props) {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title={en ? 'Delete source asset index' : '删除源数据索引'}
+                      aria-label={en ? 'Delete source asset index' : '删除源数据索引'}
                       onClick={() => void deleteAsset(asset)}
                       loading={busyKey === `asset-delete:${id}`}
                     >
