@@ -10,6 +10,7 @@ export type RpcMethod =
   | 'agent.artifact.unarchive'
   | 'agent.asset.index'
   | 'agent.asset.list'
+  | 'agent.checkpoint.sync'
   | 'agent.compaction.record'
   | 'agent.context.get'
   | 'agent.context.sync'

@@ -1941,6 +1941,9 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.compaction.record") {
         return AgentIndex::Instance().RecordCompaction(params);
     }
+    if (method == "agent.checkpoint.sync") {
+        return AgentIndex::Instance().SyncCheckpoint(params);
+    }
     if (method == "agent.thread.list") {
         return AgentIndex::Instance().ListThreads(params);
     }

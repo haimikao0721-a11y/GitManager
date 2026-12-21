@@ -2747,6 +2747,145 @@ json AgentIndex::RecordCompaction(const json& params) {
     return json{{"ok", true}, {"id", id}, {"expiresAt", now + policy.skeletonMs}};
 }
 
+json AgentIndex::SyncCheckpoint(const json& params) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const std::string taskId = Trim(JStr(params, "taskId"));
+    if (taskId.empty()) throw std::runtime_error("taskId is required");
+    const RetentionPolicy policy = d.LoadRetention();
+    const long long now = NowMs();
+    std::string threadId = Trim(JStr(params, "threadId"));
+    std::string role = "main";
+    std::string repoPath = Trim(JStr(params, "repoPath"));
+    {
+        SqliteStmt sel;
+        if (d.Prepare("SELECT thread_id, role, repo_path FROM tasks WHERE id=?", sel)) {
+            BindText(sel.stmt, 1, taskId);
+            if (sqlite3_step(sel.stmt) == SQLITE_ROW) {
+                if (threadId.empty()) threadId = RowStr(sel.stmt, 0);
+                role = RowStr(sel.stmt, 1);
+                if (repoPath.empty()) repoPath = RowStr(sel.stmt, 2);
+            }
+        }
+    }
+    if (threadId.empty()) throw std::runtime_error("thread for task not found: " + taskId);
+    d.EnsureThreadLocked(threadId, repoPath, "", policy);
+    const long long skeletonDeadline = now + policy.skeletonMs;
+    const long long payloadDeadline = now + d.PayloadTtlForRole(policy, role);
+    const std::string checkpointId = "chk_" + SafeComponent(taskId, 60);
+    std::string nodeId;
+    {
+        SqliteStmt sel;
+        if (d.Prepare("SELECT id FROM nodes WHERE task_id=? ORDER BY "
+                      "CASE WHEN kind='task_end' THEN 0 WHEN kind='task_start' THEN 1 ELSE 2 END, "
+                      "seq LIMIT 1",
+                      sel)) {
+            BindText(sel.stmt, 1, taskId);
+            if (sqlite3_step(sel.stmt) == SQLITE_ROW) nodeId = RowStr(sel.stmt, 0);
+        }
+    }
+    json snapshot{
+        {"baseHeadOid", JStr(params, "baseHeadOid")},
+        {"baseBranch", JStr(params, "baseBranch")},
+        {"repoPath", repoPath},
+        {"baseDirtyPaths", params.contains("baseDirtyPaths") && params["baseDirtyPaths"].is_array()
+                               ? params["baseDirtyPaths"]
+                               : json::array()},
+        {"baseFileSnapshots", params.contains("baseFileSnapshots") && params["baseFileSnapshots"].is_object()
+                                  ? params["baseFileSnapshots"]
+                                  : json::object()},
+        {"afterHeadOid", JStr(params, "afterHeadOid")},
+        {"headMoved", JBool(params, "headMoved", false)},
+        {"changedFiles", params.contains("changedFiles") && params["changedFiles"].is_array()
+                             ? params["changedFiles"]
+                             : json::array()},
+        {"capturedAt", JInt(params, "capturedAt", 0)},
+        {"completedAt", JInt(params, "completedAt", 0)},
+    };
+    const std::string rel = "storage/checkpoints/" + SafeComponent(taskId, 60) + ".json";
+    std::string snapshotRef;
+    if (WriteFileAtomic(d.DataPath(rel), snapshot.dump(2))) {
+        snapshotRef = d.RegisterContentLocked(rel, "checkpoint", "application/json");
+        d.LinkContentLocked(snapshotRef, "checkpoint", checkpointId, "snapshot", true, payloadDeadline, false);
+    }
+    long long archivedAt = 0;
+    {
+        SqliteStmt sel;
+        if (d.Prepare("SELECT archived_at FROM checkpoints WHERE id=?", sel)) {
+            BindText(sel.stmt, 1, checkpointId);
+            if (sqlite3_step(sel.stmt) == SQLITE_ROW && sqlite3_column_type(sel.stmt, 0) != SQLITE_NULL) {
+                archivedAt = RowInt(sel.stmt, 0);
+            }
+        }
+    }
+    std::string contextId;
+    {
+        SqliteStmt sel;
+        if (d.Prepare("SELECT id FROM context_snapshots WHERE thread_id=? ORDER BY created_at DESC LIMIT 1", sel)) {
+            BindText(sel.stmt, 1, threadId);
+            if (sqlite3_step(sel.stmt) == SQLITE_ROW) contextId = RowStr(sel.stmt, 0);
+        }
+    }
+    const long long capturedAt = JInt(params, "capturedAt", 0);
+    SqliteStmt up;
+    if (!d.Prepare("INSERT INTO checkpoints(id,node_id,thread_id,task_id,git_head_oid,git_branch,"
+                   "worktree_path,dirty_patch_ref,staged_patch_ref,context_snapshot_id,restore_available,"
+                   "created_at,expires_at,archived_at) VALUES(?,?,?,?,?,?,?,?,NULL,?,1,?,?,?) "
+                   "ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id, git_head_oid=excluded.git_head_oid, "
+                   "git_branch=excluded.git_branch, worktree_path=excluded.worktree_path, "
+                   "dirty_patch_ref=excluded.dirty_patch_ref, context_snapshot_id=excluded.context_snapshot_id, "
+                   "restore_available=1, expires_at=CASE WHEN checkpoints.archived_at IS NULL THEN excluded.expires_at ELSE NULL END",
+                   up))
+        throw std::runtime_error("failed to sync checkpoint");
+    BindText(up.stmt, 1, checkpointId);
+    BindText(up.stmt, 2, nodeId);
+    BindText(up.stmt, 3, threadId);
+    BindText(up.stmt, 4, taskId);
+    BindText(up.stmt, 5, JStr(params, "baseHeadOid"));
+    BindText(up.stmt, 6, JStr(params, "baseBranch"));
+    BindText(up.stmt, 7, repoPath);
+    BindNullableText(up.stmt, 8, snapshotRef, !snapshotRef.empty());
+    BindNullableText(up.stmt, 9, contextId, !contextId.empty());
+    BindInt64(up.stmt, 10, capturedAt > 0 ? capturedAt : now);
+    BindInt64(up.stmt, 11, skeletonDeadline);
+    BindNullableInt(up.stmt, 12, archivedAt, archivedAt > 0);
+    sqlite3_step(up.stmt);
+    if (!nodeId.empty()) {
+        SqliteStmt upd;
+        if (d.Prepare("UPDATE nodes SET checkpoint_id=? WHERE id=?", upd)) {
+            BindText(upd.stmt, 1, checkpointId);
+            BindText(upd.stmt, 2, nodeId);
+            sqlite3_step(upd.stmt);
+        }
+        const json& changed = snapshot["changedFiles"];
+        const std::string summary = "checkpoint " + JStr(params, "baseHeadOid") +
+                                    " · changed=" + std::to_string(changed.is_array() ? changed.size() : 0);
+        d.UpsertNodeLocked("node_" + taskId + "_checkpoint", threadId, taskId, nodeId, "checkpoint",
+                           "completed", "Git checkpoint", TrimUtf8Bytes(summary, 400), role,
+                           JStr(params, "authorAlias"), JStr(params, "authorExtensionId"),
+                           JStr(params, "authorModel"), snapshotRef, "", now, skeletonDeadline, true);
+        SqliteStmt upd2;
+        if (d.Prepare("UPDATE nodes SET checkpoint_id=? WHERE id IN (?,?)", upd2)) {
+            BindText(upd2.stmt, 1, checkpointId);
+            BindText(upd2.stmt, 2, nodeId);
+            BindText(upd2.stmt, 3, "node_" + taskId + "_checkpoint");
+            sqlite3_step(upd2.stmt);
+        }
+    }
+    SqliteStmt sel;
+    if (d.Prepare("SELECT * FROM checkpoints WHERE id=?", sel)) {
+        BindText(sel.stmt, 1, checkpointId);
+        if (sqlite3_step(sel.stmt) == SQLITE_ROW) {
+            json row = RowJson(sel.stmt);
+            d.WriteGlobalStateLocked();
+            return json{{"ok", true}, {"checkpoint", row}};
+        }
+    }
+    d.WriteGlobalStateLocked();
+    return json{{"ok", true}, {"checkpointId", checkpointId}};
+}
+
 json AgentIndex::ListThreads(const json& params) {
     auto& d = *impl_;
     std::lock_guard<std::recursive_mutex> lock(d.mtx);

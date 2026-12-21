@@ -2111,6 +2111,41 @@ def main() -> int:
                 and "[restore from node" in restore_res.get("prompt", ""),
                 "agent.node.restore forks a new thread/node from a timeline node",
             )
+            checkpoint_sync = core.rpc(
+                "agent.checkpoint.sync",
+                {
+                    "taskId": started["id"],
+                    "threadId": started_thread,
+                    "repoPath": str(repo),
+                    "baseHeadOid": "abc1234",
+                    "baseBranch": "main",
+                    "baseDirtyPaths": [],
+                    "baseFileSnapshots": {"README.md": "base snapshot"},
+                    "changedFiles": [{"path": "README.md", "status": "modified"}],
+                    "capturedAt": int(time.time() * 1000),
+                    "completedAt": int(time.time() * 1000),
+                },
+            )
+            checkpoint_row = checkpoint_sync.get("checkpoint") or {}
+            restored_with_checkpoint = (
+                core.rpc("agent.node.restore", {"nodeId": restore_source["id"]}) if restore_source else {}
+            )
+            detail_with_checkpoint = core.rpc("agent.thread.get", {"id": started_thread})
+            check(
+                checkpoint_sync.get("ok") is True
+                and checkpoint_row.get("id") == f"chk_{started['id']}"
+                and checkpoint_row.get("gitHeadOid") == "abc1234"
+                and checkpoint_row.get("gitBranch") == "main"
+                and bool(checkpoint_row.get("dirtyPatchRef"))
+                and checkpoint_row.get("restoreAvailable") == 1
+                and any(cp.get("taskId") == started["id"] for cp in detail_with_checkpoint.get("checkpoints", []))
+                and (restored_with_checkpoint.get("checkpoint") or {}).get("gitHeadOid") == "abc1234"
+                and any(
+                    node.get("kind") == "checkpoint" and node.get("checkpointId") == f"chk_{started['id']}"
+                    for node in core.rpc("agent.thread.timeline", {"id": started_thread}).get("nodes", [])
+                ),
+                "agent.checkpoint.sync stores Git checkpoint metadata and node restore picks it up",
+            )
             global_state_res = core.rpc("agent.globalState.get", {})
             global_state_path = Path(global_state_res.get("path") or "")
             global_state = global_state_res.get("state") or {}

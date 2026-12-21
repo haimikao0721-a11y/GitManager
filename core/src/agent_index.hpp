@@ -90,6 +90,7 @@ public:
     json SyncContext(const json& snapshots);
     json GetContext(const std::string& threadId);
     json RecordCompaction(const json& params);
+    json SyncCheckpoint(const json& params);
     json ListThreads(const json& params);
     json GetThread(const std::string& id);
     json Timeline(const std::string& threadId, int limit = 200);

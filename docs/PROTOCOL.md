@@ -259,6 +259,7 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.context.sync` | `{snapshots:[{threadId, pinned?, digest?, coveredIds?, turns?, tokenEstimate?, createdAt?}]}` | 同步前端线程上下文快照（`agentContext.ts` 自动镜像）；支持跨 Bot 交接 |
 | `agent.context.get` | `{threadId}` | 读取线程上下文快照（含 pinned/digest 正文与覆盖节点） |
 | `agent.compaction.record` | `{threadId, fromNodeId?, toNodeId?, foldedNodeIds?, digest?, tokensBefore?, tokensAfter?}` | 单独记录上下文压缩事件与摘要 |
+| `agent.checkpoint.sync` | `{taskId, threadId?, repoPath?, baseHeadOid?, baseBranch?, baseDirtyPaths?, baseFileSnapshots?, afterHeadOid?, headMoved?, changedFiles?, capturedAt?, completedAt?}` | 前端 Git 基线/改动快照入库为检查点（写入 `storage/checkpoints/<task>.json` 并链接节点；节点恢复可携带检查点元数据） |
 | `agent.thread.list` / `get` / `timeline` | `list`: `{repoPath?, includeArchived?, limit?}`；`get`/`timeline`: `{id, limit?}` | 线程列表、详情与节点时间线（节点/任务/产物/检查点/上下文/压缩） |
 | `agent.thread.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 线程归档/取消归档/删除；归档级联保护子树；删除归档需 `force=true` |
 | `agent.task.records` | `{threadId?, repoPath?, status?, includeArchived?, limit?}` | 索引中的任务记录列表 |

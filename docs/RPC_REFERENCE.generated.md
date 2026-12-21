@@ -55,6 +55,10 @@
 
 - 无显式参数
 
+### `agent.checkpoint.sync`
+
+- 无显式参数
+
 ### `agent.compaction.record`
 
 - 无显式参数
