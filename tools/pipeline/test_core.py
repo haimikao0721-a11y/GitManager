@@ -2111,14 +2111,16 @@ def main() -> int:
                 and "[restore from node" in restore_res.get("prompt", ""),
                 "agent.node.restore forks a new thread/node from a timeline node",
             )
+            checkpoint_head = git(repo, "rev-parse", "HEAD")
+            checkpoint_branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
             checkpoint_sync = core.rpc(
                 "agent.checkpoint.sync",
                 {
                     "taskId": started["id"],
                     "threadId": started_thread,
                     "repoPath": str(repo),
-                    "baseHeadOid": "abc1234",
-                    "baseBranch": "main",
+                    "baseHeadOid": checkpoint_head,
+                    "baseBranch": checkpoint_branch,
                     "baseDirtyPaths": [],
                     "baseFileSnapshots": {"README.md": "base snapshot"},
                     "changedFiles": [{"path": "README.md", "status": "modified"}],
@@ -2131,21 +2133,96 @@ def main() -> int:
                 core.rpc("agent.node.restore", {"nodeId": restore_source["id"]}) if restore_source else {}
             )
             detail_with_checkpoint = core.rpc("agent.thread.get", {"id": started_thread})
+            checkpoint_id = f"chk_{started['id']}"
             check(
                 checkpoint_sync.get("ok") is True
-                and checkpoint_row.get("id") == f"chk_{started['id']}"
-                and checkpoint_row.get("gitHeadOid") == "abc1234"
-                and checkpoint_row.get("gitBranch") == "main"
+                and checkpoint_row.get("id") == checkpoint_id
+                and checkpoint_row.get("gitHeadOid") == checkpoint_head
+                and checkpoint_row.get("gitBranch") == checkpoint_branch
                 and bool(checkpoint_row.get("dirtyPatchRef"))
                 and checkpoint_row.get("restoreAvailable") == 1
                 and any(cp.get("taskId") == started["id"] for cp in detail_with_checkpoint.get("checkpoints", []))
-                and (restored_with_checkpoint.get("checkpoint") or {}).get("gitHeadOid") == "abc1234"
+                and (restored_with_checkpoint.get("checkpoint") or {}).get("gitHeadOid") == checkpoint_head
                 and any(
-                    node.get("kind") == "checkpoint" and node.get("checkpointId") == f"chk_{started['id']}"
+                    node.get("kind") == "checkpoint" and node.get("checkpointId") == checkpoint_id
                     for node in core.rpc("agent.thread.timeline", {"id": started_thread}).get("nodes", [])
                 ),
                 "agent.checkpoint.sync stores Git checkpoint metadata and node restore picks it up",
             )
+            checkpoint_validation = core.rpc(
+                "agent.checkpoint.validate", {"checkpointId": checkpoint_id}
+            )
+            check(
+                checkpoint_validation.get("valid") is True
+                and checkpoint_validation.get("headMatchesBase") is True
+                and checkpoint_validation.get("snapshotPresent") is True
+                and checkpoint_validation.get("restoreAvailable") is True
+                and all(item.get("ok") for item in checkpoint_validation.get("checks", [])),
+                "agent.checkpoint.validate verifies baseline commit, snapshot and repository",
+            )
+            restore_branch = f"restore/probe-{started['id']}"
+            checkpoint_restore = core.rpc(
+                "agent.checkpoint.restore",
+                {"checkpointId": checkpoint_id, "branch": restore_branch, "applySnapshots": True},
+            )
+            restored_wt = Path(checkpoint_restore.get("worktreePath") or "")
+            restored_readme = restored_wt / "README.md"
+            check(
+                checkpoint_restore.get("ok") is True
+                and restored_wt.exists()
+                and (restored_wt / ".git").exists()
+                and restored_readme.exists()
+                and restored_readme.read_text(encoding="utf-8") == "base snapshot"
+                and "README.md" in checkpoint_restore.get("appliedFiles", []),
+                "agent.checkpoint.restore creates a worktree and reapplies baseline file snapshots",
+            )
+            core.rpc(
+                "repo.worktreeRemove",
+                {
+                    "path": str(repo),
+                    "targetPath": str(restored_wt),
+                    "force": True,
+                    "deleteBranch": True,
+                    "branchName": restore_branch,
+                },
+            )
+            usage_report = core.rpc("agent.usage.report", {"days": 3650})
+            check(
+                usage_report.get("ok") is True
+                and usage_report.get("totals", {}).get("tasks", 0) >= 2
+                and any(item.get("alias") == "mock" and item.get("tasks", 0) >= 2 for item in usage_report.get("byAgent", []))
+                and len(usage_report.get("daily", [])) >= 1
+                and len(usage_report.get("recent", [])) >= 1
+                and len(usage_report.get("storedDaily", [])) >= 1,
+                "agent.usage.report aggregates persisted per-agent/model/daily usage",
+            )
+            task_events = core.rpc("agent.events.poll", {"afterSeq": 0, "limit": 200, "includeSelf": True})
+            event_pairs = [(item.get("taskId"), item.get("event")) for item in task_events.get("events", [])]
+            check(
+                task_events.get("ok") is True
+                and (started["id"], "created") in event_pairs
+                and (started["id"], "completed") in event_pairs
+                and task_events.get("latestSeq", 0) > 0,
+                "task events are recorded for cross-host mirroring",
+            )
+            mirror_core = Core(args.core, args.web, work, instance=f"{work.name}-mirror")
+            try:
+                mirror_core.wait()
+                cross_host_events = mirror_core.rpc(
+                    "agent.events.poll", {"afterSeq": 0, "includeSelf": False, "limit": 200}
+                )
+                cross_pairs = [
+                    (item.get("taskId"), item.get("event"))
+                    for item in cross_host_events.get("events", [])
+                ]
+                mirror_hosts = mirror_core.rpc("agent.hosts.list", {}).get("hosts", [])
+                check(
+                    (started["id"], "completed") in cross_pairs
+                    and sum(1 for host in mirror_hosts if host.get("kind") == "desktop") >= 2,
+                    "second host receives cross-host task events and sees both hosts registered",
+                )
+            finally:
+                mirror_core.stop()
             global_state_res = core.rpc("agent.globalState.get", {})
             global_state_path = Path(global_state_res.get("path") or "")
             global_state = global_state_res.get("state") or {}

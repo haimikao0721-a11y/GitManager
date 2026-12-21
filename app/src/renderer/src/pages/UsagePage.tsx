@@ -1,10 +1,29 @@
-import { useMemo } from 'react'
-import { Activity, BarChart3, Clock3, Coins, ExternalLink, Gauge } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Activity, BarChart3, Clock3, Coins, Database, ExternalLink, Gauge, RefreshCw } from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
-import { Badge, Card } from '@/components/ui'
+import { Badge, Button, Card } from '@/components/ui'
 import { formatModelLabel } from '@/lib/agentConfig'
 import { cn } from '@/lib/utils'
+
+type UsageReportData = {
+  windowDays?: number
+  totals?: {
+    tasks?: number
+    completed?: number
+    failed?: number
+    durationMs?: number
+    totalTokens?: number
+    maxContext?: number
+    costAmount?: number
+    currency?: string
+  }
+  byAgent?: Array<Record<string, any>>
+  byModel?: Array<Record<string, any>>
+  daily?: Array<Record<string, any>>
+  storedDaily?: Array<Record<string, any>>
+  recent?: Array<Record<string, any>>
+}
 
 const USAGE_LINKS = [
   { id: 'opencode', name: 'OpenCode', url: 'https://opencode.ai/' },
@@ -40,6 +59,34 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
   const config = useAppStore((state) => state.config)
   const records = useAppStore((state) => state.agentUsageHistory)
   const tasks = useAppStore((state) => state.agentTasks)
+  const [reportDays, setReportDays] = useState(7)
+  const [report, setReport] = useState<UsageReportData | null>(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportError, setReportError] = useState('')
+
+  const loadReport = useCallback(async (days: number) => {
+    setReportLoading(true)
+    setReportError('')
+    try {
+      const res = await window.api.invoke<UsageReportData>('agent.usage.report', { days })
+      setReport(res)
+    } catch (error) {
+      setReportError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setReportLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadReport(reportDays)
+  }, [loadReport, reportDays])
+
+  const backendTotals = report?.totals ?? {}
+  const backendDaily = useMemo(
+    () => (report?.daily ?? []).slice().reverse(),
+    [report]
+  )
+  const maxBackendDaily = Math.max(1, ...backendDaily.map((day) => Number(day.tasks ?? 0)))
 
   const now = Date.now()
   const weekStart = now - 7 * 24 * 60 * 60 * 1000
@@ -199,6 +246,125 @@ export function UsagePage({ embedded = false }: { embedded?: boolean }) {
             </div>
           )
         })}
+      </Card>
+
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--text-strong)]">
+            <Database className="h-4 w-4 text-[var(--accent)]" />
+            {en ? 'Persisted index usage report' : 'SQLite 持久化用量报表'}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {[7, 30, 365].map((days) => (
+              <Button
+                key={days}
+                size="sm"
+                variant={reportDays === days ? 'primary' : 'secondary'}
+                onClick={() => setReportDays(days)}
+              >
+                {days === 365 ? (en ? '1y' : '1年') : `${days}d`}
+              </Button>
+            ))}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void loadReport(reportDays)}
+              disabled={reportLoading}
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', reportLoading && 'animate-spin')} />
+            </Button>
+          </div>
+        </div>
+        {reportError ? (
+          <div className="mt-2 text-xs text-[var(--danger)]">{reportError}</div>
+        ) : null}
+        <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-5">
+          {[
+            {
+              label: en ? 'Indexed tasks' : '索引任务',
+              value: String(backendTotals.tasks ?? 0),
+              sub: `${backendTotals.completed ?? 0} ok · ${backendTotals.failed ?? 0} failed`
+            },
+            {
+              label: en ? 'Total runtime' : '累计耗时',
+              value: formatDuration(Number(backendTotals.durationMs ?? 0)),
+              sub: `window ${report?.windowDays ?? reportDays}d`
+            },
+            {
+              label: en ? 'Total tokens' : '累计 Tokens',
+              value: String(backendTotals.totalTokens ?? 0),
+              sub: 'used / total context'
+            },
+            {
+              label: en ? 'Peak context' : '上下文峰值',
+              value: backendTotals.maxContext ? `${Math.round(Number(backendTotals.maxContext) / 1000)}k` : '0k',
+              sub: 'context size'
+            },
+            {
+              label: en ? 'Reported cost' : '上报成本',
+              value: backendTotals.costAmount ? `${formatCost(Number(backendTotals.costAmount))} ${backendTotals.currency ?? ''}` : '—',
+              sub: 'persisted records'
+            }
+          ].map((item) => (
+            <div key={item.label} className="rounded border border-[var(--border)] bg-[var(--panel-soft)]/40 px-2.5 py-2">
+              <div className="text-[10px] uppercase tracking-wide text-[var(--faint)]">{item.label}</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-[var(--text-strong)]">{item.value}</div>
+              <div className="truncate text-[10px] text-[var(--muted)]">{item.sub}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
+              {en ? 'Indexed daily tasks' : '索引按日任务量'}
+            </div>
+            {backendDaily.length === 0 ? (
+              <div className="flex h-20 items-center justify-center text-[11px] text-[var(--faint)]">
+                {en ? 'No persisted usage in this window.' : '该时间窗口内没有持久化用量。'}
+              </div>
+            ) : (
+              <div className="flex h-24 items-end gap-1">
+                {backendDaily.map((day) => (
+                  <div key={String(day.day)} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={`${day.day}: ${day.tasks ?? 0} tasks`}>
+                    <div className="flex w-full flex-1 items-end">
+                      <div
+                        className="w-full rounded-t bg-[var(--accent)]/60"
+                        style={{ height: `${Math.max(4, (Number(day.tasks ?? 0) / maxBackendDaily) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="max-w-full truncate text-[9px] text-[var(--faint)]">
+                      {String(day.day ?? '').slice(5)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div>
+            <div className="mb-1.5 text-[11px] font-medium text-[var(--muted)]">
+              {en ? 'Indexed agents' : '索引按 Agent'}
+            </div>
+            {(report?.byAgent ?? []).length === 0 ? (
+              <div className="flex h-20 items-center justify-center text-[11px] text-[var(--faint)]">
+                {en ? 'No agent usage yet.' : '暂无 Agent 用量。'}
+              </div>
+            ) : (
+              <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
+                {(report?.byAgent ?? []).map((item, index) => (
+                  <div key={`${String(item.alias)}:${String(item.extensionId)}:${index}`} className="flex items-center gap-2 text-[11px]">
+                    <Badge variant="outline" className="code-font">@{String(item.alias ?? '')}</Badge>
+                    <span className="min-w-0 flex-1 truncate text-[var(--muted)]">{String(item.extensionId ?? '')}</span>
+                    <span className="tabular-nums text-[var(--muted)]">{String(item.tasks ?? 0)} tasks</span>
+                    <span className="tabular-nums text-[var(--success)]">{String(item.completed ?? 0)}</span>
+                    <span className="tabular-nums text-[var(--danger)]">{String(item.failed ?? 0)}</span>
+                    <span className="w-16 text-right tabular-nums text-[var(--faint)]">{formatDuration(Number(item.durationMs ?? 0))}</span>
+                    <span className="w-20 text-right tabular-nums text-[var(--faint)]">{Number(item.totalTokens ?? 0)} tok</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </Card>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">

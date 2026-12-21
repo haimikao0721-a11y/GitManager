@@ -1,5 +1,6 @@
 #include "host_ipc.hpp"
 
+#include "acp.hpp"
 #include "agent_index.hpp"
 #include "common.hpp"
 #include "rpc_engine.hpp"
@@ -8,6 +9,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -53,6 +56,72 @@ bool ReadPipeLine(HANDLE pipe, std::string& carry, std::string& line) {
         carry.append(buffer, read);
         if (carry.size() > 16 * 1024 * 1024) return false;
     }
+}
+
+std::mutex g_mirrorMutex;
+std::condition_variable g_mirrorCv;
+bool g_mirrorStarted = false;
+bool g_mirrorStop = false;
+std::thread g_mirrorThread;
+
+struct MirrorJoiner {
+    ~MirrorJoiner() {
+        {
+            std::lock_guard<std::mutex> lock(g_mirrorMutex);
+            g_mirrorStop = true;
+        }
+        g_mirrorCv.notify_all();
+        if (g_mirrorThread.joinable()) g_mirrorThread.join();
+    }
+};
+
+// Constructed lazily after AgentIndex so it is destroyed before the index closes its DB.
+MirrorJoiner& MirrorJoinerInstance() {
+    static MirrorJoiner joiner;
+    return joiner;
+}
+
+void StartTaskEventMirrorThread() {
+    {
+        std::lock_guard<std::mutex> lock(g_mirrorMutex);
+        if (g_mirrorStarted) return;
+        g_mirrorStarted = true;
+        g_mirrorStop = false;
+    }
+    MirrorJoinerInstance();
+    g_mirrorThread = std::thread([]() {
+        long long lastSeq = AgentIndex::Instance().LatestTaskEventSeq();
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lock(g_mirrorMutex);
+                if (g_mirrorCv.wait_for(lock, std::chrono::milliseconds(250),
+                                        []() { return g_mirrorStop; })) {
+                    break;
+                }
+            }
+            if (g_shuttingDown.load()) break;
+            try {
+                const json result = AgentIndex::Instance().FetchTaskEventsAfter(lastSeq, 50, false);
+                const json& events = result.is_object() && result.contains("events") && result["events"].is_array()
+                                         ? result["events"]
+                                         : json::array();
+                if (events.empty()) {
+                    lastSeq = std::max(lastSeq, AgentIndex::Instance().LatestTaskEventSeq());
+                    continue;
+                }
+                for (const auto& event : events) {
+                    if (!event.is_object()) continue;
+                    const long long seq = event.value("seq", 0LL);
+                    lastSeq = std::max(lastSeq, seq);
+                    const json& task = event.contains("task") && event["task"].is_object() ? event["task"] : json();
+                    if (!task.is_object() || task.empty()) continue;
+                    AgentTaskManager::Instance().EmitMirroredEvent(event.value("event", ""), task);
+                }
+            } catch (...) {
+                // Mirroring is best-effort; the owner host remains authoritative.
+            }
+        }
+    });
 }
 
 void HandleHostConnection(HANDLE pipe, const std::string& expectedToken) {
@@ -113,6 +182,7 @@ void StartHostIpcService() {
         "\\\\.\\pipe\\gitmanager-host-" + std::to_string(GetCurrentProcessId()) + "-" + RandomId();
     const std::string token = RandomId() + RandomId();
     index.UpdateHostDiscovery(pipeName, token);
+    StartTaskEventMirrorThread();
     std::thread([pipeName, token]() {
         const std::wstring widePipe = Utf8ToWide(pipeName);
         while (!g_shuttingDown.load()) {

@@ -1891,6 +1891,11 @@ void AgentTaskManager::EmitEvent(const std::string& eventName, const json& taskJ
     }
 }
 
+void AgentTaskManager::EmitMirroredEvent(const std::string& eventName, const json& taskJson) {
+    if (!taskJson.is_object()) return;
+    EmitEvent(eventName, taskJson);
+}
+
 json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
     json steps = task.steps;
     if (steps.is_array() && steps.size() > 400) {
@@ -2034,6 +2039,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                  " attachments=" + std::to_string(task->attachments.size()));
     PersistTasks();
     AgentIndex::Instance().SyncTaskSnapshot(snapshot, false);
+    AgentIndex::Instance().RecordTaskEvent("created", snapshot);
     activeWorkers_.fetch_add(1);
     try {
         task->worker = std::thread([this, task]() { RunTaskWorker(task); });
@@ -2443,6 +2449,9 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         }
         if (!emitEvent) return;
         EmitEvent(eventName, snap);
+        if (!streamEvent) {
+            AgentIndex::Instance().RecordTaskEvent(eventName, snap);
+        }
         if (terminalEvent) {
             AuditLog("task." + eventName, task->id,
                      "status=" + task->status + " stop=" + task->stopReason +

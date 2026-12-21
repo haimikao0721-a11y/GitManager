@@ -31,6 +31,7 @@ public:
     void SetEventSink(EventSink sink);
     EventSinkId AddEventSink(EventSink sink);
     void RemoveEventSink(EventSinkId id);
+    void EmitMirroredEvent(const std::string& eventName, const json& taskJson);
     json StartTask(const AgentExtension& ext, const std::string& repoPath,
                    const std::string& prompt, const std::string& filePath = {},
                    const std::string& selectedText = {},

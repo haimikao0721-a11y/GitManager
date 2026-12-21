@@ -55,9 +55,17 @@
 
 - 无显式参数
 
+### `agent.checkpoint.restore`
+
+- `checkpointId`: `string`
+
 ### `agent.checkpoint.sync`
 
 - 无显式参数
+
+### `agent.checkpoint.validate`
+
+- `checkpointId`: `string`
 
 ### `agent.compaction.record`
 
@@ -70,6 +78,10 @@
 ### `agent.context.sync`
 
 - 无显式参数
+
+### `agent.events.poll`
+
+- `includeSelf`: `boolean`
 
 ### `agent.globalState.get`
 
@@ -232,6 +244,10 @@
 ### `agent.thread.unarchive`
 
 - `id`: `string`
+
+### `agent.usage.report`
+
+- 无显式参数
 
 ## appearance
 

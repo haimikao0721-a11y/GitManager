@@ -1313,6 +1313,7 @@ struct AgentIndex::Impl {
             {"checkpointsDeleted", 0},
             {"grepDocsDeleted", 0},
             {"usageDeleted", 0},
+            {"eventsDeleted", 0},
             {"sourceAssetsDeleted", 0},
             {"contentGarbage", 0},
         };
@@ -1775,6 +1776,16 @@ struct AgentIndex::Impl {
             for (const auto& contentId : unique) {
                 const int deleted = DeleteContentRowLocked(contentId);
                 stats["filesDeleted"] = stats["filesDeleted"].get<long long>() + deleted;
+            }
+        }
+
+        // 7b. Expired cross-host task events.
+        {
+            SqliteStmt st;
+            if (Prepare("DELETE FROM task_events WHERE expires_at IS NOT NULL AND expires_at <= ?", st)) {
+                BindInt64(st.stmt, 1, now);
+                sqlite3_step(st.stmt);
+                stats["eventsDeleted"] = sqlite3_changes(db);
             }
         }
 
@@ -2884,6 +2895,452 @@ json AgentIndex::SyncCheckpoint(const json& params) {
     }
     d.WriteGlobalStateLocked();
     return json{{"ok", true}, {"checkpointId", checkpointId}};
+}
+
+json AgentIndex::ValidateCheckpoint(const std::string& checkpointIdIn) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(checkpointIdIn);
+    if (checkpointId.empty()) throw std::runtime_error("checkpointId is required");
+    json row;
+    {
+        SqliteStmt sel;
+        if (!d.Prepare("SELECT * FROM checkpoints WHERE id=?", sel)) throw std::runtime_error("checkpoint query failed");
+        BindText(sel.stmt, 1, checkpointId);
+        if (sqlite3_step(sel.stmt) != SQLITE_ROW) throw std::runtime_error("checkpoint not found: " + checkpointId);
+        row = RowJson(sel.stmt);
+    }
+    const std::string repoPath = row.value("worktreePath", "");
+    const std::string baseHeadOid = row.value("gitHeadOid", "");
+    const std::string snapshotRef = row.value("dirtyPatchRef", "");
+    const bool restoreAvailable = row.value("restoreAvailable", 0LL) != 0;
+    const std::string snapshotText = d.ReadContentFileByRefLocked(snapshotRef);
+    json snapshot = nullptr;
+    if (!snapshotText.empty()) {
+        const json parsed = json::parse(snapshotText, nullptr, false);
+        if (!parsed.is_discarded() && parsed.is_object()) snapshot = parsed;
+    }
+    const bool snapshotPresent = snapshot.is_object();
+    json checks = json::array();
+    bool valid = true;
+    auto addCheck = [&](const std::string& id, bool ok, const std::string& detail) {
+        checks.push_back(json{{"id", id}, {"ok", ok}, {"detail", detail}});
+        if (!ok) valid = false;
+    };
+    addCheck("restoreAvailable", restoreAvailable,
+             restoreAvailable ? "checkpoint payload is available" : "checkpoint payload expired or unavailable");
+    addCheck("snapshot", snapshotPresent,
+             snapshotPresent ? "baseline snapshot file readable" : "baseline snapshot file missing or invalid");
+    std::error_code ec;
+    const bool repoExists = !repoPath.empty() && fs::exists(PathFromUtf8(repoPath) / L".git", ec);
+    addCheck("repository", repoExists,
+             repoExists ? "repository exists" : "repository or .git missing: " + repoPath);
+    std::string currentHead;
+    bool headAvailable = false;
+    bool commitExists = false;
+    if (repoExists && !baseHeadOid.empty()) {
+        const GitResult headRes = RunGitRead(repoPath, {"rev-parse", "HEAD"}, 15000);
+        if (headRes.ok) {
+            currentHead = headRes.Text();
+            headAvailable = true;
+        }
+        const GitResult catRes = RunGitRead(repoPath, {"cat-file", "-e", baseHeadOid + "^{commit}"}, 15000);
+        commitExists = catRes.ok;
+    }
+    addCheck("baseCommit", commitExists,
+             commitExists ? "baseline commit exists in repository" : "baseline commit not found: " + baseHeadOid);
+    bool pathsSafe = true;
+    size_t snapshotFileCount = 0;
+    if (snapshotPresent && snapshot.contains("baseFileSnapshots") && snapshot["baseFileSnapshots"].is_object()) {
+        for (auto it = snapshot["baseFileSnapshots"].begin(); it != snapshot["baseFileSnapshots"].end(); ++it) {
+            if (!it.value().is_string()) continue;
+            ++snapshotFileCount;
+            std::string rel = it.key();
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            if (rel.empty() || rel.front() == '/' || rel.find(':') != std::string::npos ||
+                rel.find("..") != std::string::npos) {
+                pathsSafe = false;
+            }
+        }
+    }
+    addCheck("snapshotPaths", pathsSafe, pathsSafe ? "snapshot paths are relative" : "unsafe snapshot path detected");
+    const bool headMatchesBase = headAvailable && commitExists &&
+                                 (currentHead == baseHeadOid ||
+                                  (!baseHeadOid.empty() && currentHead.size() >= baseHeadOid.size() &&
+                                   currentHead.rfind(baseHeadOid, 0) == 0) ||
+                                  (!currentHead.empty() && baseHeadOid.size() > currentHead.size() &&
+                                   baseHeadOid.rfind(currentHead, 0) == 0));
+    json changed = snapshotPresent && snapshot.contains("changedFiles") && snapshot["changedFiles"].is_array()
+                       ? snapshot["changedFiles"]
+                       : json::array();
+    json dirtyPaths = snapshotPresent && snapshot.contains("baseDirtyPaths") && snapshot["baseDirtyPaths"].is_array()
+                          ? snapshot["baseDirtyPaths"]
+                          : json::array();
+    return json{
+        {"ok", true},
+        {"valid", valid},
+        {"checkpointId", checkpointId},
+        {"repoPath", repoPath},
+        {"baseHeadOid", baseHeadOid},
+        {"gitBranch", row.value("gitBranch", "")},
+        {"currentHead", currentHead},
+        {"headAvailable", headAvailable},
+        {"headMatchesBase", headMatchesBase},
+        {"restoreAvailable", restoreAvailable},
+        {"snapshotPresent", snapshotPresent},
+        {"snapshotFileCount", snapshotFileCount},
+        {"changedFiles", changed},
+        {"baseDirtyPaths", dirtyPaths},
+        {"checks", checks},
+    };
+}
+
+json AgentIndex::RestoreCheckpoint(const std::string& checkpointIdIn, const json& params) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const std::string checkpointId = Trim(checkpointIdIn);
+    if (checkpointId.empty()) throw std::runtime_error("checkpointId is required");
+    const json validation = ValidateCheckpoint(checkpointId);
+    if (!validation.value("valid", false)) {
+        throw std::runtime_error("checkpoint is not restore-available: " +
+                                 validation.dump());
+    }
+    const std::string repoPath = validation.value("repoPath", "");
+    const std::string baseHeadOid = validation.value("baseHeadOid", "");
+    json row;
+    {
+        SqliteStmt sel;
+        if (!d.Prepare("SELECT * FROM checkpoints WHERE id=?", sel)) throw std::runtime_error("checkpoint query failed");
+        BindText(sel.stmt, 1, checkpointId);
+        if (sqlite3_step(sel.stmt) != SQLITE_ROW) throw std::runtime_error("checkpoint not found: " + checkpointId);
+        row = RowJson(sel.stmt);
+    }
+    const std::string snapshotText = d.ReadContentFileByRefLocked(row.value("dirtyPatchRef", ""));
+    const json snapshot = json::parse(snapshotText, nullptr, false);
+    if (snapshot.is_discarded() || !snapshot.is_object()) {
+        throw std::runtime_error("checkpoint snapshot is unreadable: " + checkpointId);
+    }
+    auto safeBranch = [](const std::string& raw) {
+        std::string out;
+        out.reserve(std::min<size_t>(raw.size(), 80));
+        for (unsigned char ch : raw) {
+            if (out.size() >= 80) break;
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-' || ch == '/') {
+                out.push_back(static_cast<char>(ch));
+            } else {
+                out.push_back('-');
+            }
+        }
+        while (!out.empty() && (out.front() == '-' || out.front() == '/')) out.erase(out.begin());
+        return out;
+    };
+    std::string branch = Trim(JStr(params, "branch"));
+    if (branch.empty()) {
+        std::string seed = checkpointId;
+        if (seed.rfind("chk_", 0) == 0) seed = seed.substr(4);
+        seed = SafeComponent(seed, 32);
+        std::time_t t = static_cast<std::time_t>(NowMs() / 1000);
+        std::tm tm{};
+        localtime_s(&tm, &t);
+        char stamp[24] = {};
+        std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
+        branch = "restore/" + seed + "-" + stamp;
+    }
+    branch = safeBranch(branch);
+    if (branch.empty()) branch = "restore/checkpoint-" + RandomId().substr(0, 6);
+    const std::string targetPath = Trim(JStr(params, "targetPath"));
+    json wtParams{
+        {"branch", branch},
+        {"baseRef", baseHeadOid},
+        {"createBranch", true},
+    };
+    if (!targetPath.empty()) wtParams["targetPath"] = targetPath;
+    const std::string accountId = Trim(JStr(params, "accountId"));
+    if (!accountId.empty()) wtParams["accountId"] = accountId;
+    json worktree = WorktreeAddJson(repoPath, wtParams, SnapshotConfig());
+    const std::string worktreePath = worktree.value("path", "");
+    if (worktreePath.empty()) throw std::runtime_error("worktree creation returned no path");
+    json applied = json::array();
+    json skipped = json::array();
+    if (JBool(params, "applySnapshots", true) && snapshot.contains("baseFileSnapshots") &&
+        snapshot["baseFileSnapshots"].is_object()) {
+        for (auto it = snapshot["baseFileSnapshots"].begin(); it != snapshot["baseFileSnapshots"].end(); ++it) {
+            if (!it.value().is_string()) continue;
+            std::string rel = it.key();
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            if (rel.empty() || rel.front() == '/' || rel.find(':') != std::string::npos ||
+                rel.find("..") != std::string::npos) {
+                skipped.push_back(rel);
+                continue;
+            }
+            const fs::path target = PathFromUtf8(worktreePath) / PathFromUtf8(rel);
+            if (WriteFileUtf8(target, it.value().get<std::string>())) {
+                applied.push_back(rel);
+            } else {
+                skipped.push_back(rel);
+            }
+        }
+    }
+    d.WriteGlobalStateLocked();
+    return json{
+        {"ok", true},
+        {"checkpointId", checkpointId},
+        {"repoPath", repoPath},
+        {"baseHeadOid", baseHeadOid},
+        {"branch", branch},
+        {"worktreePath", worktreePath},
+        {"appliedFiles", applied},
+        {"skippedFiles", skipped},
+        {"validation", validation},
+        {"worktree", worktree},
+    };
+}
+
+json AgentIndex::UsageReport(const json& params) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const long long now = NowMs();
+    const int days = static_cast<int>(std::clamp<long long>(JInt(params, "days", 7), 1, 3650));
+    long long fromMs = JInt(params, "fromMs", 0);
+    if (fromMs <= 0) fromMs = now - static_cast<long long>(days) * 24LL * 3600 * 1000;
+    SqliteStmt st;
+    if (!d.Prepare("SELECT id,task_id,alias,extension_id,model,repo_path,status,duration_ms,"
+                   "total_tokens,context_size,cost_amount,currency,created_at FROM usage_records "
+                   "WHERE created_at>=? ORDER BY created_at DESC LIMIT 5000",
+                   st))
+        throw std::runtime_error("failed to build usage report");
+    BindInt64(st.stmt, 1, fromMs);
+    struct AgentAgg {
+        std::string alias;
+        std::string extensionId;
+        long long tasks = 0, completed = 0, failed = 0, durationMs = 0, tokens = 0, maxContext = 0;
+        double cost = 0;
+        std::string currency;
+    };
+    struct ModelAgg {
+        std::string alias;
+        std::string model;
+        long long tasks = 0, completed = 0, failed = 0, durationMs = 0, tokens = 0;
+        double cost = 0;
+        std::string currency;
+    };
+    struct DayAgg {
+        std::string day;
+        long long tasks = 0, failed = 0, durationMs = 0, tokens = 0;
+        double cost = 0;
+        std::string currency;
+    };
+    std::map<std::string, AgentAgg> agents;
+    std::map<std::string, ModelAgg> models;
+    std::map<std::string, DayAgg> daily;
+    json recent = json::array();
+    long long totalTasks = 0, completedTasks = 0, failedTasks = 0, totalDuration = 0, totalTokens = 0, maxContext = 0;
+    double totalCost = 0;
+    std::string currency;
+    while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+        const std::string id = RowStr(st.stmt, 0);
+        const std::string taskId = RowStr(st.stmt, 1);
+        const std::string alias = RowStr(st.stmt, 2);
+        const std::string extId = RowStr(st.stmt, 3);
+        const std::string model = RowStr(st.stmt, 4);
+        const std::string repoPath = RowStr(st.stmt, 5);
+        const std::string status = RowStr(st.stmt, 6);
+        const long long duration = RowInt(st.stmt, 7);
+        const long long tokens = RowInt(st.stmt, 8);
+        const long long context = RowInt(st.stmt, 9);
+        const double cost = sqlite3_column_double(st.stmt, 10);
+        const std::string cur = RowStr(st.stmt, 11);
+        const long long createdAt = RowInt(st.stmt, 12);
+        const bool failed = status == "failed" || status == "cancelled";
+        const bool completed = status == "completed";
+        ++totalTasks;
+        if (completed) ++completedTasks;
+        if (failed) ++failedTasks;
+        totalDuration += duration;
+        totalTokens += tokens;
+        maxContext = std::max(maxContext, context);
+        totalCost += cost;
+        if (!cur.empty()) currency = cur;
+        AgentAgg& aa = agents[alias + "\n" + extId];
+        aa.alias = alias;
+        aa.extensionId = extId;
+        ++aa.tasks;
+        if (completed) ++aa.completed;
+        if (failed) ++aa.failed;
+        aa.durationMs += duration;
+        aa.tokens += tokens;
+        aa.maxContext = std::max(aa.maxContext, context);
+        aa.cost += cost;
+        if (!cur.empty()) aa.currency = cur;
+        ModelAgg& ma = models[alias + "\n" + model];
+        ma.alias = alias;
+        ma.model = model;
+        ++ma.tasks;
+        if (completed) ++ma.completed;
+        if (failed) ++ma.failed;
+        ma.durationMs += duration;
+        ma.tokens += tokens;
+        ma.cost += cost;
+        if (!cur.empty()) ma.currency = cur;
+        std::time_t t = static_cast<std::time_t>(createdAt / 1000);
+        std::tm tm{};
+        localtime_s(&tm, &t);
+        char dayBuf[16] = {};
+        std::strftime(dayBuf, sizeof(dayBuf), "%Y-%m-%d", &tm);
+        DayAgg& da = daily[dayBuf];
+        da.day = dayBuf;
+        ++da.tasks;
+        if (failed) ++da.failed;
+        da.durationMs += duration;
+        da.tokens += tokens;
+        da.cost += cost;
+        if (!cur.empty()) da.currency = cur;
+        if (recent.size() < 50) {
+            recent.push_back(json{
+                {"id", id}, {"taskId", taskId}, {"alias", alias}, {"extensionId", extId},
+                {"model", model}, {"repoPath", repoPath}, {"status", status},
+                {"durationMs", duration}, {"totalTokens", tokens}, {"contextSize", context},
+                {"costAmount", cost}, {"currency", cur}, {"createdAt", createdAt},
+            });
+        }
+    }
+    auto agentRows = json::array();
+    std::vector<AgentAgg> agentVec;
+    for (auto& [key, value] : agents) agentVec.push_back(value);
+    std::sort(agentVec.begin(), agentVec.end(), [](const AgentAgg& a, const AgentAgg& b) { return a.tasks > b.tasks; });
+    for (const auto& a : agentVec) {
+        agentRows.push_back(json{{"alias", a.alias}, {"extensionId", a.extensionId}, {"tasks", a.tasks},
+                                 {"completed", a.completed}, {"failed", a.failed},
+                                 {"durationMs", a.durationMs}, {"totalTokens", a.tokens},
+                                 {"maxContext", a.maxContext}, {"costAmount", a.cost},
+                                 {"currency", a.currency}});
+    }
+    auto modelRows = json::array();
+    std::vector<ModelAgg> modelVec;
+    for (auto& [key, value] : models) modelVec.push_back(value);
+    std::sort(modelVec.begin(), modelVec.end(), [](const ModelAgg& a, const ModelAgg& b) { return a.tasks > b.tasks; });
+    for (const auto& m : modelVec) {
+        modelRows.push_back(json{{"alias", m.alias}, {"model", m.model}, {"tasks", m.tasks},
+                                 {"completed", m.completed}, {"failed", m.failed},
+                                 {"durationMs", m.durationMs}, {"totalTokens", m.tokens},
+                                 {"costAmount", m.cost}, {"currency", m.currency}});
+    }
+    auto dailyRows = json::array();
+    for (const auto& [day, value] : daily) {
+        dailyRows.push_back(json{{"day", day}, {"tasks", value.tasks}, {"failed", value.failed},
+                                 {"durationMs", value.durationMs}, {"totalTokens", value.tokens},
+                                 {"costAmount", value.cost}, {"currency", value.currency}});
+    }
+    std::reverse(dailyRows.begin(), dailyRows.end());
+    json storedDaily = json::array();
+    {
+        SqliteStmt ds;
+        if (d.Prepare("SELECT day,alias,extension_id,model,repo_path,tasks,failed,duration_ms,"
+                      "total_tokens,cost_amount,currency FROM usage_daily ORDER BY day DESC LIMIT 200",
+                      ds)) {
+            while (sqlite3_step(ds.stmt) == SQLITE_ROW) storedDaily.push_back(RowJson(ds.stmt));
+        }
+    }
+    return json{
+        {"ok", true},
+        {"windowDays", days},
+        {"fromMs", fromMs},
+        {"generatedAt", now},
+        {"totals", json{{"tasks", totalTasks}, {"completed", completedTasks}, {"failed", failedTasks},
+                        {"durationMs", totalDuration}, {"totalTokens", totalTokens},
+                        {"maxContext", maxContext}, {"costAmount", totalCost}, {"currency", currency}}},
+        {"byAgent", agentRows},
+        {"byModel", modelRows},
+        {"daily", dailyRows},
+        {"storedDaily", storedDaily},
+        {"recent", recent},
+    };
+}
+
+void AgentIndex::RecordTaskEvent(const std::string& event, const json& taskJson) {
+    auto& d = *impl_;
+    try {
+        std::lock_guard<std::recursive_mutex> lock(d.mtx);
+        if (!d.ready || !taskJson.is_object()) return;
+        json task = taskJson;
+        const std::string taskId = JStr(task, "id");
+        if (taskId.empty()) return;
+        for (const char* key : {"outputText", "thoughtText"}) {
+            if (task.contains(key) && task[key].is_string()) {
+                const std::string value = task[key].get<std::string>();
+                if (value.size() > 64 * 1024) {
+                    task[key] = TrimUtf8Bytes(value.substr(value.size() - 64 * 1024), 64 * 1024);
+                    task["eventTruncated"] = true;
+                }
+            }
+        }
+        if (task.contains("steps") && task["steps"].is_array() && task["steps"].size() > 80) {
+            json steps = json::array();
+            for (size_t i = task["steps"].size() - 80; i < task["steps"].size(); ++i) {
+                steps.push_back(task["steps"][i]);
+            }
+            task["steps"] = std::move(steps);
+        }
+        const long long now = NowMs();
+        const long long expiresAt = now + 30LL * 60 * 1000;
+        SqliteStmt ins;
+        if (!d.Prepare("INSERT INTO task_events(task_id,owner_host_id,event,payload,payload_ref,created_at,expires_at) "
+                       "VALUES(?,?,?,?,NULL,?,?)",
+                       ins))
+            return;
+        BindText(ins.stmt, 1, taskId);
+        BindText(ins.stmt, 2, d.hostId);
+        BindText(ins.stmt, 3, event);
+        BindText(ins.stmt, 4, task.dump(-1, ' ', false, json::error_handler_t::replace));
+        BindInt64(ins.stmt, 5, now);
+        BindInt64(ins.stmt, 6, expiresAt);
+        sqlite3_step(ins.stmt);
+    } catch (...) {
+    }
+}
+
+long long AgentIndex::LatestTaskEventSeq() {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) return 0;
+    return d.ScalarInt("SELECT COALESCE(MAX(seq),0) FROM task_events");
+}
+
+json AgentIndex::FetchTaskEventsAfter(long long afterSeq, int limitIn, bool includeSelf) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    const int limit = std::clamp(limitIn <= 0 ? 50 : limitIn, 1, 200);
+    std::string sql = "SELECT seq, task_id, owner_host_id, event, payload, created_at FROM task_events WHERE seq>?";
+    if (!includeSelf) sql += " AND owner_host_id<>?";
+    sql += " ORDER BY seq ASC LIMIT ?";
+    SqliteStmt st;
+    if (!d.Prepare(sql, st)) throw std::runtime_error("failed to query task events");
+    BindInt64(st.stmt, 1, afterSeq);
+    int idx = 2;
+    if (!includeSelf) BindText(st.stmt, idx++, d.hostId);
+    sqlite3_bind_int(st.stmt, idx, limit);
+    json events = json::array();
+    long long latest = afterSeq;
+    while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+        const long long seq = RowInt(st.stmt, 0);
+        latest = std::max(latest, seq);
+        const std::string payloadText = RowStr(st.stmt, 4);
+        json task = json::parse(payloadText, nullptr, false);
+        events.push_back(json{
+            {"seq", seq},
+            {"taskId", RowStr(st.stmt, 1)},
+            {"ownerHostId", RowStr(st.stmt, 2)},
+            {"event", RowStr(st.stmt, 3)},
+            {"task", task.is_discarded() ? json(nullptr) : task},
+            {"createdAt", RowInt(st.stmt, 5)},
+        });
+    }
+    return json{{"ok", true}, {"events", events}, {"latestSeq", latest}};
 }
 
 json AgentIndex::ListThreads(const json& params) {

@@ -12,10 +12,11 @@
   - 24h 强制过期 grep 缓存（单文档/总配额 + 最旧淘汰 + FTS5/contentless；literal/regex 行级扫描、fts 关键词召回）；任务输出、证物袋、终端命令自动入缓存。
   - 源数据索引 `source_assets`：`/app/attachment` 上传与 `agent.asset.index`（MCP `agent_asset_index`）只记录位置/哈希/MIME/大小/归属，不复制内容也不删除源文件；过期或删除只清理索引行。
   - 前端评审/红蓝对抗/赛马历史自动通过 `agent.artifact.sync` 镜像到 `artifacts` 与 `tags`（kind/repo/status/alias/verdict/verify），记录作者别名、模型与验证/门禁标签；`agent.artifact.list` 可查询来源与验证结论。
-  - 前端 Git 基线/改动快照通过 `agent.checkpoint.sync` 写入 `checkpoints` 与 `storage/checkpoints/<task>.json`（内容链接受载荷 TTL/归档保护），节点恢复会带出最新检查点元数据。
-  - 桌面宿主导入 `hosts` 并启动命名管道；MCP 新任务优先代理给桌面宿主，控制操作按 `tasks.owner_host_id` 路由，无桌面宿主时本地执行；`task_slots` 跨进程并发槽位。
-  - 8 GB/2 GB 显存档位（`low`）：并发 2、输出尾部 128 KB、思考尾部 32 KB、单任务内存阈值 2 GB、SQLite 缓存 8 MB；前端低档位关闭皮肤动画/过渡、毛玻璃模糊、背景视频循环并跳过网页壁纸 iframe。
-- **后续阶段**（设计已保留）：检查点补丁自动重建 worktree 的 UI（已同步 Git 基线/改动快照元数据并保留 `checkpoints` 节点与恢复 Fork，尚未提供自动校验/应用恢复操作）、后台 FTS 清理限速与用量报表界面、MCP 任务事件跨宿主实时镜像（当前代理模式下新任务由桌面宿主执行，独立 MCP 任务以数据库状态为准）。
+  - 前端 Git 基线/改动快照通过 `agent.checkpoint.sync` 写入 `checkpoints` 与 `storage/checkpoints/<task>.json`（内容链接受载荷 TTL/归档保护），节点恢复会带出最新检查点元数据；`agent.checkpoint.validate` 校验仓库/基线提交/快照路径，`agent.checkpoint.restore` 从基线提交创建新分支与 worktree 并回写基线文件快照，不改动原工作区。
+  - 跨宿主任务事件：任务控制/状态事件写入 `task_events`（不含流式 chunk，载荷有界、30 分钟清理）；桌面宿主后台线程按 `seq` 轮询其它宿主事件并通过 `AgentTaskManager::EmitMirroredEvent` 推送到 WebView2/事件接收端，`agent.events.poll` 提供诊断与测试；双宿主测试验证第二个宿主可读取另一宿主任务事件。
+  - 前端界面：Agent Hub 新增「索引与归档」页签（IndexPanel）展示索引/存储/资源档位/保留策略/宿主，管理会话归档/删除、节点时间线与 Fork 恢复、检查点校验/恢复（显示校验项与恢复 worktree 路径）、产物与源数据的归档/删除以及过期清理；「用量与额度」页新增 SQLite 持久化用量报表（7 天/30 天/1 年切换、按 Agent、按日柱状图、Token 与成本汇总）。
+  - 全类别产物索引：评审、红蓝对抗、赛马历史自动镜像为 `artifacts` 并打上模型/别名/门禁/验证标签；证物 Markdown 与终端命令块同步入库。
+- **后续可选增强**：FTS 清理限速细化（当前按小批次在 sweep 中执行）、用量报表导出/CSV、MCP 对外暴露检查点恢复工具、更多跨宿主事件订阅策略；当前设计闭环项均已实现并通过测试。
 
 ## 1. 目标与非目标
 

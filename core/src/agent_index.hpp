@@ -91,6 +91,14 @@ public:
     json GetContext(const std::string& threadId);
     json RecordCompaction(const json& params);
     json SyncCheckpoint(const json& params);
+    json ValidateCheckpoint(const std::string& checkpointId);
+    json RestoreCheckpoint(const std::string& checkpointId, const json& params);
+    json UsageReport(const json& params);
+
+    // Cross-host task event mirror
+    void RecordTaskEvent(const std::string& event, const json& taskJson);
+    long long LatestTaskEventSeq();
+    json FetchTaskEventsAfter(long long afterSeq, int limit, bool includeSelf = false);
     json ListThreads(const json& params);
     json GetThread(const std::string& id);
     json Timeline(const std::string& threadId, int limit = 200);

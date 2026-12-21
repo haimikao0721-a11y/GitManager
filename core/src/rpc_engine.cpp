@@ -1944,6 +1944,27 @@ json Dispatch(const std::string& method, const json& params) {
     if (method == "agent.checkpoint.sync") {
         return AgentIndex::Instance().SyncCheckpoint(params);
     }
+    if (method == "agent.checkpoint.validate") {
+        std::string checkpointId = Trim(S(params, "checkpointId"));
+        if (checkpointId.empty()) throw std::runtime_error(UiText("缺少 checkpointId。", "Missing checkpointId."));
+        return AgentIndex::Instance().ValidateCheckpoint(checkpointId);
+    }
+    if (method == "agent.checkpoint.restore") {
+        std::string checkpointId = Trim(S(params, "checkpointId"));
+        if (checkpointId.empty()) throw std::runtime_error(UiText("缺少 checkpointId。", "Missing checkpointId."));
+        return AgentIndex::Instance().RestoreCheckpoint(checkpointId, params);
+    }
+    if (method == "agent.usage.report") {
+        return AgentIndex::Instance().UsageReport(params);
+    }
+    if (method == "agent.events.poll") {
+        const long long afterSeq = readLongLong("afterSeq", 0);
+        const int limit = static_cast<int>(std::clamp<long long>(readLongLong("limit", 50), 1, 200));
+        const bool includeSelf = B(params, "includeSelf", true);
+        json result = AgentIndex::Instance().FetchTaskEventsAfter(afterSeq, limit, includeSelf);
+        result["latestSeq"] = AgentIndex::Instance().LatestTaskEventSeq();
+        return result;
+    }
     if (method == "agent.thread.list") {
         return AgentIndex::Instance().ListThreads(params);
     }
