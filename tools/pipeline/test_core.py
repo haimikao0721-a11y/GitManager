@@ -2247,6 +2247,44 @@ def main() -> int:
                 },
             )
             usage_report = core.rpc("agent.usage.report", {"days": 3650})
+            usage_filtered = core.rpc(
+                "agent.usage.report",
+                {"days": 3650, "repoPath": str(repo), "alias": "mock"},
+            )
+            usage_other_repo = core.rpc(
+                "agent.usage.report",
+                {"days": 3650, "repoPath": str(work / "no-such-repo")},
+            )
+            usage_export_daily = core.rpc("agent.usage.export", {"mode": "daily", "days": 3650})
+            usage_export_tasks = core.rpc(
+                "agent.usage.export", {"mode": "tasks", "days": 3650, "repoPath": str(repo)}
+            )
+            daily_csv_path = Path(usage_export_daily.get("path") or "")
+            task_csv_path = Path(usage_export_tasks.get("path") or "")
+            daily_csv = daily_csv_path.read_text(encoding="utf-8-sig") if daily_csv_path.exists() else ""
+            task_csv = task_csv_path.read_text(encoding="utf-8-sig") if task_csv_path.exists() else ""
+            check(
+                usage_filtered.get("totals", {}).get("tasks", 0) >= 2
+                and usage_filtered.get("facets", {}).get("repos") and str(repo) in usage_filtered["facets"]["repos"]
+                and any(item.get("repoPath") == str(repo) and "successRate" in item and "avgDurationMs" in item
+                        for item in usage_filtered.get("byRepo", []))
+                and any(item.get("alias") == "mock" and "successRate" in item and "avgDurationMs" in item
+                        for item in usage_filtered.get("byAgent", []))
+                and "previousTotals" in usage_filtered
+                and usage_other_repo.get("totals", {}).get("tasks") == 0,
+                "agent.usage.report supports repo/alias/model filters, facets, byRepo and previous period",
+            )
+            check(
+                usage_export_daily.get("ok") is True
+                and usage_export_tasks.get("ok") is True
+                and daily_csv_path.exists() and task_csv_path.exists()
+                and "day,alias,extensionId,model,repoPath,tasks" in daily_csv
+                and "createdAt,taskId,alias,extensionId" in task_csv
+                and "mock" in daily_csv and "mock" in task_csv
+                and usage_export_daily.get("rows", 0) >= 1
+                and usage_export_tasks.get("rows", 0) >= 2,
+                "agent.usage.export writes daily and task CSV files with filters",
+            )
             check(
                 usage_report.get("ok") is True
                 and usage_report.get("totals", {}).get("tasks", 0) >= 2

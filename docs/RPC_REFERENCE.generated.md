@@ -267,6 +267,10 @@
 
 - `id`: `string`
 
+### `agent.usage.export`
+
+- 无显式参数
+
 ### `agent.usage.report`
 
 - 无显式参数

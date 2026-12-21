@@ -100,6 +100,7 @@ public:
     json ValidateCheckpoint(const std::string& checkpointId);
     json RestoreCheckpoint(const std::string& checkpointId, const json& params);
     json UsageReport(const json& params);
+    json ExportUsageCsv(const json& params);
 
     // Cross-host task event mirror
     void RecordTaskEvent(const std::string& event, const json& taskJson);

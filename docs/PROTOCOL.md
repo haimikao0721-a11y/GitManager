@@ -267,7 +267,8 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.checkpoint.sync` | `{taskId, threadId?, repoPath?, baseHeadOid?, baseBranch?, baseDirtyPaths?, baseFileSnapshots?, afterHeadOid?, headMoved?, changedFiles?, capturedAt?, completedAt?}` | 前端 Git 基线/改动快照入库为检查点（写入 `storage/checkpoints/<task>.json` 并链接节点；节点恢复可携带检查点元数据） |
 | `agent.checkpoint.validate` | `{checkpointId}` | 校验仓储是否存在、基线提交是否可用、快照文件/路径是否安全，返回逐项 checks 与 `valid` |
 | `agent.checkpoint.restore` | `{checkpointId, branch?, targetPath?, accountId?, applySnapshots?}` | 基于检查点基线提交新建分支/worktree，并回写基线脏文件快照（`baseFileSnapshots`），不改动原工作区 |
-| `agent.usage.report` | `{days?, fromMs?}` | 统一用量报表：以 `usage_daily` 长期日聚合为主、`usage_records` 补充近期明细/上下文峰值，返回 `totals`、`byAgent`、`byModel`、`daily`、`recent`（含 `payloadState`/`transcriptAvailable`）以及 `activeTasks`/`indexedTasks`；原始记录过期后计数仍保留 |
+| `agent.usage.report` | `{days?, fromMs?, repoPath?, alias?, model?}` | 统一用量报表：以 `usage_daily` 长期日聚合为主、`usage_records` 补充近期明细/上下文峰值，支持按仓库/Agent/模型筛选；返回 `totals`（含成功率/平均耗时）、`previousTotals`、`facets`、`byAgent`/`byModel`/`byRepo`、`daily`、`recent`（含 `payloadState`/`summary`/`transcriptAvailable`）以及 `activeTasks`/`indexedTasks` |
+| `agent.usage.export` | `{mode: "daily"\|"tasks", days?, fromMs?, repoPath?, alias?, model?, path?}` | 导出 UTF-8 BOM CSV（日聚合或任务明细），默认写入 `dataDir/exports/usage-<mode>-<时间>-<随机>.csv` |
 | `agent.events.poll` | `{afterSeq?, limit?, includeSelf?}` | 轮询跨进程任务事件表（默认只返回其它宿主事件，用于跨宿主实时镜像与诊断） |
 | `agent.thread.list` / `get` / `timeline` | `list`: `{repoPath?, includeArchived?, limit?}`；`get`/`timeline`: `{id, limit?}` | 线程列表、详情与节点时间线（节点/任务/产物/检查点/上下文/压缩） |
 | `agent.thread.archive` / `unarchive` / `delete` | `{id}`；`delete`: `{id, force?}` | 线程归档/取消归档/删除；归档级联保护子树；删除归档需 `force=true` |
