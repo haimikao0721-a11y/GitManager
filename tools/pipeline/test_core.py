@@ -4356,6 +4356,94 @@ def main() -> int:
                 "agent.task.history supports offset pagination, text search, repo/status filters",
             )
 
+            # UTF-8 boundary and legacy DB recovery: summaries truncated at a
+            # multibyte boundary must stay valid JSON, and existing rows with
+            # corrupted UTF-8 bytes must not crash startup/global-state writes.
+            utf8_work = work / "utf8-recovery"
+            utf8_config = utf8_work / "config" / "config.json"
+            utf8_config.parent.mkdir(parents=True, exist_ok=True)
+            utf8_config.write_text(
+                json.dumps(core.rpc("config.get")["config"], ensure_ascii=False),
+                encoding="utf-8",
+            )
+            (utf8_config.parent / "agent-tasks.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "task_utf8_boundary",
+                            "alias": "mock",
+                            "extensionId": "mock",
+                            "extensionName": "Mock ACP",
+                            "repoPath": str(repo),
+                            "prompt": "UTF-8 boundary task",
+                            "status": "completed",
+                            "outputText": "中" * 600,
+                            "thoughtText": "",
+                            "durationMs": 5,
+                            "usage": {"used": 0, "size": 0},
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            utf8_core = Core(args.core, args.web, utf8_work, instance=f"{work.name}-utf8")
+            try:
+                utf8_core.wait()
+                utf8_records = utf8_core.rpc(
+                    "agent.task.records", {"includeArchived": True}
+                ).get("tasks", [])
+                utf8_task = next(
+                    (item for item in utf8_records if item.get("id") == "task_utf8_boundary"),
+                    None,
+                )
+                utf8_summary = (utf8_task or {}).get("summary", "")
+                check(
+                    utf8_task is not None
+                    and utf8_summary == "中" * 533
+                    and len(utf8_summary.encode("utf-8")) == 1599,
+                    "legacy task import keeps summaries valid UTF-8 at exact byte boundaries",
+                )
+            finally:
+                utf8_core.stop()
+
+            # Inject corrupted UTF-8 text into the existing index, then restart.
+            import sqlite3
+
+            utf8_db = utf8_config.parent / "gitmanager.db"
+            corrupt_conn = sqlite3.connect(str(utf8_db))
+            corrupt_conn.execute(
+                "UPDATE nodes SET summary=CAST(X'E4B8' AS TEXT) WHERE task_id=?",
+                ("task_utf8_boundary",),
+            )
+            corrupt_conn.execute(
+                "UPDATE tasks SET summary=CAST(X'E4B8' AS TEXT) WHERE id=?",
+                ("task_utf8_boundary",),
+            )
+            corrupt_conn.commit()
+            corrupt_conn.close()
+            utf8_core2 = Core(args.core, args.web, utf8_work, instance=f"{work.name}-utf8b")
+            try:
+                utf8_core2.wait()
+                recovery_state = utf8_core2.rpc("agent.globalState.get", {})
+                state_path = Path(recovery_state.get("path") or "")
+                state_bytes = state_path.read_bytes() if state_path.exists() else b""
+                decoded_state = state_bytes.decode("utf-8")
+                recovery_timeline = utf8_core2.rpc(
+                    "agent.thread.timeline", {"id": "task_utf8_boundary"}
+                )
+                check(
+                    state_path.exists()
+                    and "recentThreads" in decoded_state
+                    and any(
+                        node.get("kind") == "task_end"
+                        for node in recovery_timeline.get("nodes", [])
+                    ),
+                    "core starts with corrupted UTF-8 index rows and writes valid global state",
+                )
+            finally:
+                utf8_core2.stop()
+
             # Verify app/quit completes promptly while /repo/events stream is still open.
             quit_started = time.time()
             core.stop()

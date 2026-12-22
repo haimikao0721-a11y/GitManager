@@ -153,10 +153,115 @@ inline std::string TrimIncompleteUtf8TailCopy(std::string text) {
     return text;
 }
 
+inline std::string SanitizeUtf8String(const std::string& input) {
+    if (input.empty()) return {};
+    // Fast path: most stored strings are already valid UTF-8.
+    bool allAscii = true;
+    size_t i = 0;
+    while (i < input.size()) {
+        const unsigned char lead = static_cast<unsigned char>(input[i]);
+        if (lead < 0x80) {
+            ++i;
+            continue;
+        }
+        allAscii = false;
+        size_t length = 0;
+        unsigned int codePoint = 0;
+        unsigned int minCodePoint = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            length = 2;
+            codePoint = lead & 0x1F;
+            minCodePoint = 0x80;
+        } else if ((lead & 0xF0) == 0xE0) {
+            length = 3;
+            codePoint = lead & 0x0F;
+            minCodePoint = 0x800;
+        } else if ((lead & 0xF8) == 0xF0) {
+            length = 4;
+            codePoint = lead & 0x07;
+            minCodePoint = 0x10000;
+        } else {
+            break;
+        }
+        if (i + length > input.size()) break;
+        bool valid = true;
+        for (size_t k = 1; k < length; ++k) {
+            const unsigned char continuation = static_cast<unsigned char>(input[i + k]);
+            if ((continuation & 0xC0) != 0x80) {
+                valid = false;
+                break;
+            }
+            codePoint = (codePoint << 6) | (continuation & 0x3F);
+        }
+        if (!valid || codePoint < minCodePoint || codePoint > 0x10FFFF ||
+            (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+            break;
+        }
+        i += length;
+    }
+    if (i == input.size()) return input;
+    if (allAscii && i == input.size()) return input;
+
+    std::string out;
+    out.reserve(input.size() + 8);
+    i = 0;
+    while (i < input.size()) {
+        const unsigned char lead = static_cast<unsigned char>(input[i]);
+        if (lead < 0x80) {
+            out.push_back(static_cast<char>(lead));
+            ++i;
+            continue;
+        }
+        size_t length = 0;
+        unsigned int codePoint = 0;
+        unsigned int minCodePoint = 0;
+        if ((lead & 0xE0) == 0xC0) {
+            length = 2;
+            codePoint = lead & 0x1F;
+            minCodePoint = 0x80;
+        } else if ((lead & 0xF0) == 0xE0) {
+            length = 3;
+            codePoint = lead & 0x0F;
+            minCodePoint = 0x800;
+        } else if ((lead & 0xF8) == 0xF0) {
+            length = 4;
+            codePoint = lead & 0x07;
+            minCodePoint = 0x10000;
+        } else {
+            out.append("\xEF\xBF\xBD");
+            ++i;
+            continue;
+        }
+        bool valid = i + length <= input.size();
+        if (valid) {
+            for (size_t k = 1; k < length; ++k) {
+                const unsigned char continuation = static_cast<unsigned char>(input[i + k]);
+                if ((continuation & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                codePoint = (codePoint << 6) | (continuation & 0x3F);
+            }
+        }
+        if (!valid || codePoint < minCodePoint || codePoint > 0x10FFFF ||
+            (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+            out.append("\xEF\xBF\xBD");
+            ++i;
+            continue;
+        }
+        out.append(input, i, length);
+        i += length;
+    }
+    return out;
+}
+
 inline std::string TrimUtf8Bytes(std::string value, size_t maxBytes) {
-    if (value.size() <= maxBytes) return value;
-    value.resize(maxBytes);
-    return TrimIncompleteUtf8TailCopy(std::move(value));
+    value = SanitizeUtf8String(value);
+    if (value.size() > maxBytes) {
+        value.resize(maxBytes);
+        value = TrimIncompleteUtf8TailCopy(std::move(value));
+    }
+    return value;
 }
 
 inline std::string IsoLocalFromMs(long long ms) {
@@ -379,7 +484,8 @@ inline json ColumnValue(sqlite3_stmt* stmt, int index) {
         case SQLITE_TEXT: {
             const unsigned char* text = sqlite3_column_text(stmt, index);
             const int size = sqlite3_column_bytes(stmt, index);
-            return std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(size));
+            return SanitizeUtf8String(
+                std::string(reinterpret_cast<const char*>(text), static_cast<size_t>(size)));
         }
         case SQLITE_BLOB: {
             const void* blob = sqlite3_column_blob(stmt, index);
@@ -405,8 +511,8 @@ inline json RowJson(sqlite3_stmt* stmt) {
 inline std::string RowStr(sqlite3_stmt* stmt, int index) {
     const unsigned char* text = sqlite3_column_text(stmt, index);
     if (!text) return {};
-    return std::string(reinterpret_cast<const char*>(text),
-                       static_cast<size_t>(sqlite3_column_bytes(stmt, index)));
+    return SanitizeUtf8String(std::string(reinterpret_cast<const char*>(text),
+                                          static_cast<size_t>(sqlite3_column_bytes(stmt, index))));
 }
 
 inline long long RowInt(sqlite3_stmt* stmt, int index) {
@@ -1547,7 +1653,7 @@ struct AgentIndex::Impl {
         SetSetting("state_epoch", std::to_string(epoch));
         json state = BuildGlobalStateLocked();
         const fs::path path = PathFromUtf8(dataDir) / L"state" / L"global-state.json";
-        return WriteFileAtomic(path, state.dump(2));
+        return WriteFileAtomic(path, state.dump(2, ' ', false, json::error_handler_t::replace));
     }
 
     // ------------------------------------------------------------------ content GC / sweep

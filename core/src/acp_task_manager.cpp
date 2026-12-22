@@ -460,7 +460,7 @@ void AgentTaskManager::PersistTasks() {
         static std::mutex persistMutex;
         std::lock_guard<std::mutex> persistLock(persistMutex);
         fs::path path = PathFromUtf8(g_dataDir) / L"agent-tasks.json";
-        WriteFileAtomic(path, arr.dump());
+        WriteFileAtomic(path, arr.dump(-1, ' ', false, json::error_handler_t::replace));
     } catch (...) {
     }
 }
