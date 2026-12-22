@@ -786,12 +786,28 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
         if (CreateProcessW(layout.nativeExe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                            CREATE_UNICODE_ENVIRONMENT, nullptr, layout.workDir.c_str(), &si, &pi)) {
             CloseHandle(pi.hThread);
+            const DWORD waitRc = WaitForSingleObject(pi.hProcess, 1200);
+            if (waitRc == WAIT_TIMEOUT) {
+                CloseHandle(pi.hProcess);
+                LogNative(layout.data, "launched native Direct2D UI (browser-free) exe=" +
+                                           WideToUtf8(layout.nativeExe.wstring()));
+                return 0;
+            }
+            DWORD childExit = 1;
+            GetExitCodeProcess(pi.hProcess, &childExit);
             CloseHandle(pi.hProcess);
-            LogNative(layout.data, "launched native Direct2D UI (browser-free) exe=" +
-                                       WideToUtf8(layout.nativeExe.wstring()));
-            return 0;
+            if (childExit == 0) {
+                LogNative(layout.data, "native UI handed off or exited cleanly");
+                return 0;
+            }
+            char exitBuf[32];
+            std::snprintf(exitBuf, sizeof(exitBuf), "0x%08lX",
+                          static_cast<unsigned long>(childExit));
+            LogNative(layout.data, "native UI exited early code=" + std::string(exitBuf) +
+                                       "; falling back to web UI");
+        } else {
+            LogNative(layout.data, "failed to launch GitNative.exe err=" + std::to_string(GetLastError()));
         }
-        LogNative(layout.data, "failed to launch GitNative.exe err=" + std::to_string(GetLastError()));
     }
 
     WSADATA wsa{};

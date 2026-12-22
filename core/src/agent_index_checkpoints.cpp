@@ -314,7 +314,8 @@ json AgentIndex::CaptureCheckpoint(const json& params) {
     if (!capture.is_object()) throw std::runtime_error(error.empty() ? "checkpoint capture failed" : error);
     const std::string captureId = "cap_" + RandomId();
     const std::string rel = "storage/checkpoints/captures/" + SafeComponent(captureId, 80) + ".json";
-    if (!WriteFileAtomic(d.DataPath(rel), capture.dump(2))) {
+    if (!WriteFileAtomic(d.DataPath(rel),
+                         capture.dump(2, ' ', false, json::error_handler_t::replace))) {
         throw std::runtime_error("failed to write checkpoint capture");
     }
     return json{
@@ -576,7 +577,8 @@ json AgentIndex::SyncCheckpoint(const json& params) {
     snapshot["hasAfterCapture"] = hasAfterCapture;
 
     const std::string snapshotRel = "storage/checkpoints/" + SafeComponent(taskId, 60) + ".json";
-    if (!WriteFileAtomic(d.DataPath(snapshotRel), snapshot.dump(2))) {
+    if (!WriteFileAtomic(d.DataPath(snapshotRel),
+                         snapshot.dump(2, ' ', false, json::error_handler_t::replace))) {
         throw std::runtime_error("failed to write checkpoint snapshot");
     }
     const std::string snapshotRef = d.RegisterContentLocked(snapshotRel, "checkpoint", "application/json");
@@ -858,7 +860,8 @@ json AgentIndex::RestoreCheckpoint(const std::string& checkpointIdIn, const json
     if (checkpointId.empty()) throw std::runtime_error("checkpointId is required");
     const json validation = ValidateCheckpoint(checkpointId);
     if (!validation.value("valid", false)) {
-        throw std::runtime_error("checkpoint is not restore-available: " + validation.dump());
+        throw std::runtime_error("checkpoint is not restore-available: " +
+                                 validation.dump(-1, ' ', false, json::error_handler_t::replace));
     }
     json row;
     {
