@@ -1269,12 +1269,17 @@ export const en: Messages = {
   terminalFusionCancelled: 'Fusion cancelled',
   terminalFusionPromptHint:
     'Type the next goal · drop or paste media, Enter sends it · /fusion change level · /exit shell',
-  terminalFusionUsage: 'Usage: /fusion [lite|standard|heavy] <goal> (@alias in the goal can pick workers)',
+  terminalFusionUsage:
+    'Usage: /fusion [lite|standard|heavy] <goal> (@alias in the goal picks workers; /fusion @alias only preselects workers without starting)',
   terminalFusionPreparing: 'Fusion preparing: loading model configs…',
   terminalFusionModeMcp: 'Mode: native MCP tool bridge (falls back to JSON automatically)',
   terminalFusionIntentWorkers: 'Workers filtered from @mentions in the goal',
   terminalFusionFallback: 'MCP tool bridge was not used by the brain; falling back to JSON orchestration',
   terminalFusionNeedsTwo: 'Fusion needs at least two enabled ACPs (one brain + one worker)',
+  terminalFusionGoalRequired:
+    'Enter a concrete goal after /fusion (an @alias alone is not a goal, e.g. /fusion @cursor fix the login tests)',
+  terminalFusionWorkersSelected:
+    'Workers preselected: {workers} · enter a concrete goal next to start (nothing runs yet)',
   terminalFusionCannotHandoff:
     'A Fusion session cannot be handed to a single ACP; type the next goal, or /session new @alias for a normal session',
   terminalConfigModelUsage: '/models [@alias] [index|name] · view or switch model',

@@ -156,8 +156,38 @@ def main() -> int:
             reply(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
             prompt_count += 1
-            if auth_mode == "permission":
+            if auth_mode in ("permission", "permission_content", "permission_destructive"):
                 perm_id = 900000 + prompt_count
+                tool_call = {
+                    "toolCallId": "perm-1",
+                    "title": "Run integration command",
+                    "kind": "execute",
+                }
+                if auth_mode == "permission_content":
+                    # A plain Write/Edit permission whose file content contains
+                    # shell words that must not be treated as a destructive
+                    # command by the permission classifier.
+                    tool_call = {
+                        "toolCallId": "perm-write-1",
+                        "title": "Write `notes.md`",
+                        "kind": "edit",
+                        "rawInput": {
+                            "path": "notes.md",
+                            "content": (
+                                "// shutdown -h now\n"
+                                "// format C:\n"
+                                "// rm -rf build\n"
+                                "void cleanup();\n"
+                            ),
+                        },
+                    }
+                elif auth_mode == "permission_destructive":
+                    tool_call = {
+                        "toolCallId": "perm-destructive-1",
+                        "title": "Execute `rm -rf build`",
+                        "kind": "execute",
+                        "rawInput": {"command": "rm -rf build"},
+                    }
                 send(
                     {
                         "jsonrpc": "2.0",
@@ -165,11 +195,7 @@ def main() -> int:
                         "method": "session/request_permission",
                         "params": {
                             "sessionId": session_id,
-                            "toolCall": {
-                                "toolCallId": "perm-1",
-                                "title": "Run integration command",
-                                "kind": "execute",
-                            },
+                            "toolCall": tool_call,
                             "options": [
                                 {
                                     "optionId": "allow-once",
@@ -280,6 +306,20 @@ def main() -> int:
                 for _ in range(1100):
                     notify(chunk)
                 notify("FLOOD_END_MARKER\n")
+                reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "incomplete":
+                # Mimics agents that return end_turn right after announcing
+                # the next implementation step instead of completing it.
+                if prompt_count == 1:
+                    notify(
+                        "Next I\u2019ll add the config, setup, and unit tests for the real exported APIs.\n"
+                    )
+                else:
+                    notify("Completed the remaining work.\n")
+                reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "slow":
+                time.sleep(1.2)
+                notify("Slow task completed.\n")
                 reply(request_id, {"stopReason": "end_turn"})
             elif prompt_count == 1:
                 notify("I finished the first part. Should I continue?\n")

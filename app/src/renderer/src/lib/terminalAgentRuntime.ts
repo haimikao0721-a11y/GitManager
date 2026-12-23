@@ -21,7 +21,10 @@ import {
 import { attachTerminalFusionStream } from '@/lib/terminalFusionStream'
 import {
   estimateFusionLevel,
+  extractFusionMentions,
   fusionAssignmentLabel,
+  isMentionOnlyFusionGoal,
+  mergeFusionMentions,
   normalizeFusionLevel,
   planFusion,
   type FusionLevel
@@ -162,6 +165,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   let pendingAttachments: AgentAttachment[] = []
   let fusionLevel: FusionLevel | null = null
   let fusionRunId: string | null = null
+  let fusionPendingMentions: string[] = []
   let fusionCleanup: (() => void) | null = null
   let taskStreamCleanup: (() => void) | null = null
   let taskRequestSeq = 0
@@ -256,6 +260,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     handoffContext = ''
     pendingAlias = alias
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     followUpReady = true
     atRouter?.reset()
@@ -276,6 +281,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     pendingAlias = null
     handoffContext = ''
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     followUpReady = true
     atRouter?.reset()
@@ -398,7 +404,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   const reprintAgentPrompt = () => {
     if (pendingAlias) printAliasPrompt(pendingAlias, false)
     else if (followUpReady && followUpTask) printFollowUpPrompt(followUpTask, false)
-    else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
+    else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId, true)
   }
 
   const renderSessions = (aliasFilter?: string) => {
@@ -487,6 +493,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     activeTask = null
     followUpTask = null
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     pendingAlias = alias
     followUpReady = true
@@ -498,7 +505,12 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   let fusionHintShown = false
-  const printFusionPrompt = (level: FusionLevel, runId: string | null = null) => {
+  const printFusionPrompt = (
+    level: FusionLevel,
+    runId: string | null = null,
+    keepWorkers = false
+  ) => {
+    if (!keepWorkers) fusionPendingMentions = []
     clearLocalInput()
     agentModeRef.current = true
     activeTask = null
@@ -513,7 +525,10 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       fusionHintShown = true
       writeLocal(`\r\n\x1b[2m${t('terminalFusionPromptHint')}\x1b[0m\r\n`)
     }
-    writeLocal(`\x1b[35m⚡ fusion:${level} ›\x1b[0m ${pendingPromptMark()}`)
+    const workersLabel = fusionPendingMentions.map((alias) => `@${alias}`).join(' ')
+    writeLocal(
+      `\x1b[35m⚡ fusion:${level}${workersLabel ? ` ${workersLabel}` : ''} ›\x1b[0m ${pendingPromptMark()}`
+    )
     setMeta({
       alias: 'fusion',
       mode: 'fusion',
@@ -525,11 +540,29 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
   }
 
   const runFusion = async (level: FusionLevel, goal: string) => {
-    const text = goal.trim()
-    if (!text) {
-      printFusionPrompt(level)
+    const rawText = goal.trim()
+    if (!rawText) {
+      printFusionPrompt(level, null, true)
       return
     }
+    if (isMentionOnlyFusionGoal(rawText)) {
+      const mentions = extractFusionMentions(rawText)
+      if (mentions.length === 0) {
+        writeLocal(`\r\n\x1b[31m[${t('terminalFusionGoalRequired')}]\x1b[0m\r\n`)
+        printFusionPrompt(level, null, true)
+        return
+      }
+      fusionPendingMentions = mentions
+      writeLocal(
+        `\r\n\x1b[2m[${t('terminalFusionWorkersSelected', {
+          workers: mentions.map((alias) => `@${alias}`).join(' ')
+        })}]\x1b[0m\r\n`
+      )
+      printFusionPrompt(level, null, true)
+      return
+    }
+    const text = mergeFusionMentions(fusionPendingMentions, rawText)
+    fusionPendingMentions = []
     const generation = taskRequestSeq
     const staged = pendingAttachments.slice()
     assignPending([])
@@ -585,7 +618,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     })
     if ('error' in planned) {
       restoreStaged()
-      writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
+      const message =
+        planned.error === 'goal_required'
+          ? t('terminalFusionGoalRequired')
+          : t('terminalFusionNeedsTwo')
+      writeLocal(`\r\n\x1b[31m[${message}]\x1b[0m\r\n`)
       printFusionPrompt(level)
       return
     }
@@ -677,7 +714,9 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       }
       return
     }
-    const level = explicit ?? estimateFusionLevel(goal)
+    const level =
+      explicit ??
+      (isMentionOnlyFusionGoal(goal) ? 'standard' : estimateFusionLevel(goal))
     void runFusion(level, goal)
   }
 
@@ -980,6 +1019,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       followUpTask = session.latest
       pendingAlias = null
       fusionLevel = null
+      fusionPendingMentions = []
       fusionRunId = null
       followUpReady = true
       atRouter?.reset()
@@ -1002,6 +1042,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     pendingAlias = null
     handoffContext = ''
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     followUpReady = true
     atRouter?.reset()
@@ -1044,6 +1085,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     followUpTask = null
     handoffContext = ''
     fusionLevel = null
+    fusionPendingMentions = []
     printAliasPrompt(alias, false)
   }
 
@@ -1062,6 +1104,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     followUpTask = null
     pendingAlias = null
     fusionLevel = null
+    fusionPendingMentions = []
     assignPending([])
     handoffContext = ''
     fusionRunId = null
@@ -1332,6 +1375,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     pendingAlias = null
     handoffContext = ''
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     fusionCleanup?.()
     fusionCleanup = null
@@ -1391,6 +1435,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     followUpTask = null
     activeTask = null
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     handoffContext = ''
     followUpReady = false
@@ -1410,6 +1455,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     activeTask = null
     followUpTask = null
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     pendingAlias = alias
     handoffContext = ''
@@ -1452,6 +1498,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     activeTask = paused
     pendingAlias = null
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     handoffContext = ''
     followUpReady = true
@@ -1501,6 +1548,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     fusionCleanup = null
     pendingAlias = null
     fusionLevel = null
+    fusionPendingMentions = []
     fusionRunId = null
     handoffContext = ''
     activeTask = target
@@ -2744,7 +2792,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       } else if (followUpReady && followUpTask) {
         printFollowUpPrompt(followUpTask, false)
       } else if (fusionLevel && followUpReady) {
-        printFusionPrompt(fusionLevel, fusionRunId)
+        printFusionPrompt(fusionLevel, fusionRunId, true)
       }
     },
     isSlashCommand: agentCommands.isSlashCommand,
@@ -2894,7 +2942,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       if (agentModeRef.current) {
         if (pendingAlias) printAliasPrompt(pendingAlias, false)
         else if (followUpReady && followUpTask) printFollowUpPrompt(followUpTask, false)
-        else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId)
+        else if (followUpReady && fusionLevel) printFusionPrompt(fusionLevel, fusionRunId, true)
       }
     }
   }

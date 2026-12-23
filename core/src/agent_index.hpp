@@ -29,6 +29,47 @@ struct ResourceProfile {
     int terminalScrollback = 8000;
 };
 
+// Defaults for each resource tier. High-RAM machines run parallel compilers
+// and large ACP agents inside one task job, so keep a generous per-task
+// committed-memory ceiling there; low-spec machines stay conservative.
+inline void ApplyResourceProfileTier(ResourceProfile& profile) {
+    if (profile.tier == "low") {
+        profile.maxConcurrentAgents = 2;
+        profile.outputTailBytes = 128 * 1024;
+        profile.thoughtTailBytes = 32 * 1024;
+        profile.stepsTail = 200;
+        profile.maxTranscriptBytes = 64 * 1024 * 1024;
+        profile.maxQueuedTasks = 32;
+        profile.sqliteCacheKb = 8192;
+        profile.minFreeRamMb = 1024;
+        profile.taskMemoryLimitMb = 2048;
+        profile.terminalScrollback = 4000;
+    } else if (profile.tier == "balanced") {
+        profile.maxConcurrentAgents = 3;
+        profile.outputTailBytes = 256 * 1024;
+        profile.thoughtTailBytes = 64 * 1024;
+        profile.stepsTail = 400;
+        profile.maxTranscriptBytes = 128 * 1024 * 1024;
+        profile.maxQueuedTasks = 64;
+        profile.sqliteCacheKb = 16384;
+        profile.minFreeRamMb = 768;
+        profile.taskMemoryLimitMb = 4096;
+        profile.terminalScrollback = 8000;
+    } else {
+        profile.maxConcurrentAgents = 4;
+        profile.outputTailBytes = 256 * 1024;
+        profile.thoughtTailBytes = 64 * 1024;
+        profile.stepsTail = 400;
+        profile.maxTranscriptBytes = 256 * 1024 * 1024;
+        profile.maxQueuedTasks = 64;
+        profile.sqliteCacheKb = 16384;
+        profile.minFreeRamMb = 512;
+        profile.taskMemoryLimitMb = 8192;
+        profile.terminalScrollback = 8000;
+    }
+    profile.reduceEffects = profile.tier == "low" || profile.lowVram;
+}
+
 // Process-wide detected resource profile (low-spec friendly defaults).
 const ResourceProfile& GetResourceProfile();
 json ResourceProfileJson();

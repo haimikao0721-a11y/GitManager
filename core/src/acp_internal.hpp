@@ -3,12 +3,14 @@
 #include "acp.hpp"
 #include "agent_index.hpp"
 #include "git.hpp"
+#include "permission_policy.hpp"
 #include "version.hpp"
 
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <future>
+#include <psapi.h>
 #include <unordered_set>
 
 namespace gs {
@@ -556,6 +558,53 @@ public:
         }
         eof = eof_ || closed_;
         return false;
+    }
+
+    // Current committed memory of every process in the ACP job (agent plus
+    // any build/tool children). Unlike PeakJobMemoryUsed this drops back when
+    // a transient compiler burst finishes, so the watchdog can require the
+    // over-limit state to persist before terminating the task.
+    unsigned long long CurrentMemoryBytes() const {
+        HANDLE job = job_;
+        if (!job) return 0;
+        constexpr DWORD kMaxProcesses = 256;
+        std::vector<unsigned char> buffer(
+            sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) +
+                static_cast<size_t>(kMaxProcesses - 1) * sizeof(ULONG_PTR),
+            0);
+        auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(buffer.data());
+        list->NumberOfAssignedProcesses = kMaxProcesses;
+        DWORD returned = 0;
+        if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList, list,
+                                       static_cast<DWORD>(buffer.size()), &returned)) {
+            return PeakMemoryBytes();
+        }
+        unsigned long long total = 0;
+        const DWORD count = std::min<DWORD>(list->NumberOfProcessIdsInList, kMaxProcesses);
+        for (DWORD i = 0; i < count; ++i) {
+            const DWORD pid = static_cast<DWORD>(list->ProcessIdList[i]);
+            if (pid == 0) continue;
+            HANDLE process =
+                OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+            if (!process) {
+                process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                                      FALSE, pid);
+            }
+            if (!process) {
+                process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            }
+            if (!process) continue;
+            PROCESS_MEMORY_COUNTERS_EX counters{};
+            counters.cb = sizeof(counters);
+            if (GetProcessMemoryInfo(process,
+                                     reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                                     sizeof(counters))) {
+                total += static_cast<unsigned long long>(
+                    counters.PrivateUsage > 0 ? counters.PrivateUsage : counters.WorkingSetSize);
+            }
+            CloseHandle(process);
+        }
+        return total > 0 ? total : PeakMemoryBytes();
     }
 
     unsigned long long PeakMemoryBytes() const {
@@ -1195,6 +1244,17 @@ inline std::string BuildAutoContinuePrompt(const std::string& autonomy) {
            "state them briefly, and proceed. Finish the remaining implementation and checks before reporting back.";
 }
 
+inline std::string BuildIncompleteContinuePrompt(const std::string& autonomy) {
+    if (autonomy == "unattended") {
+        return "Your previous turn ended after announcing or starting the next step, not after finishing "
+               "the task. Continue immediately, complete the remaining implementation and run the required "
+               "checks. Do not stop to ask for confirmation.";
+    }
+    return "Your previous turn stopped after announcing or starting the next step without completing it. "
+           "Continue now in this session, finish the remaining implementation and checks, and only then "
+           "report the final result.";
+}
+
 inline std::string LastVisibleLine(const std::string& text) {
     bool inFence = false;
     std::string visible;
@@ -1263,6 +1323,66 @@ inline bool LooksLikeClarification(const std::string& text) {
     });
 }
 
+// Some ACP agents end a prompt turn with end_turn even though their final
+// message only announces or starts the next step ("Next I'll add the tests…").
+// Treat those promises of immediate work as incomplete so auto-continue can
+// keep the same session moving instead of reporting a half-finished task.
+inline bool LooksLikeIncompleteTurn(const std::string& text) {
+    std::string last = ToLower(LastVisibleLine(text));
+    if (last.empty()) return false;
+    // Normalize right/left single quotation marks used by model output.
+    for (const std::string curly : {"\xE2\x80\x99", "\xE2\x80\x98"}) {
+        size_t at = 0;
+        while ((at = last.find(curly, at)) != std::string::npos) {
+            last.replace(at, curly.size(), "'");
+            ++at;
+        }
+    }
+    size_t start = 0;
+    while (start < last.size()) {
+        const unsigned char ch = static_cast<unsigned char>(last[start]);
+        if (ch == ' ' || ch == '\t' || ch == '-' || ch == '*' || ch == '>' || ch == '#') {
+            ++start;
+            continue;
+        }
+        if (ch >= '0' && ch <= '9') {
+            size_t digitsEnd = start;
+            while (digitsEnd < last.size() && last[digitsEnd] >= '0' && last[digitsEnd] <= '9') {
+                ++digitsEnd;
+            }
+            if (digitsEnd < last.size() && (last[digitsEnd] == '.' || last[digitsEnd] == ')')) {
+                start = digitsEnd + 1;
+                continue;
+            }
+        }
+        break;
+    }
+    if (start > 0) last.erase(0, start);
+    if (last.empty()) return false;
+    for (const char* prefix : {
+             "next i'll", "next i will", "next, i'll", "next, i will",
+             "next i'm", "next, i'm", "i'll now", "i will now", "now i'll",
+             "now i will", "i'm going to", "i am going to", "let me now",
+             "let me proceed", "starting now", "implementation is now starting",
+             "continuing with", "continuing to", "proceeding to", "proceeding with",
+             "moving on to", "i'll proceed", "i will proceed", "i'll continue",
+             "i will continue", "i'll start", "i will start", "i'll implement",
+             "i will implement", "i'll add", "i will add", "i'll write",
+             "i will write", "i'll create", "i will create", "i'll update",
+             "i will update", "i'll run", "i will run",
+         }) {
+        if (last.rfind(prefix, 0) == 0) return true;
+    }
+    for (const char* marker : {
+             "接下来我会", "接下来我", "下一步我会", "下一步我", "现在开始",
+             "开始实现", "接下来开始", "继续实现", "我将继续", "我会继续",
+             "下面开始", "接着我会",
+         }) {
+        if (last.find(marker) != std::string::npos) return true;
+    }
+    return false;
+}
+
 inline int ScoreSessionMode(const std::string& id, const std::string& name, bool allowDangerous) {
     std::string i = ToLower(id);
     std::string n = ToLower(name);
@@ -1312,18 +1432,6 @@ inline std::string PickSessionMode(const json& modes, const std::string& autonom
     // Keep an already-good mode; only switch away from ask/plan/unknown modes.
     if (!current.empty() && currentScore >= bestScore) return {};
     return bestId;
-}
-
-inline bool LooksDestructivePermission(const json& params) {
-    std::string text = ToLower(params.dump());
-    return ContainsAny(text, {
-        "rm -rf", "rm -fr", "rmdir /s", "rd /s", "del /f", "del /s", "erase /f",
-        "git reset --hard", "git clean -fd", "git clean -fdx", "push --force",
-        "push -f", "force push", "drop database", "drop table", "truncate table",
-        "remove-item -recurse", "remove-item -force", "reg delete", "format ",
-        "mkfs", "dd if=", "shutdown", "stop-computer", "diskpart",
-        "删除", "格式化", "强推", "重置 --hard", "清空工作区",
-    });
 }
 
 inline std::string PreferredAllowOption(const json& options) {

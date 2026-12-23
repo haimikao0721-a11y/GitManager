@@ -591,41 +591,7 @@ inline ResourceProfile DetectHardwareProfile() {
                        : (profile.totalRamMb >= 26000 ? "high" : "balanced");
     profile.lowVram = (profile.vramMb > 0 && profile.vramMb <= 2560) ||
                       (profile.vramMb == 0 && profile.tier == "low");
-    profile.reduceEffects = profile.lowVram || profile.tier == "low";
-    if (profile.tier == "low") {
-        profile.maxConcurrentAgents = 2;
-        profile.outputTailBytes = 128 * 1024;
-        profile.thoughtTailBytes = 32 * 1024;
-        profile.stepsTail = 200;
-        profile.maxTranscriptBytes = 64 * 1024 * 1024;
-        profile.maxQueuedTasks = 32;
-        profile.sqliteCacheKb = 8192;
-        profile.minFreeRamMb = 1024;
-        profile.taskMemoryLimitMb = 2048;
-        profile.terminalScrollback = 4000;
-    } else if (profile.tier == "balanced") {
-        profile.maxConcurrentAgents = 3;
-        profile.outputTailBytes = 256 * 1024;
-        profile.thoughtTailBytes = 64 * 1024;
-        profile.stepsTail = 400;
-        profile.maxTranscriptBytes = 128 * 1024 * 1024;
-        profile.maxQueuedTasks = 64;
-        profile.sqliteCacheKb = 16384;
-        profile.minFreeRamMb = 768;
-        profile.taskMemoryLimitMb = 3072;
-        profile.terminalScrollback = 8000;
-    } else {
-        profile.maxConcurrentAgents = 4;
-        profile.outputTailBytes = 256 * 1024;
-        profile.thoughtTailBytes = 64 * 1024;
-        profile.stepsTail = 400;
-        profile.maxTranscriptBytes = 256 * 1024 * 1024;
-        profile.maxQueuedTasks = 64;
-        profile.sqliteCacheKb = 16384;
-        profile.minFreeRamMb = 512;
-        profile.taskMemoryLimitMb = 4096;
-        profile.terminalScrollback = 8000;
-    }
+    ApplyResourceProfileTier(profile);
     return profile;
 }
 
@@ -639,19 +605,7 @@ inline void RefreshProfileInternal() {
     if (g_profileOverride == "low" || g_profileOverride == "balanced" ||
         g_profileOverride == "high") {
         next.tier = g_profileOverride;
-        next.reduceEffects = g_profileOverride == "low" || next.lowVram;
-        if (g_profileOverride == "low") {
-            next.maxConcurrentAgents = 2;
-            next.outputTailBytes = 128 * 1024;
-            next.thoughtTailBytes = 32 * 1024;
-            next.stepsTail = 200;
-            next.maxTranscriptBytes = 64 * 1024 * 1024;
-            next.maxQueuedTasks = 32;
-            next.sqliteCacheKb = 8192;
-            next.minFreeRamMb = 1024;
-            next.taskMemoryLimitMb = 2048;
-            next.terminalScrollback = 4000;
-        }
+        ApplyResourceProfileTier(next);
     }
     g_profile = next;
 }

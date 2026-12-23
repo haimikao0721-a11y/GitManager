@@ -22,7 +22,11 @@ export interface TerminalAgentCommandContext {
   mediaOnlyPrompt: () => string
   printAliasPrompt: (alias: string, withHint?: boolean) => void
   printFollowUpPrompt: (task: AgentTask, withHint?: boolean) => void
-  printFusionPrompt: (level: FusionLevel, runId?: string | null) => void
+  printFusionPrompt: (
+    level: FusionLevel,
+    runId?: string | null,
+    keepWorkers?: boolean
+  ) => void
   reprintAgentPrompt: () => void
   startTask: (alias: string, prompt: string, fromFollowUp?: boolean, displayPrompt?: string) => void
   startTaskAt: (alias: string, prompt: string) => void
@@ -156,7 +160,7 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       }
       if (pendingAlias) ctx.printAliasPrompt(pendingAlias, false)
       else if (followUpTask) ctx.printFollowUpPrompt(followUpTask, false)
-      else if (fusionLevel) ctx.printFusionPrompt(fusionLevel)
+      else if (fusionLevel) ctx.printFusionPrompt(fusionLevel, null, true)
       return
     }
     if (text === '/exit' || text === '/shell') {
@@ -195,9 +199,11 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     }
     // `@alias <instruction>` always dispatches a new task to that ACP, even
     // from inside another Agent prompt (/follow-up) — it must never be
-    // swallowed as ordinary prompt text of the current ACP.
+    // swallowed as ordinary prompt text of the current ACP. The Fusion prompt
+    // is the exception: mentions there select/narrow Fusion workers and stay
+    // inside the pending Fusion goal input.
     const atTarget = text.match(/^@([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/)
-    if (atTarget) {
+    if (atTarget && !ctx.getFusionLevel()) {
       const targetAlias = atTarget[1].toLowerCase()
       const targetPrompt = (atTarget[2] ?? '').trim()
       const extensions = useAppStore.getState().config?.agentExtensions ?? []
