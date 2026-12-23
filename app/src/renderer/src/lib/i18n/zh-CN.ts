@@ -1234,7 +1234,8 @@ export const zhCN = {
   terminalFusionCancelled: 'Fusion 已取消',
   terminalFusionPromptHint:
     '直接输入下一个目标 · 拖入或粘贴媒体后回车即发送 · /fusion 切换档位 · /exit 返回 Shell',
-  terminalFusionUsage: '用法：/fusion [lite|standard|heavy] <目标>（可在目标里用 @别名 指定 worker）',
+  terminalFusionUsage:
+    '用法：/fusion [lite|standard|heavy] <目标>（可在目标里用 @别名 指定 worker；/fusion @别名 只预选 worker，不启动任务）',
   terminalFusionPreparing: 'Fusion 准备中：读取模型配置…',
   terminalFusionModeMcp: '模式：MCP 原生工具桥（不可用时自动回退 JSON）',
   terminalFusionIntentWorkers: '已根据目标中的 @别名 限定 worker',
@@ -1242,6 +1243,8 @@ export const zhCN = {
   terminalFusionNeedsTwo: 'Fusion 需要至少两个已启用 ACP（一个 brain + 至少一个 worker）',
   terminalFusionGoalRequired:
     '请在 /fusion 后输入具体目标（只写 @别名 不算目标，例如：/fusion @cursor 修复登录测试）',
+  terminalFusionWorkersSelected:
+    '已预选 worker：{workers} · 下一步输入具体目标后才开始（不会自动执行）',
   terminalFusionCannotHandoff:
     'Fusion 会话不能直接交给单个 ACP；请直接输入目标，或 /session new @别名 新建普通会话',
   terminalConfigModelUsage: '/models [@别名] [序号|名称] · 查看或切换模型',

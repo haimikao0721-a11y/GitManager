@@ -63,6 +63,37 @@ export function stripFusionMentions(goal: string): string {
     .trim()
 }
 
+/** Extract unique @alias worker mentions (lower-case) in order of appearance. */
+export function extractFusionMentions(goal: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const match of goal.matchAll(/@([a-z0-9_.-]+)/gi)) {
+    const alias = (match[1] ?? '').toLowerCase()
+    if (!alias || seen.has(alias)) continue
+    seen.add(alias)
+    out.push(alias)
+  }
+  return out
+}
+
+/**
+ * Prepend preselected worker mentions to a real goal, without duplicating
+ * mentions the user already typed.
+ */
+export function mergeFusionMentions(prefix: string[], goal: string): string {
+  const text = goal.trim()
+  if (!text || prefix.length === 0) return text
+  const existing = new Set(extractFusionMentions(text))
+  const missing: string[] = []
+  for (const value of prefix) {
+    const alias = value.replace(/^@/, '').toLowerCase()
+    if (!alias || existing.has(alias) || missing.includes(alias)) continue
+    missing.push(alias)
+  }
+  const head = missing.map((alias) => `@${alias}`).join(' ')
+  return head ? `${head} ${text}`.trim() : text
+}
+
 /**
  * A `/fusion @cursor` goal names a worker but asks for no actual work.
  * Mentions may narrow workers only when there is a real task description left.

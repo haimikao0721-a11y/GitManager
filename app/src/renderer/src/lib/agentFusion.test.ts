@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  extractFusionMentions,
   isMentionOnlyFusionGoal,
+  mergeFusionMentions,
   planFusion,
   resolveFusionWorkers,
   stripFusionMentions
@@ -57,6 +59,29 @@ describe('fusion goal validation', () => {
     })
     expect('error' in planned).toBe(true)
     if ('error' in planned) expect(planned.error).toBe('goal_required')
+  })
+
+  it('preselects workers from mention-only input for the next goal', () => {
+    expect(extractFusionMentions('@Cursor @codex fix @cursor')).toEqual(['cursor', 'codex'])
+    expect(mergeFusionMentions(['cursor'], 'fix the tests')).toBe('@cursor fix the tests')
+    expect(mergeFusionMentions(['cursor'], '@cursor fix the tests')).toBe('@cursor fix the tests')
+    expect(mergeFusionMentions(['cursor', 'codex'], 'fix @base')).toBe(
+      '@cursor @codex fix @base'
+    )
+    expect(mergeFusionMentions([], 'fix the tests')).toBe('fix the tests')
+  })
+
+  it('uses preselected mentions to narrow the planned workers', () => {
+    const planned = planFusion({
+      level: 'standard',
+      extensions: [extension('opencode'), extension('cursor'), extension('codex')],
+      models: {},
+      goal: mergeFusionMentions(['cursor'], 'fix the tests')
+    })
+    expect('plan' in planned).toBe(true)
+    if ('plan' in planned) {
+      expect(planned.plan.workers.map((worker) => worker.alias)).toEqual(['cursor'])
+    }
   })
 })
 
