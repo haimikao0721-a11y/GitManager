@@ -1,6 +1,7 @@
 #include "mcp_bridge.hpp"
 
 #include "acp.hpp"
+#include "agent_guardrails.hpp"
 #include "rpc_engine.hpp"
 #include "version.hpp"
 
@@ -516,6 +517,18 @@ int RunMcpBridgeClient(const std::string& pipeName, const std::string& token,
                 if (arguments.is_object()) arguments["taskId"] = arguments.value("taskId", "");
                 json bridgeResult = bridgeRequest(bridgeMethod, arguments);
                 const bool ok = bridgeResult.value("ok", false);
+                if (ok) {
+                    if (bridgeResult.is_object() && bridgeResult.contains("task") &&
+                        bridgeResult["task"].is_object()) {
+                        WrapUntrustedTaskFields(bridgeResult["task"], 12000);
+                    }
+                    if (bridgeResult.is_object() && bridgeResult.contains("result") &&
+                        bridgeResult["result"].is_object() &&
+                        bridgeResult["result"].contains("task") &&
+                        bridgeResult["result"]["task"].is_object()) {
+                        WrapUntrustedTaskFields(bridgeResult["result"]["task"], 12000);
+                    }
+                }
                 std::string text = ok
                                         ? bridgeResult.value("result", bridgeResult).dump(2)
                                         : bridgeResult.value("error", "Bridge error");

