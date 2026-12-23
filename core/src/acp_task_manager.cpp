@@ -1,4 +1,5 @@
 #include "acp_internal.hpp"
+#include "agent_guardrails.hpp"
 
 namespace gs {
 
@@ -1095,7 +1096,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         }
         fullPrompt += "\nUser instruction:\n" + task->prompt;
     }
-    fullPrompt = BuildAutonomyPreamble(task->autonomy) + fullPrompt;
+    fullPrompt = BuildAutonomyPreamble(task->autonomy) + BuildGuardrailsPreamble() + fullPrompt;
 
     fs::path repoRootPath = PathFromUtf8(cwd);
     std::string turnPrompt = fullPrompt;
@@ -1327,7 +1328,10 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     if (firstAllowId.empty() && !options.empty() && options[0].is_object()) {
                         firstAllowId = options[0].value("optionId", "");
                     }
-                    const bool destructive = LooksDestructivePermission(params);
+                    const PermissionRisk permRisk =
+                        ClassifyPermissionRisk(params, task->repoPath);
+                    const bool destructive = permRisk == PermissionRisk::Destructive;
+                    const bool autoApproveBlocked = permRisk != PermissionRisk::Safe;
                     std::string permTitle = params.value("title", "");
                     if (permTitle.empty() && params.contains("toolCall") && params["toolCall"].is_object()) {
                         permTitle = params["toolCall"].value(
@@ -1335,7 +1339,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     }
 
                     if ((task->extension.permissionMode == "auto" || task->autoApprove.load()) &&
-                        !destructive && !firstAllowId.empty()) {
+                        !autoApproveBlocked && !firstAllowId.empty()) {
                         AuditLog("permission.auto", task->id,
                                  "option=" + firstAllowId + " title=" + permTitle);
                         proc.WriteJsonLine(json{
@@ -1345,8 +1349,10 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                         });
                     } else {
                         bool autoAnswered = false;
-                        if (destructive && task->autoApprove.load()) {
-                            AuditLog("permission.destructive_wait", task->id, permTitle);
+                        if (autoApproveBlocked && task->autoApprove.load()) {
+                            AuditLog(destructive ? "permission.destructive_wait"
+                                                 : "permission.guardrails_wait",
+                                     task->id, permTitle);
                         }
                         {
                             std::lock_guard<std::mutex> plock(task->permMutex);
@@ -1354,7 +1360,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                             task->permissionOutcome = "cancelled";
                             task->permissionOptionId.clear();
                             task->autoPermissionOptionId = firstAllowId;
-                            if (task->autoApprove.load() && !destructive && !firstAllowId.empty()) {
+                            if (task->autoApprove.load() && !autoApproveBlocked && !firstAllowId.empty()) {
                                 task->permissionOutcome = "selected";
                                 task->permissionOptionId = firstAllowId;
                                 task->permissionAnswered = true;
