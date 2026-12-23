@@ -167,6 +167,9 @@ WebView2Host::WebView2Host(bool secondary, std::string profileSuffix)
 }
 
 WebView2Host::~WebView2Host() {
+    // Drain RPC/upload jobs while hwnd, COM objects, and queues are still alive.
+    // Workers call PostJsonToJs and Dispatch; joining later would be a use-after-free.
+    rpcPool_.Shutdown();
     RemoveTrayIcon();
     AgentTaskManager::Instance().RemoveEventSink(eventSinkId_);
     if (g_windowCount.fetch_sub(1) == 1) {
@@ -740,6 +743,10 @@ void WebView2Host::FlushOutboundJson() {
     }
 }
 
+void WebView2Host::SubmitHostJob(std::function<void()> job) {
+    rpcPool_.Submit(std::move(job));
+}
+
 void WebView2Host::HandleIncomingJson(const json& msg) {
     std::string kind = msg.value("type", "");
     json id = msg.contains("reqId") ? msg["reqId"] : (msg.contains("id") ? msg["id"] : json(nullptr));
@@ -765,18 +772,23 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
     if (kind == "rpc") {
         std::string method = msg.value("method", "");
         json params = msg.value("params", json::object());
-        std::thread([this, id, method, params]() {
-            try {
-                json result = Dispatch(method, params);
-                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", result}});
-            } catch (const RpcError& exc) {
-                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
-                                  {"error", json{{"code", exc.Code()}, {"message", exc.what()}}}});
-            } catch (const std::exception& exc) {
-                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
-                                  {"error", json{{"code", "error"}, {"message", exc.what()}}}});
-            }
-        }).detach();
+        try {
+            SubmitHostJob([this, id, method, params]() {
+                try {
+                    json result = Dispatch(method, params);
+                    PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", result}});
+                } catch (const RpcError& exc) {
+                    PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                      {"error", json{{"code", exc.Code()}, {"message", exc.what()}}}});
+                } catch (const std::exception& exc) {
+                    PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                      {"error", json{{"code", "error"}, {"message", exc.what()}}}});
+                }
+            });
+        } catch (const std::exception& exc) {
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                              {"error", json{{"code", "error"}, {"message", exc.what()}}}});
+        }
         return;
     }
 
@@ -798,15 +810,20 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
         bool isTerm = (kind == "app.uploadTerminalBackground");
         std::string b64 = msg.value("base64", "");
         std::string ext = msg.value("ext", ".png");
-        std::thread([this, id, b64, ext, isTerm]() {
-            try {
-                json res = SaveAppearanceAsset(Base64Decode(b64), ext, isTerm);
-                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", res}});
-            } catch (const std::exception& exc) {
-                PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
-                                  {"error", json{{"message", exc.what()}}}});
-            }
-        }).detach();
+        try {
+            SubmitHostJob([this, id, b64, ext, isTerm]() {
+                try {
+                    json res = SaveAppearanceAsset(Base64Decode(b64), ext, isTerm);
+                    PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", true}, {"result", res}});
+                } catch (const std::exception& exc) {
+                    PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                                      {"error", json{{"message", exc.what()}}}});
+                }
+            });
+        } catch (const std::exception& exc) {
+            PostJsonToJs(json{{"type", "rpc-reply"}, {"reqId", id}, {"id", id}, {"ok", false},
+                              {"error", json{{"message", exc.what()}}}});
+        }
         return;
     }
     if (kind == "app.openPath") {

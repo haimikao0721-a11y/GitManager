@@ -35,6 +35,7 @@ add_executable(gitcore
     src/platform.cpp
     src/terminal.cpp
     src/watcher.cpp
+    src/thread_pool.cpp
     src/app.rc
 )
 
@@ -101,6 +102,7 @@ add_executable(gitnative WIN32
     src/platform.cpp
     src/terminal.cpp
     src/watcher.cpp
+    src/thread_pool.cpp
     src/app.rc
 )
 add_custom_command(TARGET gitnative POST_BUILD
@@ -127,3 +129,24 @@ set_target_properties(gitnative PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     OUTPUT_NAME "GitNative"
 )
+
+enable_testing()
+
+add_executable(gitcore_unit_tests
+    tests/unit_tests.cpp
+    src/thread_pool.cpp
+)
+target_include_directories(gitcore_unit_tests PRIVATE src)
+if(MINGW)
+    target_link_options(gitcore_unit_tests PRIVATE -static -static-libgcc -static-libstdc++)
+endif()
+if(MSVC)
+    target_compile_options(gitcore_unit_tests PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(gitcore_unit_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+set_target_properties(gitcore_unit_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    OUTPUT_NAME "gitcore_unit_tests"
+)
+add_test(NAME gitcore_unit_tests COMMAND $<TARGET_FILE:gitcore_unit_tests>)

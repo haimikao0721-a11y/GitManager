@@ -5,6 +5,8 @@
 #include "agent_index.hpp"
 #include "host_ipc.hpp"
 #include "acp.hpp"
+#include "git_arg.hpp"
+#include "thread_pool.hpp"
 #include "version.hpp"
 
 #include <shlobj.h>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <ctime>
 #include <cwctype>
+#include <exception>
 #include <future>
 #include <iostream>
 #include <stdexcept>
@@ -54,15 +57,6 @@ std::vector<std::string> SA(const json& params, const std::string& key) {
         if (item.is_string()) out.push_back(item.get<std::string>());
     }
     return out;
-}
-
-bool IsSafeGitArg(const std::string& value) {
-    if (value.empty() || value.size() > 512) return false;
-    if (value.front() == '-') return false;
-    for (unsigned char ch : value) {
-        if (ch < 0x20 || ch == 0x7f || ch == ' ' || ch == '\t') return false;
-    }
-    return true;
 }
 
 void RequireSafeGitArg(const std::string& value, const char* labelZh, const char* labelEn) {
@@ -936,6 +930,13 @@ bool TryProxyTaskControl(const std::string& method, const json& params, json& re
     return true;
 }
 
+// Separate from any RPC/HTTP worker pool: those callers block on these leaf
+// git reads, so sharing one pool would risk starvation or deadlock.
+ThreadPool& RepoLeafPool() {
+    static ThreadPool pool(8);
+    return pool;
+}
+
 }  // namespace
 
 json Dispatch(const std::string& method, const json& params) {
@@ -1244,13 +1245,37 @@ json Dispatch(const std::string& method, const json& params) {
         json branches;
         json stashes;
         json worktrees;
-        std::thread branchesThread([&]() { branches = RepoBranchesJson(path); });
-        std::thread stashesThread([&]() { stashes = RepoStashesJson(path); });
-        std::thread worktreesThread([&]() { worktrees = RepoWorktreesJson(path); });
-        status = RepoStatusJson(path);
-        branchesThread.join();
-        stashesThread.join();
-        worktreesThread.join();
+        // Leaf git reads run on a process-wide pool that never waits on RPC
+        // workers, so a bounded host/HTTP pool cannot deadlock by blocking here.
+        auto& leafPool = RepoLeafPool();
+        std::future<json> branchesFut;
+        std::future<json> stashesFut;
+        std::future<json> worktreesFut;
+        std::exception_ptr error;
+        try {
+            branchesFut = leafPool.Submit([path]() { return RepoBranchesJson(path); });
+            stashesFut = leafPool.Submit([path]() { return RepoStashesJson(path); });
+            worktreesFut = leafPool.Submit([path]() { return RepoWorktreesJson(path); });
+        } catch (...) {
+            error = std::current_exception();
+        }
+        try {
+            status = RepoStatusJson(path);
+        } catch (...) {
+            if (!error) error = std::current_exception();
+        }
+        auto take = [&](std::future<json>& future, json& dest) {
+            if (!future.valid()) return;
+            try {
+                dest = future.get();
+            } catch (...) {
+                if (!error) error = std::current_exception();
+            }
+        };
+        take(branchesFut, branches);
+        take(stashesFut, stashes);
+        take(worktreesFut, worktrees);
+        if (error) std::rethrow_exception(error);
         return json{
             {"status", std::move(status)},
             {"branches", std::move(branches)},
