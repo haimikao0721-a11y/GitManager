@@ -22,6 +22,7 @@ import { attachTerminalFusionStream } from '@/lib/terminalFusionStream'
 import {
   estimateFusionLevel,
   fusionAssignmentLabel,
+  isMentionOnlyFusionGoal,
   normalizeFusionLevel,
   planFusion,
   type FusionLevel
@@ -530,6 +531,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       printFusionPrompt(level)
       return
     }
+    if (isMentionOnlyFusionGoal(text)) {
+      writeLocal(`\r\n\x1b[31m[${t('terminalFusionGoalRequired')}]\x1b[0m\r\n`)
+      printFusionPrompt(level)
+      return
+    }
     const generation = taskRequestSeq
     const staged = pendingAttachments.slice()
     assignPending([])
@@ -585,7 +591,11 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     })
     if ('error' in planned) {
       restoreStaged()
-      writeLocal(`\r\n\x1b[31m[${t('terminalFusionNeedsTwo')}]\x1b[0m\r\n`)
+      const message =
+        planned.error === 'goal_required'
+          ? t('terminalFusionGoalRequired')
+          : t('terminalFusionNeedsTwo')
+      writeLocal(`\r\n\x1b[31m[${message}]\x1b[0m\r\n`)
       printFusionPrompt(level)
       return
     }

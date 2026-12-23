@@ -1240,6 +1240,8 @@ export const zhCN = {
   terminalFusionIntentWorkers: '已根据目标中的 @别名 限定 worker',
   terminalFusionFallback: 'MCP 工具桥未被大脑使用，已回退到 JSON 回合制调度',
   terminalFusionNeedsTwo: 'Fusion 需要至少两个已启用 ACP（一个 brain + 至少一个 worker）',
+  terminalFusionGoalRequired:
+    '请在 /fusion 后输入具体目标（只写 @别名 不算目标，例如：/fusion @cursor 修复登录测试）',
   terminalFusionCannotHandoff:
     'Fusion 会话不能直接交给单个 ACP；请直接输入目标，或 /session new @别名 新建普通会话',
   terminalConfigModelUsage: '/models [@别名] [序号|名称] · 查看或切换模型',

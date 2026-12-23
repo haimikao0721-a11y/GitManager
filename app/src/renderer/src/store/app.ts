@@ -52,6 +52,7 @@ import {
   resolveBaseThemeSwitch
 } from '@/lib/appearance'
 import { normalizeTerminalAppearance } from '@/lib/terminalAppearance'
+import { isMentionOnlyFusionGoal } from '@/lib/agentFusion'
 import {
   clearThreadSnapshot,
   prepareFollowUpContext,
@@ -1797,7 +1798,13 @@ export const useAppStore = create<AppState>()((set, get) => {
       workerConfigValues,
       attachments = []
     }) => {
-      if (!brainAlias || workerAliases.length === 0 || !goal.trim()) return null
+      if (
+        !brainAlias ||
+        workerAliases.length === 0 ||
+        !goal.trim() ||
+        isMentionOnlyFusionGoal(goal)
+      )
+        return null
       if (get().agentCoordinator?.status === 'running') {
         get().cancelAgentCoordinator()
       }
@@ -1987,7 +1994,8 @@ export const useAppStore = create<AppState>()((set, get) => {
             '- acp_cancel(taskId): cancel a worker task',
             '',
             'If the goal explicitly names particular workers (by @alias or name) or assigns roles, honor that intent: dispatch only the requested allowed workers and follow the division of labor. If not specified, choose the best workers yourself.',
-            'Every worker keeps its own configured model and thinking settings. Write clear, self-contained prompts, use only the allowed worker aliases, dispatch workers in parallel when the work is independent, inspect their results, retry or reassign after failures when useful, and continue until the goal is complete. Do not just describe a plan; when finished, give a concise summary of what was done and verified.'
+            'Every worker keeps its own configured model and thinking settings. Write clear, self-contained prompts, use only the allowed worker aliases, dispatch workers in parallel when the work is independent, inspect their results, retry or reassign after failures when useful, and continue until the goal is complete. Do not just describe a plan; when finished, give a concise summary of what was done and verified.',
+            'A worker may report "completed" after stopping early (for example right after announcing "next I will..."). Treat a worker result as finished only if it satisfies every requirement; verify the repository state, and re-dispatch the worker with concrete remaining steps when it stopped early.'
           ].join('\n')
           const brainTask = await get().startAgentTask({
             aliasOrId: brainAlias,
@@ -2105,6 +2113,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             'If the goal explicitly names particular workers (by @alias or name) or assigns roles, honor that intent: request only the requested allowed workers and follow the division of labor. If not specified, choose the best workers yourself.',
             'Each worker keeps its own configured model and thinking settings. Use only the listed worker aliases.',
             'You may request multiple independent worker tasks in one round; they run in parallel. If a worker fails, retry or reassign it in the next round when useful.',
+            'A worker marked completed may still have stopped early after announcing remaining steps; compare its result with the requirements and request a continuation with concrete remaining steps when the work is incomplete.',
             'Respond with ONLY one JSON object, no markdown and no extra text:',
             '{"done": false, "tasks": [{"alias": "opencode", "prompt": "..."}]}',
             'or when the goal is complete:',

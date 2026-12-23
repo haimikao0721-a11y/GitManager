@@ -58,3 +58,7 @@ jobs:
       - name: Lint UI
         shell: pwsh
         run: pnpm --dir app lint --quiet
+
+      - name: Run UI unit tests
+        shell: pwsh
+        run: pnpm --dir app test

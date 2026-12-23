@@ -1632,6 +1632,17 @@ def main() -> int:
                 mock_extension("mock-fallback", "mockfallback", fallback_log, "fallback"),
                 mock_extension("mock-steps", "mocksteps", steps_log, "steps"),
                 mock_extension("mock-perm", "mockperm", work / "mock-perm.log", "permission"),
+                mock_extension(
+                    "mock-perm-content", "mockpermcontent", work / "mock-perm-content.log", "permission_content"
+                ),
+                mock_extension(
+                    "mock-perm-destructive",
+                    "mockpermdestructive",
+                    work / "mock-perm-destructive.log",
+                    "permission_destructive",
+                ),
+                mock_extension("mock-incomplete", "mockincomplete", work / "mock-incomplete.log", "incomplete"),
+                mock_extension("mock-slow", "mockslow", work / "mock-slow.log", "slow"),
             ):
                 agent_cfg["agentExtensions"].append(ext)
             core.rpc("config.save", {"config": agent_cfg})
@@ -1994,6 +2005,184 @@ def main() -> int:
                 and index_status.get("resourceProfile", {}).get("maxConcurrentAgents", 0) >= 1,
                 "agent.index.status exposes ready SQLite index and resource profile",
             )
+
+            # Fusion/worker reliability regressions: forward-looking end_turn
+            # responses auto-continue in the same session, Write permissions
+            # with code-like content auto-approve, real destructive commands
+            # still wait, and non-terminal status transitions persist.
+            incomplete_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mockincomplete",
+                    "prompt": "Implement the remaining frontend tests.",
+                    "repoPath": str(repo),
+                    "autonomy": "auto",
+                    "autoApprove": False,
+                },
+            )["task"]
+            incomplete_final = incomplete_task
+            for _ in range(120):
+                incomplete_final = core.rpc(
+                    "agent.task.get", {"id": incomplete_task["id"]}
+                )["task"]
+                if incomplete_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            incomplete_log = work / "mock-incomplete.log"
+            incomplete_entries = [
+                json.loads(line)
+                for line in incomplete_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ] if incomplete_log.exists() else []
+            check(
+                incomplete_final.get("status") == "completed"
+                and incomplete_final.get("autoContinues") == 1
+                and "Completed the remaining work."
+                in (incomplete_final.get("outputText") or "")
+                and any(
+                    step.get("toolCallId") == "auto-continue-1"
+                    for step in incomplete_final.get("steps", [])
+                )
+                and sum(
+                    1 for entry in incomplete_entries if entry.get("method") == "session/prompt"
+                ) == 2,
+                "auto-continue resumes end_turn responses that only announce the next step",
+            )
+
+            content_perm_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mockpermcontent",
+                    "prompt": "Write notes with code snippets.",
+                    "repoPath": str(repo),
+                    "autonomy": "auto",
+                    "autoApprove": True,
+                },
+            )["task"]
+            content_perm_final = content_perm_task
+            for _ in range(100):
+                content_perm_final = core.rpc(
+                    "agent.task.get", {"id": content_perm_task["id"]}
+                )["task"]
+                if content_perm_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            check(
+                content_perm_final.get("status") == "completed"
+                and content_perm_final.get("pendingPermission") is None
+                and "PERMISSION_ALLOWED:allow-always"
+                in (content_perm_final.get("outputText") or ""),
+                "Write permission with shutdown/format content is auto-approved, not destructive",
+            )
+
+            destructive_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mockpermdestructive",
+                    "prompt": "Delete the build directory.",
+                    "repoPath": str(repo),
+                    "autonomy": "auto",
+                    "autoApprove": True,
+                },
+            )["task"]
+            destructive_waiting = destructive_task
+            for _ in range(150):
+                destructive_waiting = core.rpc(
+                    "agent.task.get", {"id": destructive_task["id"]}
+                )["task"]
+                if destructive_waiting.get("status") in {
+                    "waiting_permission",
+                    "completed",
+                    "failed",
+                    "cancelled",
+                }:
+                    break
+                time.sleep(0.1)
+            destructive_title = (
+                (destructive_waiting.get("pendingPermission") or {}).get("title") or ""
+            )
+            check(
+                destructive_waiting.get("status") == "waiting_permission"
+                and "rm -rf" in destructive_title,
+                "destructive Execute permission still waits for explicit approval",
+            )
+            core.rpc("agent.task.cancel", {"id": destructive_task["id"]})
+            destructive_final = destructive_waiting
+            for _ in range(80):
+                destructive_final = core.rpc(
+                    "agent.task.get", {"id": destructive_task["id"]}
+                )["task"]
+                if destructive_final.get("status") in {"cancelled", "failed", "completed"}:
+                    break
+                time.sleep(0.1)
+            check(
+                destructive_final.get("status") in {"cancelled", "failed", "completed"},
+                "cancelling a waiting destructive permission task reaches a terminal state",
+            )
+
+            import sqlite3
+
+            slow_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mockslow",
+                    "prompt": "Run a slow task while observing status.",
+                    "repoPath": str(repo),
+                    "autonomy": "collaborate",
+                    "autoApprove": False,
+                },
+            )["task"]
+            slow_running_seen = False
+            slow_db_status = ""
+            slow_json_running = False
+            status_json_path = core.config.parent / "agent-tasks.json"
+            for _ in range(100):
+                current_slow = core.rpc("agent.task.get", {"id": slow_task["id"]})["task"]
+                if current_slow.get("status") == "running":
+                    slow_running_seen = True
+                    try:
+                        probe_db = sqlite3.connect(str(index_db), timeout=5)
+                        row = probe_db.execute(
+                            "SELECT status FROM tasks WHERE id=?", (slow_task["id"],)
+                        ).fetchone()
+                        probe_db.close()
+                        slow_db_status = row[0] if row else ""
+                    except Exception as exc:  # pragma: no cover - diagnostic path
+                        slow_db_status = f"error:{exc}"
+                    for _ in range(12):
+                        try:
+                            persisted_tasks = json.loads(
+                                status_json_path.read_text(encoding="utf-8")
+                            )
+                            slow_json_running = any(
+                                item.get("id") == slow_task["id"]
+                                and item.get("status") == "running"
+                                for item in persisted_tasks
+                                if isinstance(item, dict)
+                            )
+                        except Exception:
+                            slow_json_running = False
+                        if slow_json_running:
+                            break
+                        time.sleep(0.03)
+                    break
+                if current_slow.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.05)
+            slow_final = current_slow if "current_slow" in locals() else slow_task
+            for _ in range(100):
+                slow_final = core.rpc("agent.task.get", {"id": slow_task["id"]})["task"]
+                if slow_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            check(
+                slow_running_seen
+                and slow_db_status == "running"
+                and slow_json_running
+                and slow_final.get("status") == "completed",
+                "non-terminal running status is persisted to SQLite and agent-tasks.json",
+            )
+
             index_artifacts = core.rpc("agent.artifact.list", {})
             artifact_ids = {item["id"] for item in index_artifacts.get("artifacts", [])}
             check(
@@ -3036,6 +3225,7 @@ def main() -> int:
             check(
                 low_retention.get("profileOverride") == "low"
                 and low_retention.get("effectiveMaxConcurrentAgents") == 2
+                and low_retention.get("effectiveTaskMemoryLimitMb") == 2048
                 and low_resources.get("profile", {}).get("tier") == "low"
                 and low_resources.get("profile", {}).get("maxConcurrentAgents") == 2
                 and low_resources.get("profile", {}).get("outputTailBytes") == 128 * 1024
@@ -3123,6 +3313,18 @@ def main() -> int:
                 and restored_profile.get("outputTailBytes") == base_profile.get("outputTailBytes"),
                 "clearing profileOverride restores detected hardware profile",
             )
+            high_retention = core.rpc(
+                "agent.retention.set", {"profileOverride": "high"}
+            )["retention"]
+            high_profile = core.rpc("system.resources", {})["profile"]
+            check(
+                high_profile.get("tier") == "high"
+                and high_profile.get("maxConcurrentAgents") == 4
+                and high_profile.get("taskMemoryLimitMb") == 8192
+                and high_retention.get("effectiveTaskMemoryLimitMb") == 8192,
+                "high profile grants parallel builds an 8GB task memory ceiling",
+            )
+            core.rpc("agent.retention.set", {"profileOverride": "", "taskMemoryLimitMb": 0})
 
             # MCP bridge policy: allowed worker list, per-worker config and
             # autonomy flow through the loopback bridge, and disallowed

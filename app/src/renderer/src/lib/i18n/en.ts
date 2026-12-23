@@ -1275,6 +1275,8 @@ export const en: Messages = {
   terminalFusionIntentWorkers: 'Workers filtered from @mentions in the goal',
   terminalFusionFallback: 'MCP tool bridge was not used by the brain; falling back to JSON orchestration',
   terminalFusionNeedsTwo: 'Fusion needs at least two enabled ACPs (one brain + one worker)',
+  terminalFusionGoalRequired:
+    'Enter a concrete goal after /fusion (an @alias alone is not a goal, e.g. /fusion @cursor fix the login tests)',
   terminalFusionCannotHandoff:
     'A Fusion session cannot be handed to a single ACP; type the next goal, or /session new @alias for a normal session',
   terminalConfigModelUsage: '/models [@alias] [index|name] · view or switch model',

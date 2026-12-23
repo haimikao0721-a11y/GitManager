@@ -1,5 +1,7 @@
 #include "common.hpp"
+#include "agent_index.hpp"
 #include "git_arg.hpp"
+#include "permission_policy.hpp"
 #include "rpc_methods.generated.hpp"
 #include "rpc_params.generated.hpp"
 #include "thread_pool.hpp"
@@ -217,6 +219,82 @@ void TestRpcSchemaValidation() {
     CHECK(gs::ValidateRpcParams("repo.workspaceBundle", json{{"path", "C:/repo"}}, error));
 }
 
+void TestDestructivePermissionClassifier() {
+    const json writeWithCode = json{
+        {"sessionId", "mock-session"},
+        {"toolCall", {
+            {"toolCallId", "call-write"},
+            {"title", "Write `E:\\repo\\shutdown-format-notes.md`"},
+            {"kind", "edit"},
+            {"rawInput", {
+                {"path", "E:\\repo\\shutdown-format-notes.md"},
+                {"content", "// shutdown -h now\n// format C:\n// rm -rf /\n"},
+            }},
+        }},
+        {"options", json::array({{{"optionId", "always-allow"}, {"kind", "allow_always"}}})},
+    };
+    CHECK(!gs::LooksDestructivePermission(writeWithCode));
+
+    const json writeWithoutKind = json{
+        {"toolCall", {
+            {"title", "Write `core/src/thread_pool.hpp`"},
+            {"rawInput", {
+                {"path", "core/src/thread_pool.hpp"},
+                {"content", "void shutdown(); auto format = \"format \";"},
+            }},
+        }},
+    };
+    CHECK(!gs::LooksDestructivePermission(writeWithoutKind));
+
+    const json executeTitle = json{
+        {"toolCall", {{"title", "Execute `git push --force origin main`"}, {"kind", "execute"}}},
+    };
+    CHECK(gs::LooksDestructivePermission(executeTitle));
+
+    const json rawCommand = json{
+        {"toolCall", {
+            {"title", "Run command"},
+            {"kind", "execute"},
+            {"rawInput", {{"command", "git reset --hard HEAD~1"}}},
+        }},
+    };
+    CHECK(gs::LooksDestructivePermission(rawCommand));
+
+    const json topLevelCommand = json{{"command", "shutdown /s /t 0"}};
+    CHECK(gs::LooksDestructivePermission(topLevelCommand));
+
+    const json destructiveDelete = json{
+        {"toolCall", {{"title", "Remove-Item -Recurse -Force build"}, {"kind", "delete"}}},
+    };
+    CHECK(gs::LooksDestructivePermission(destructiveDelete));
+}
+
+void TestResourceProfileLimits() {
+    gs::ResourceProfile profile;
+    profile.tier = "low";
+    gs::ApplyResourceProfileTier(profile);
+    CHECK(profile.maxConcurrentAgents == 2);
+    CHECK(profile.taskMemoryLimitMb == 2048);
+    CHECK(profile.reduceEffects);
+
+    profile = gs::ResourceProfile{};
+    profile.tier = "balanced";
+    gs::ApplyResourceProfileTier(profile);
+    CHECK(profile.maxConcurrentAgents == 3);
+    CHECK(profile.taskMemoryLimitMb == 4096);
+
+    profile = gs::ResourceProfile{};
+    profile.tier = "high";
+    gs::ApplyResourceProfileTier(profile);
+    CHECK(profile.maxConcurrentAgents == 4);
+    CHECK(profile.taskMemoryLimitMb == 8192);
+    CHECK(!profile.reduceEffects);
+
+    profile.lowVram = true;
+    gs::ApplyResourceProfileTier(profile);
+    CHECK(profile.reduceEffects);
+}
+
 }  // namespace
 
 int main() {
@@ -230,6 +308,8 @@ int main() {
     TestParallelInvokeFromOtherPool();
     TestSafeGitArg();
     TestRpcSchemaValidation();
+    TestDestructivePermissionClassifier();
+    TestResourceProfileLimits();
 
     if (g_failures != 0) {
         std::cerr << "FAILED " << g_failures << " of " << g_checks << " checks\n";

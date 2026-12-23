@@ -598,13 +598,16 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         const bool streamEvent = eventName == "chunk" || eventName == "thought";
         json snap;
         bool emitEvent = true;
+        bool persistStatusSnapshot = false;
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            const std::string previousStatus = task->status;
             fn();
             trimTaskMemory();
             task->updatedAt = IsoNow();
             task->durationMs = static_cast<long long>(GetTickCount64()) - task->startedTick;
             const long long nowTick = static_cast<long long>(GetTickCount64());
+            const bool statusChanged = task->status != previousStatus;
             if (streamEvent && lastStreamEmitTick > 0 && nowTick - lastStreamEmitTick < 100) {
                 // Coalesce streaming updates: still update bounded in-memory state,
                 // but skip snapshot serialization/emission until the next window.
@@ -618,6 +621,12 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     // transcript refs and usage data atomically.
                     closeTranscripts();
                     AgentIndex::Instance().SyncTaskSnapshot(snap, true);
+                } else if (statusChanged || eventName == "permission_required") {
+                    // Keep the index/DB status in step with every non-terminal
+                    // transition (queued -> starting -> running -> waiting_permission
+                    // -> running) instead of leaving rows stuck at the created state.
+                    AgentIndex::Instance().SyncTaskSnapshot(snap, false);
+                    persistStatusSnapshot = true;
                 }
             }
         }
@@ -632,8 +641,8 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                          " autoContinues=" + std::to_string(task->autoContinues) +
                          " error=" + task->error);
             PersistTasks();
-        } else if (eventName == "permission_required") {
-            AgentIndex::Instance().SyncTaskSnapshot(snap, false);
+        } else if (persistStatusSnapshot) {
+            PersistTasks();
         }
     };
 
@@ -735,10 +744,26 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
             retention.value("effectiveTaskMemoryLimitMb", taskMemoryLimitMb);
     } catch (...) {
     }
+    long long memoryOverSinceTick = 0;
     auto memoryExceeded = [&]() -> bool {
         if (taskMemoryLimitMb <= 0) return false;
-        const unsigned long long peak = proc.PeakMemoryBytes();
-        return peak > static_cast<unsigned long long>(taskMemoryLimitMb) * 1024ULL * 1024ULL;
+        const unsigned long long limitBytes =
+            static_cast<unsigned long long>(taskMemoryLimitMb) * 1024ULL * 1024ULL;
+        const unsigned long long usage = proc.CurrentMemoryBytes();
+        if (usage <= limitBytes) {
+            memoryOverSinceTick = 0;
+            return false;
+        }
+        // Tiny ceilings (diagnostics/tests or 1MB-style limits) trip at once.
+        if (taskMemoryLimitMb <= 1024) return true;
+        const long long nowTick = static_cast<long long>(GetTickCount64());
+        if (memoryOverSinceTick == 0) {
+            memoryOverSinceTick = nowTick;
+            return false;
+        }
+        // For normal profile ceilings require the over-limit state to persist
+        // so a short parallel compile/test child burst does not kill the agent.
+        return nowTick - memoryOverSinceTick >= 2000;
     };
     auto memoryLimitError = [&]() {
         return UiText("任务内存占用超过限制（" + std::to_string(taskMemoryLimitMb) +
@@ -1181,10 +1206,13 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     });
                     return;
                 }
+                const bool clarificationTurn = LooksLikeClarification(turnOutput);
+                const bool incompleteTurn =
+                    !clarificationTurn && LooksLikeIncompleteTurn(turnOutput);
                 if (task->maxAutoContinues > 0 &&
                     task->autoContinues < task->maxAutoContinues &&
                     stopReason == "end_turn" &&
-                    LooksLikeClarification(turnOutput)) {
+                    (clarificationTurn || incompleteTurn)) {
                     const int nextCount = task->autoContinues + 1;
                     updateAndEmit("update", [&]() {
                         task->autoContinues = nextCount;
@@ -1199,7 +1227,9 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                             {"status", "completed"},
                         });
                     });
-                    turnPrompt = BuildAutoContinuePrompt(task->autonomy);
+                    turnPrompt = incompleteTurn
+                                     ? BuildIncompleteContinuePrompt(task->autonomy)
+                                     : BuildAutoContinuePrompt(task->autonomy);
                     continueTurn = true;
                     break;
                 }
