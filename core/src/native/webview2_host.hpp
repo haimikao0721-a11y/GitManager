@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../rpc_engine.hpp"
+#include "../thread_pool.hpp"
 #include "webview2_min.hpp"
 
 #include <d2d1.h>
@@ -66,6 +67,7 @@ private:
     void EnqueueOutboundJson(std::string text);
     void FlushOutboundJson();
     void HandleIncomingJson(const json& msg);
+    void SubmitHostJob(std::function<void()> job);
 
     void SubscribeWatcher(const std::string& repoPath);
     void UnsubscribeWatcher();
@@ -149,6 +151,11 @@ private:
     std::deque<std::function<void()>> termOps_;
     std::thread termOpThread_;
     std::atomic<bool> termOpStop_{false};
+
+    // Bounded RPC/upload workers. Declared last so implicit destruction joins
+    // them first if the destructor body is skipped; the destructor still shuts
+    // the pool down explicitly while the rest of the host is alive.
+    ThreadPool rpcPool_{8};
 };
 
 }  // namespace gs::native

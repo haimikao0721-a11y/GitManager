@@ -96,6 +96,13 @@ def test_tooling() -> None:
     run([sys.executable, str(ROOT / "tools" / "pipeline" / "test_tooling.py")])
 
 
+def test_unit_tests() -> None:
+    ctest = which("ctest") or which("ctest.exe")
+    if not ctest:
+        raise SystemExit("ctest not found. Install CMake with CTest support.")
+    run([ctest, "--test-dir", str(CORE / "build"), "--output-on-failure"])
+
+
 def test_core(core_exe: Path) -> None:
     run([str(core_exe), "--selftest"], env={**os.environ, "GIT_SWITCHER_V2_DATA": str(CORE / "build" / "data")})
 
@@ -224,6 +231,7 @@ def main() -> int:
     if not args.ui_only:
         core_exe = build_core()
         if not args.skip_tests:
+            test_unit_tests()
             test_core(core_exe)
     if not args.core_only:
         build_ui(args.skip_install)
