@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_CONTEXT_WINDOW,
+  THREAD_SNAPSHOT_TTL_MS,
   buildHandoffContext,
   buildThreadContext,
   collectThreadTasks,
@@ -10,6 +11,8 @@ import {
   estimateTokens,
   getThreadSnapshot,
   prepareFollowUpContext,
+  pruneThreadSnapshots,
+  saveThreadSnapshot,
   usageRatio
 } from '@/lib/agentContext'
 import { MemoryStorage, createMockWindow, makeTask } from '@/test/helpers'
@@ -153,5 +156,55 @@ describe('agent context helpers', () => {
     expect(prep.context).toContain('next step')
     expect(prep.context).toContain('@cursor')
     expect(prep.contextTokens).toBeGreaterThan(0)
+  })
+
+  it('drops expired context snapshots on load', () => {
+    const now = Date.now()
+    storage.setItem(
+      'gitmanager.agentContext.v1',
+      JSON.stringify({
+        old: {
+          threadId: 'old',
+          pinned: '',
+          digest: 'old digest',
+          coveredIds: [],
+          turns: 1,
+          createdAt: now - THREAD_SNAPSHOT_TTL_MS - 1000
+        },
+        fresh: {
+          threadId: 'fresh',
+          pinned: '',
+          digest: 'fresh digest',
+          coveredIds: [],
+          turns: 1,
+          createdAt: now
+        }
+      })
+    )
+    expect(getThreadSnapshot('old')).toBeNull()
+    expect(getThreadSnapshot('fresh')?.digest).toBe('fresh digest')
+  })
+
+  it('prunes snapshots for threads that are no longer present', () => {
+    saveThreadSnapshot({
+      threadId: 'keep',
+      pinned: '',
+      digest: 'keep digest',
+      coveredIds: [],
+      turns: 1,
+      createdAt: Date.now()
+    })
+    saveThreadSnapshot({
+      threadId: 'drop',
+      pinned: '',
+      digest: 'drop digest',
+      coveredIds: [],
+      turns: 1,
+      createdAt: Date.now()
+    })
+    expect(pruneThreadSnapshots(['keep'])).toBe(1)
+    expect(getThreadSnapshot('keep')?.digest).toBe('keep digest')
+    expect(getThreadSnapshot('drop')).toBeNull()
+    expect(pruneThreadSnapshots(['keep'])).toBe(0)
   })
 })

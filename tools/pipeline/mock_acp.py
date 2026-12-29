@@ -105,7 +105,7 @@ def main() -> int:
                     "protocolVersion": 1,
                     "agentInfo": {"name": "mock-acp", "version": "0.0.1"},
                     "agentCapabilities": {
-                        "loadSession": True,
+                        "loadSession": auth_mode != "noload",
                         "promptCapabilities": {
                             "image": True,
                             "audio": True,

@@ -43,7 +43,8 @@ public:
                    bool autoApprove = false,
                    const json& attachments = json::array(),
                    const std::string& autonomy = "collaborate",
-                   const std::string& taskRole = {});
+                   const std::string& taskRole = {},
+                   const std::string& resumePrompt = {});
     json ListTasks() const;
     json GetTask(const std::string& id) const;
     bool RespondPermission(const std::string& taskId, const std::string& outcome,

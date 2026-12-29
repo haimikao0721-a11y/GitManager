@@ -60,6 +60,7 @@ import {
 import {
   clearThreadSnapshot,
   prepareFollowUpContext,
+  pruneThreadSnapshots,
   threadIdOf
 } from '@/lib/agentContext'
 import type { RpcMethod } from '@/types/rpc-methods.generated'
@@ -2507,6 +2508,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const threadId = threadIdOf(task)
           if (!liveThreads.has(threadId)) clearThreadSnapshot(threadId)
         }
+        pruneThreadSnapshots(liveThreads)
         set({
           agentTasks: nextTasks,
           agentFusionHistory: nextFusion

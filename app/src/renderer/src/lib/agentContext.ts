@@ -17,6 +17,9 @@ import { tStatic } from '@/lib/i18n'
 
 const STORAGE_KEY = 'gitmanager.agentContext.v1'
 
+/** Local context snapshots follow the core's default 30-day skeleton retention. */
+export const THREAD_SNAPSHOT_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
 /** Compact when the ACP reports a single turn filling this share of its window. */
 export const AUTO_COMPACT_RATIO = 0.8
 /** Fallback context window (tokens) when the ACP never reports `usage.size`. */
@@ -78,7 +81,20 @@ function loadSnapshots(): Record<string, ThreadSnapshot> {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw) as Record<string, ThreadSnapshot>
-    return parsed && typeof parsed === 'object' ? parsed : {}
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const now = Date.now()
+    const out: Record<string, ThreadSnapshot> = {}
+    for (const [threadId, snapshot] of Object.entries(parsed)) {
+      if (!threadId || !snapshot || typeof snapshot.digest !== 'string') continue
+      if (
+        typeof snapshot.createdAt === 'number' &&
+        now - snapshot.createdAt > THREAD_SNAPSHOT_TTL_MS
+      ) {
+        continue
+      }
+      out[threadId] = snapshot
+    }
+    return out
   } catch {
     return {}
   }
@@ -122,6 +138,23 @@ export function clearThreadSnapshot(threadId: string): void {
 
 export function clearAllThreadSnapshots(): void {
   persistSnapshots({})
+}
+
+/**
+ * Drop context snapshots for threads no longer present in local history.
+ * Returns the number of removed snapshots.
+ */
+export function pruneThreadSnapshots(keepThreadIds: Iterable<string>): number {
+  const keep = new Set(keepThreadIds)
+  const snapshots = loadSnapshots()
+  let removed = 0
+  for (const threadId of Object.keys(snapshots)) {
+    if (keep.has(threadId)) continue
+    delete snapshots[threadId]
+    removed += 1
+  }
+  if (removed > 0) persistSnapshots(snapshots)
+  return removed
 }
 
 /** Tasks of one thread, oldest first. */

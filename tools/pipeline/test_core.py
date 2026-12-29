@@ -1645,6 +1645,7 @@ def main() -> int:
                 mock_extension("mock-slow", "mockslow", work / "mock-slow.log", "slow"),
                 mock_extension("mock-hold", "mockhold", work / "mock-hold.log", "hold"),
                 mock_extension("mock-silent", "mocksilent", work / "mock-silent.log", "silent"),
+                mock_extension("mock-noload", "mocknoload", work / "mock-noload.log", "noload"),
                 mock_extension(
                     "mock-perm-outside",
                     "mockpermoutside",
@@ -2027,6 +2028,122 @@ def main() -> int:
             check(
                 sum(1 for entry in resumed_entries if entry.get("method") == "session/new") == 1,
                 "agent follow-up does not create a second ACP session",
+            )
+
+            # When session/load succeeds the provider already has the history, so
+            # send only the raw follow-up (resumePrompt) instead of duplicating the
+            # synthesized context; when load is unsupported, inject the context.
+            resume_probe = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mock",
+                    "prompt": "SYNTHETIC_CONTEXT_SHOULD_NOT_BE_SENT",
+                    "resumePrompt": "RAW_FOLLOWUP_SHOULD_BE_SENT",
+                    "repoPath": str(repo),
+                    "parentId": followed["id"],
+                    "autonomy": "collaborate",
+                    "autoApprove": False,
+                },
+            )["task"]
+            resume_final = resume_probe
+            for _ in range(120):
+                resume_final = core.rpc(
+                    "agent.task.get", {"id": resume_probe["id"]}
+                )["task"]
+                if resume_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            resume_entries = [
+                json.loads(line)
+                for line in mock_log.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            resume_prompt_text = next(
+                (
+                    " ".join(
+                        block.get("text", "")
+                        for block in ((entry.get("params") or {}).get("prompt") or [])
+                        if isinstance(block, dict)
+                    )
+                    for entry in reversed(resume_entries)
+                    if entry.get("method") == "session/prompt"
+                ),
+                "",
+            )
+            check(
+                resume_final.get("status") == "completed"
+                and "RAW_FOLLOWUP_SHOULD_BE_SENT" in resume_prompt_text
+                and "SYNTHETIC_CONTEXT_SHOULD_NOT_BE_SENT" not in resume_prompt_text,
+                "resumed ACP session receives the raw follow-up instead of the synthesized context",
+            )
+
+            noload_parent = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mocknoload",
+                    "prompt": "Noload parent.",
+                    "repoPath": str(repo),
+                    "autonomy": "collaborate",
+                    "autoApprove": False,
+                },
+            )["task"]
+            for _ in range(120):
+                noload_state = core.rpc(
+                    "agent.task.get", {"id": noload_parent["id"]}
+                )["task"]
+                if noload_state.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            noload_child = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mocknoload",
+                    "prompt": "SYNTHETIC_CONTEXT_SHOULD_BE_SENT",
+                    "resumePrompt": "RAW_FOLLOWUP_SHOULD_BE_SENT",
+                    "repoPath": str(repo),
+                    "parentId": noload_parent["id"],
+                    "autonomy": "collaborate",
+                    "autoApprove": False,
+                },
+            )["task"]
+            for _ in range(120):
+                noload_state = core.rpc(
+                    "agent.task.get", {"id": noload_child["id"]}
+                )["task"]
+                if noload_state.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.1)
+            noload_log = work / "mock-noload.log"
+            noload_entries = (
+                [
+                    json.loads(line)
+                    for line in noload_log.read_text(encoding="utf-8").splitlines()
+                    if line.strip()
+                ]
+                if noload_log.exists()
+                else []
+            )
+            noload_prompt_text = next(
+                (
+                    " ".join(
+                        block.get("text", "")
+                        for block in ((entry.get("params") or {}).get("prompt") or [])
+                        if isinstance(block, dict)
+                    )
+                    for entry in reversed(noload_entries)
+                    if entry.get("method") == "session/prompt"
+                ),
+                "",
+            )
+            check(
+                noload_state.get("status") == "completed"
+                and "SYNTHETIC_CONTEXT_SHOULD_BE_SENT" in noload_prompt_text
+                and "RAW_FOLLOWUP_SHOULD_BE_SENT" not in noload_prompt_text
+                and sum(
+                    1 for entry in noload_entries if entry.get("method") == "session/new"
+                )
+                == 2,
+                "new ACP session receives the synthesized context when session/load is unavailable",
             )
 
             # SQLite agent index: synced terminal/evidence artifacts, grep cache,
