@@ -234,6 +234,18 @@ function createHttpApi(): ElectronApi {
     setTheme: async (_theme?: 'dark' | 'light' | 'sepia' | 'system') => {
       // Theme is applied locally with CSS variables.
     },
+    openWindow: async (hash = '') => {
+      const url = `${window.location.pathname}${window.location.search}${hash}`
+      const opened = window.open(url, '_blank', 'width=1280,height=900')
+      if (opened) {
+        try {
+          opened.opener = null
+        } catch {
+          // Ignore cross-window access restrictions.
+        }
+      }
+      return true
+    },
 
     window: {
       minimize: async () => {},
@@ -468,6 +480,10 @@ function createWebView2Api(): ElectronApi {
       if (theme && theme !== 'system') {
         wv.postMessage({ type: 'app.setTheme', theme })
       }
+    },
+    openWindow: async (hash = '') => {
+      const r = await callNative<{ ok: boolean }>({ type: 'app.newWindow', hash })
+      return Boolean(r?.ok)
     },
     window: {
       minimize: async () => { wv.postMessage({ type: 'app.minimize' }) },

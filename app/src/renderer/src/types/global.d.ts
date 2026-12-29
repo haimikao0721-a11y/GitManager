@@ -31,6 +31,7 @@ export interface ElectronApi {
   openEditor(target: string, editor?: string): Promise<boolean>
   getVersion(): Promise<string>
   setTheme(theme: 'dark' | 'light' | 'sepia' | 'system'): Promise<void>
+  openWindow(hash?: string): Promise<boolean>
   terminal: {
     start(options: TerminalStartOptions): Promise<TerminalInfo>
     write(id: string, data: string): Promise<void>

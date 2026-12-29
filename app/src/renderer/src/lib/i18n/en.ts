@@ -1774,6 +1774,8 @@ export const en: Messages = {
   fusionWorkerRunLabel: 'Fusion run',
   fusionWorkerAutoApprove: 'Auto-approve',
   fusionWorkerStatusQueued: 'Queued',
+  fusionWorkerOpenWindow: 'Open in new window',
+  fusionWorkerOpenWindowFailed: 'Failed to open a new window',
   terminalFusionWorkersHint:
     'Use Workers in the status bar to watch each subagent input and answer live'
 }
