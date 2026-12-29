@@ -48,7 +48,8 @@
   - 资源档位默认值（`ApplyResourceProfileTier`）；
   - 不可信数据边界包装（`core/src/agent_guardrails.hpp`）；
   - 共享客户端状态校验（`core/src/client_state.hpp`）；
-  - ACP 目录与候选命令/版本归属判断（`core/src/agent_catalog.hpp`）。
+  - ACP 目录与候选命令/版本归属判断（`core/src/agent_catalog.hpp`）；
+  - 原生独立窗口路由校验（`core/src/window_route.hpp`）。
 - 新增纯 C++ 策略函数时优先放到独立头文件，便于直接加入该测试目标。
 
 ### 4. 核心自检与集成测试

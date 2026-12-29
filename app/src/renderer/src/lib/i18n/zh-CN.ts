@@ -1721,5 +1721,7 @@ export const zhCN = {
   fusionWorkerRunLabel: 'Fusion 运行',
   fusionWorkerAutoApprove: '自动批准',
   fusionWorkerStatusQueued: '排队中',
+  fusionWorkerOpenWindow: '在独立窗口打开',
+  fusionWorkerOpenWindowFailed: '无法打开独立窗口',
   terminalFusionWorkersHint: '状态栏「子代理」可实时查看每个子代理的输入与回答'
 } as const

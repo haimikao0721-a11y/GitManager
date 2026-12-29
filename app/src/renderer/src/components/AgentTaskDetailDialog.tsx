@@ -1,11 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Copy, Loader2, Pause, Square, XCircle } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Pause,
+  Square,
+  XCircle
+} from 'lucide-react'
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import { Badge, Button, Dialog, Spinner } from '@/components/ui'
 import { AgentTaskCheckpointBar } from '@/components/AgentTaskCheckpointBar'
 import { formatModelLabel } from '@/lib/agentConfig'
-import { fusionRunTasks } from '@/lib/fusionWorkers'
+import { fusionRunTasks, taskDeepLink } from '@/lib/fusionWorkers'
 import { isTaskRunning } from '@/lib/terminalMetrics'
 import { cn, copyText } from '@/lib/utils'
 import type { AgentTask } from '@/types/api'
@@ -170,6 +179,22 @@ export function AgentTaskDetailDialog() {
   const title = task
     ? t('fusionWorkerDetailTitle', { alias: task.alias })
     : t('fusionWorkerDetailTitle', { alias: taskId })
+
+  const openTaskWindow = async () => {
+    if (!task) return
+    try {
+      const opened = await window.api.openWindow(taskDeepLink(task.id))
+      if (!opened) throw new Error(t('fusionWorkerOpenWindowFailed'))
+    } catch (error) {
+      useAppStore
+        .getState()
+        .toast(
+          'error',
+          t('fusionWorkerOpenWindowFailed'),
+          error instanceof Error ? error.message : String(error)
+        )
+    }
+  }
 
   return (
     <Dialog
@@ -430,6 +455,10 @@ export function AgentTaskDetailDialog() {
           {task.gitCheckpoint ? <AgentTaskCheckpointBar task={task} compact /> : null}
 
           <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--border)] pt-2">
+            <Button size="sm" variant="secondary" onClick={() => void openTaskWindow()}>
+              <ExternalLink className="h-3 w-3" />
+              {t('fusionWorkerOpenWindow')}
+            </Button>
             {running ? (
               <>
                 <Button

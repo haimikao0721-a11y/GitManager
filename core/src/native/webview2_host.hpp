@@ -35,8 +35,10 @@ public:
     ~WebView2Host();
 
     static bool IsRuntimeAvailable();
-    static void OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo = {});
-    bool InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::string& initialRepo = {});
+    static void OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo = {},
+                               const std::string& route = {});
+    bool InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::string& initialRepo = {},
+                      const std::string& route = {});
     int RunMessageLoop();
     bool RenderSplashSmoke(const std::string& outPngPath);
 
@@ -99,6 +101,7 @@ private:
     std::string theme_ = "dark";
     std::string accentHex_;
     std::string initialRepo_;
+    std::string initialRoute_;
 
     // Direct2D 60fps Animated Splash resources
     ID2D1Factory* d2dFactory_ = nullptr;

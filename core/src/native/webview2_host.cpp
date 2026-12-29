@@ -1,6 +1,7 @@
 #include "webview2_host.hpp"
 #include "../acp.hpp"
 #include "../version.hpp"
+#include "../window_route.hpp"
 
 #include <shellapi.h>
 #include <algorithm>
@@ -211,13 +212,14 @@ WebView2Host::~WebView2Host() {
     SafeRel(d2dFactory_);
 }
 
-void WebView2Host::OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo) {
+void WebView2Host::OpenNewWindow(HINSTANCE hInstance, const std::string& initialRepo,
+                                  const std::string& route) {
     static std::atomic<int> counter{1};
     const int index = counter.fetch_add(1);
-    std::thread([hInstance, initialRepo, index]() {
+    std::thread([hInstance, initialRepo, route, index]() {
         CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         WebView2Host host(true, "-window-" + std::to_string(index));
-        if (host.InitAndShow(hInstance, SW_SHOWNORMAL, initialRepo)) {
+        if (host.InitAndShow(hInstance, SW_SHOWNORMAL, initialRepo, route)) {
             host.RunMessageLoop();
         }
         CoUninitialize();
@@ -486,9 +488,11 @@ bool WebView2Host::RenderSplashSmoke(const std::string& outPngPath) {
     return ok;
 }
 
-bool WebView2Host::InitAndShow(HINSTANCE hInstance, int nCmdShow, const std::string& initialRepo) {
+bool WebView2Host::InitAndShow(HINSTANCE hInstance, int nCmdShow,
+                                const std::string& initialRepo, const std::string& route) {
     hInstance_ = hInstance;
     initialRepo_ = initialRepo;
+    initialRoute_ = route;
     loaderMod_ = LoadWebView2Loader();
     if (!loaderMod_ || ResolveWebRoot().empty()) return false;
 
@@ -656,6 +660,9 @@ void WebView2Host::OnControllerCreated(HRESULT hr, wv2::ICoreWebView2Controller*
 
     std::wstring appUrl =
         L"https://app.local/index.html?v=" + std::to_wstring(GetTickCount64());
+    if (!initialRoute_.empty()) {
+        appUrl += Utf8ToWide(initialRoute_);
+    }
     webview_->lpVtbl->Navigate(webview_, appUrl.c_str());
 }
 
@@ -848,6 +855,12 @@ void WebView2Host::HandleIncomingJson(const json& msg) {
     }
     if (kind == "app.getVersion") {
         replyOk(json{{"version", GITMANAGER_VERSION}});
+        return;
+    }
+    if (kind == "app.newWindow") {
+        const std::string route = SanitizeWindowRoute(msg.value("hash", ""));
+        OpenNewWindow(hInstance_, {}, route);
+        replyOk(json{{"ok", true}});
         return;
     }
     if (kind == "app.setTheme") {

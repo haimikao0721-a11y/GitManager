@@ -5,6 +5,7 @@
 #include "client_state.hpp"
 #include "git_arg.hpp"
 #include "permission_policy.hpp"
+#include "window_route.hpp"
 #include "rpc_methods.generated.hpp"
 #include "rpc_params.generated.hpp"
 #include "thread_pool.hpp"
@@ -494,6 +495,18 @@ void TestAgentCatalog() {
     CHECK(gs::DesktopHintForExtension("opencode").empty());
 }
 
+void TestWindowRouteSanitization() {
+    CHECK(gs::SanitizeWindowRoute("") == "");
+    CHECK(gs::SanitizeWindowRoute("task=task_abc") == "#task=task_abc");
+    CHECK(gs::SanitizeWindowRoute("#task=task_abc") == "#task=task_abc");
+    CHECK(gs::SanitizeWindowRoute("#/task/task_abc") == "#/task/task_abc");
+    CHECK(gs::SanitizeWindowRoute("#task=a%20b") == "#task=a%20b");
+    CHECK(gs::SanitizeWindowRoute("#task=<script>").empty());
+    CHECK(gs::SanitizeWindowRoute("#task=a b").empty());
+    CHECK(gs::SanitizeWindowRoute("#task=a\"b").empty());
+    CHECK(gs::SanitizeWindowRoute("#" + std::string(400, 'a')).size() == 256);
+}
+
 }  // namespace
 
 int main() {
@@ -513,6 +526,7 @@ int main() {
     TestUntrustedPromptBoundary();
     TestClientStateValidation();
     TestAgentCatalog();
+    TestWindowRouteSanitization();
 
     if (g_failures != 0) {
         std::cerr << "FAILED " << g_failures << " of " << g_checks << " checks\n";
