@@ -1,4 +1,5 @@
 #include "agent_index_internal.hpp"
+#include "client_state.hpp"
 
 namespace gs {
 
@@ -633,6 +634,119 @@ json AgentIndex::GetRetention() {
     std::lock_guard<std::recursive_mutex> lock(d.mtx);
     if (!d.ready) return d.RetentionJson(RetentionPolicy{});
     return d.RetentionJson(d.LoadRetention());
+}
+
+namespace {
+
+template <typename IndexImpl>
+json ReadClientStateLocked(IndexImpl& d) {
+    json state = json::object();
+    SqliteStmt st;
+    if (d.Prepare("SELECT key, value FROM index_settings WHERE key LIKE 'client_state:%'", st)) {
+        const std::string prefix = kClientStateDbPrefix;
+        while (sqlite3_step(st.stmt) == SQLITE_ROW) {
+            const std::string dbKey = RowStr(st.stmt, 0);
+            if (dbKey.rfind(prefix, 0) != 0) continue;
+            const std::string key = dbKey.substr(prefix.size());
+            if (!IsValidClientStateKey(key)) continue;
+            state[key] = RowStr(st.stmt, 1);
+        }
+    }
+    return state;
+}
+
+}  // namespace
+
+json AgentIndex::GetClientState() {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    json state = json::object();
+    bool initialized = false;
+    if (!d.ready) return json{{"state", state}, {"initialized", initialized}};
+    initialized = d.GetSetting(kClientStateInitializedSetting) == "1";
+    state = ReadClientStateLocked(d);
+    return json{{"state", state}, {"initialized", initialized}};
+}
+
+json AgentIndex::SetClientState(const json& patch) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) throw std::runtime_error("agent index not ready");
+    if (!patch.is_object()) throw std::runtime_error("client state patch must be an object");
+
+    json next = ReadClientStateLocked(d);
+    for (auto it = patch.begin(); it != patch.end(); ++it) {
+        if (!IsValidClientStateKey(it.key())) {
+            throw std::runtime_error("invalid client state key: " + it.key());
+        }
+        if (it.value().is_null()) {
+            next.erase(it.key());
+            continue;
+        }
+        if (!it.value().is_string()) {
+            throw std::runtime_error("client state value must be a string or null: " + it.key());
+        }
+        next[it.key()] = SanitizeUtf8String(it.value().get<std::string>());
+    }
+
+    std::string validationError;
+    if (!ValidateClientState(next, validationError)) {
+        throw std::runtime_error(validationError);
+    }
+
+    if (!d.Exec("BEGIN IMMEDIATE")) {
+        throw std::runtime_error("failed to start client state transaction");
+    }
+    auto rollback = [&]() { d.Exec("ROLLBACK"); };
+    for (auto it = patch.begin(); it != patch.end(); ++it) {
+        const std::string dbKey = std::string(kClientStateDbPrefix) + it.key();
+        if (it.value().is_null()) {
+            SqliteStmt del;
+            if (!d.Prepare("DELETE FROM index_settings WHERE key=?", del)) {
+                rollback();
+                throw std::runtime_error("failed to prepare client state delete");
+            }
+            BindText(del.stmt, 1, dbKey);
+            if (sqlite3_step(del.stmt) != SQLITE_DONE) {
+                rollback();
+                throw std::runtime_error("failed to delete client state");
+            }
+        } else {
+            SqliteStmt ins;
+            if (!d.Prepare("INSERT INTO index_settings(key,value) VALUES(?,?) "
+                            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            ins)) {
+                rollback();
+                throw std::runtime_error("failed to prepare client state write");
+            }
+            BindText(ins.stmt, 1, dbKey);
+            BindText(ins.stmt, 2, next[it.key()].get<std::string>());
+            if (sqlite3_step(ins.stmt) != SQLITE_DONE) {
+                rollback();
+                throw std::runtime_error("failed to write client state");
+            }
+        }
+    }
+    {
+        SqliteStmt meta;
+        if (!d.Prepare("INSERT INTO index_settings(key,value) VALUES(?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        meta)) {
+            rollback();
+            throw std::runtime_error("failed to prepare client state marker");
+        }
+        BindText(meta.stmt, 1, kClientStateInitializedSetting);
+        BindText(meta.stmt, 2, "1");
+        if (sqlite3_step(meta.stmt) != SQLITE_DONE) {
+            rollback();
+            throw std::runtime_error("failed to write client state marker");
+        }
+    }
+    if (!d.Exec("COMMIT")) {
+        rollback();
+        throw std::runtime_error("failed to commit client state");
+    }
+    return json{{"state", next}, {"initialized", true}};
 }
 
 json AgentIndex::SetRetention(const json& patch) {

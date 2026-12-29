@@ -1,7 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-// Import the store first so the app ->
-// i18n -> store -> agentStorage initialization order matches the browser.
-import '@/store/app'
 import {
   AGENT_TASK_HISTORY_LIMIT,
   cacheAgentModels,

@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { en } from '@/lib/i18n/en'
 import { zhCN } from '@/lib/i18n/zh-CN'
 import {
+  applyLanguage,
   formatCommitFileLabel,
   formatStatusFileLabel,
+  getActiveLanguage,
   normalizeLanguage,
+  subscribeLanguage,
+  tStatic,
   translate
 } from '@/lib/i18n'
 
@@ -73,5 +77,23 @@ describe('i18n dictionaries', () => {
     expect(formatCommitFileLabel({ path: 'a.ts', status: 'M', label: '' } as never, 'en')).toBe(
       'Modified'
     )
+  })
+
+  it('tracks active language for tStatic without a store dependency', () => {
+    let notifications = 0
+    const unsubscribe = subscribeLanguage(() => {
+      notifications += 1
+    })
+    applyLanguage('en')
+    expect(getActiveLanguage()).toBe('en')
+    expect(tStatic('terminalFusionCompleted')).toBe('Fusion completed')
+    expect(notifications).toBe(1)
+    applyLanguage('en')
+    expect(notifications).toBe(1)
+    applyLanguage('zh-CN')
+    expect(getActiveLanguage()).toBe('zh-CN')
+    expect(tStatic('terminalFusionCompleted')).toBe('Fusion 完成')
+    expect(notifications).toBe(2)
+    unsubscribe()
   })
 })

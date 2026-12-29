@@ -297,6 +297,16 @@
 
 - 无显式参数
 
+## app
+
+### `app.state.get`
+
+- 无显式参数
+
+### `app.state.set`
+
+- `patch`: `unknown`
+
 ## appearance
 
 ### `appearance.clearBackground`

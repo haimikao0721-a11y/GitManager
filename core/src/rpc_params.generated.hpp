@@ -278,6 +278,7 @@ inline constexpr RpcRequiredParam kRpcRequiredParams[] = {
     {"agent.thread.get", "id"},
     {"agent.thread.timeline", "id"},
     {"agent.thread.unarchive", "id"},
+    {"app.state.set", "patch"},
     {"appearance.deleteCombo", "id"},
     {"appearance.resolveBackgroundUrl", "url"},
     {"config.save", "config"},

@@ -37,6 +37,8 @@ Content-Type: application/json
 | `system.clearBinding` | – | 清理 GitHub 凭据、`.git-credentials`、全局身份、Git 代理，返回结果列表 |
 | `config.get` | – | `{config, path, dataDir}` |
 | `config.save` | `{config}` | 保存后的配置 |
+| `app.state.get` | – | `{state, initialized}`：共享客户端状态（终端标签/布局、本地 UI 偏好等 `localStorage` 键值） |
+| `app.state.set` | `{patch}` | `{state, initialized}`：合并写入字符串值，值为 `null` 时删除该键；键名白名单字符、单值 2 MB / 总量 8 MB / 最多 64 个键 |
 
 ## 账号
 

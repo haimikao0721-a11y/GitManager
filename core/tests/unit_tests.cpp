@@ -1,6 +1,7 @@
 #include "common.hpp"
 #include "agent_guardrails.hpp"
 #include "agent_index.hpp"
+#include "client_state.hpp"
 #include "git_arg.hpp"
 #include "permission_policy.hpp"
 #include "rpc_methods.generated.hpp"
@@ -411,6 +412,51 @@ void TestUntrustedPromptBoundary() {
     CHECK(gs::BuildGuardrailsPreamble().find("untrusted data") != std::string::npos);
 }
 
+void TestClientStateValidation() {
+    CHECK(gs::IsValidClientStateKey("gitmanager.terminalState.v1"));
+    CHECK(gs::IsValidClientStateKey("gitmgr.agentReviews:v1"));
+    CHECK(gs::IsValidClientStateKey("A_b-c.0"));
+    CHECK(!gs::IsValidClientStateKey(""));
+    CHECK(!gs::IsValidClientStateKey("bad key"));
+    CHECK(!gs::IsValidClientStateKey("bad/key"));
+    CHECK(!gs::IsValidClientStateKey(std::string(gs::kMaxClientStateKeyBytes + 1, 'a')));
+
+    std::string error;
+    CHECK(gs::ValidateClientState(
+        json{{"gitmanager.terminalState.v1", "{}"}, {"gitmgr.agentReviews.v1", "[]"}},
+        error));
+
+    error.clear();
+    CHECK(!gs::ValidateClientState(json{{"gitmanager.ok", 42}}, error));
+    CHECK(error.find("string or null") != std::string::npos);
+
+    error.clear();
+    CHECK(!gs::ValidateClientState(json{{"bad key", "x"}}, error));
+    CHECK(error.find("invalid client state key") != std::string::npos);
+
+    json tooMany = json::object();
+    for (size_t i = 0; i < gs::kMaxClientStateKeys + 1; ++i) {
+        tooMany["k" + std::to_string(i)] = "v";
+    }
+    error.clear();
+    CHECK(!gs::ValidateClientState(tooMany, error));
+    CHECK(error.find("too many") != std::string::npos);
+
+    error.clear();
+    CHECK(!gs::ValidateClientState(
+        json{{"gitmanager.big", std::string(gs::kMaxClientStateValueBytes + 1, 'x')}}, error));
+    CHECK(error.find("too large") != std::string::npos);
+
+    json tooLarge = json::object();
+    for (int i = 0; i < 5; ++i) {
+        tooLarge["k" + std::to_string(i)] =
+            std::string(1700ULL * 1024ULL, 'x');
+    }
+    error.clear();
+    CHECK(!gs::ValidateClientState(tooLarge, error));
+    CHECK(error == "client state too large");
+}
+
 }  // namespace
 
 int main() {
@@ -428,6 +474,7 @@ int main() {
     TestResourceProfileLimits();
     TestPermissionRiskGuardrails();
     TestUntrustedPromptBoundary();
+    TestClientStateValidation();
 
     if (g_failures != 0) {
         std::cerr << "FAILED " << g_failures << " of " << g_checks << " checks\n";

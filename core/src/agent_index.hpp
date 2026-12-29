@@ -124,6 +124,11 @@ public:
     json GetRetention();
     json SetRetention(const json& patch);
 
+    // Shared UI state (terminal tabs/layout, local preferences) stored in the
+    // shared SQLite index so every host/window sees the same values.
+    json GetClientState();
+    json SetClientState(const json& patch);
+
     // Retention / lifecycle
     json Sweep(long long nowMs = 0, bool includeGrep = true);
     bool ArchiveEntity(const std::string& type, const std::string& id, bool archived,
