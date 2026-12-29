@@ -25,7 +25,7 @@
   - TypeScript `RpcMethod`：`app/src/renderer/src/types/rpc-methods.generated.ts`
   - 参数文档：`docs/RPC_REFERENCE.generated.md`
 - 新增/删除 RPC 方法或必填参数后必须重新生成并提交生成文件，否则 `--check` 失败。
-- 当前契约：160 个 RPC 方法（含共享客户端状态 `app.state.get` / `app.state.set`）。
+- 当前契约：161 个 RPC 方法（含共享客户端状态 `app.state.get` / `app.state.set` 与 ACP 自动配置 `extensions.autoConfigure`）。
 
 ### 2. Python 工具链测试
 
@@ -47,16 +47,18 @@
   - `LooksDestructivePermission` 与 `ClassifyPermissionRisk`（`core/src/permission_policy.hpp`）：Write 文件内容不误判、危险命令、仓库外路径、网络/远程命令、凭据命令；
   - 资源档位默认值（`ApplyResourceProfileTier`）；
   - 不可信数据边界包装（`core/src/agent_guardrails.hpp`）；
-  - 共享客户端状态校验（`core/src/client_state.hpp`）。
+  - 共享客户端状态校验（`core/src/client_state.hpp`）；
+  - ACP 目录与候选命令/版本归属判断（`core/src/agent_catalog.hpp`）。
 - 新增纯 C++ 策略函数时优先放到独立头文件，便于直接加入该测试目标。
 
 ### 4. 核心自检与集成测试
 
 - `gitcore.exe --selftest`：核心基本自检。
 - `tools/pipeline/test_core.py`：启动真实 `gitcore.exe` HTTP 服务，使用临时仓库和 mock ACP，端到端验证 RPC、终端、Git、ACP 任务、Fusion 协调、MCP bridge、SQLite 索引/保留策略、跨主机控制、UTF-8 恢复等。
-- 当前检查数：355 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (355)`。
+- 当前检查数：360 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (360)`。
 - 常用回归点：
   - ACP 权限/自动批准/危险与护栏拦截：搜索 `test_core.py` 中的 `permission` / `guardrail`；
+  - ACP 目录/候选命令/自动配置：搜索 `ACP catalog` / `autoConfigure`；
   - 任务自动续跑：`mock_acp.py` 的 `incomplete` 模式；
   - Fusion brain/worker 工具桥：`acp_list_agents` / `acp_dispatch` / `acp_wait`；
   - 索引/保留策略/TTL：搜索 `agent.index` / `retention`；
@@ -99,7 +101,7 @@
 ## 持续集成
 
 - `.github/workflows/tooling-verify.yml`：RPC schema 检查、Python 工具链测试、`pnpm install --frozen-lockfile`、前端 typecheck / lint / Vitest。
-- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、355 项核心集成测试、前端检查与 `dist/` 组装）。
+- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、360 项核心集成测试、前端检查与 `dist/` 组装）。
 
 ## 新增测试的建议
 

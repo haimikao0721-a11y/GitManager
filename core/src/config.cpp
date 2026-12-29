@@ -186,7 +186,7 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     claude.protocol = "acp";
     claude.command = "claude-agent-acp";
     claude.acpArgs = {};
-    claude.installCommand = "npm install -g @zed-industries/claude-agent-acp";
+    claude.installCommand = "npm install -g @agentclientprotocol/claude-agent-acp";
     claude.loginCommand = "claude";
     claude.versionArgs = "--version";
     claude.description = "仅提供标准 ACP 适配配置与独立终端登录引导，不触碰或转发账户凭据，需手动启用后使用。";
@@ -201,7 +201,7 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     codex.protocol = "acp";
     codex.command = "codex-acp";
     codex.acpArgs = {};
-    codex.installCommand = "npm install -g @zed-industries/codex-acp @agentclientprotocol/codex-acp";
+    codex.installCommand = "npm install -g @agentclientprotocol/codex-acp";
     codex.loginCommand = "codex login";
     codex.versionArgs = "--version";
     codex.description =
@@ -209,6 +209,38 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     codex.builtin = true;
     codex.allowAutoTest = true;
     out.push_back(codex);
+
+    AgentExtension kimi;
+    kimi.id = "kimi";
+    kimi.alias = "kimi";
+    kimi.name = "Kimi Code (ACP)";
+    kimi.protocol = "acp";
+    kimi.command = "kimi";
+    kimi.acpArgs = {"acp"};
+    kimi.installCommand = "irm https://code.kimi.com/kimi-code/install.ps1 | iex";
+    kimi.loginCommand = "kimi login";
+    kimi.versionArgs = "--version";
+    kimi.description =
+        "Kimi Code CLI 官方 ACP 入口（kimi acp）。先运行 kimi login 完成登录；桌面端 GUI 不走此通道，后台调度使用本 CLI ACP。";
+    kimi.builtin = true;
+    kimi.allowAutoTest = true;
+    out.push_back(kimi);
+
+    AgentExtension minimax;
+    minimax.id = "minimax";
+    minimax.alias = "minimax";
+    minimax.name = "MiniMax Code (ACP)";
+    minimax.protocol = "acp";
+    minimax.command = "mcode";
+    minimax.acpArgs = {"acp"};
+    minimax.installCommand = "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
+    minimax.loginCommand = "mcode login";
+    minimax.versionArgs = "--version";
+    minimax.description =
+        "MiniMax Code CLI 官方 ACP 入口（mcode acp）。先运行 mcode login 完成登录（国际区可加 --region global）；桌面端 GUI 不走此通道。";
+    minimax.builtin = true;
+    minimax.allowAutoTest = true;
+    out.push_back(minimax);
 
     return out;
 }

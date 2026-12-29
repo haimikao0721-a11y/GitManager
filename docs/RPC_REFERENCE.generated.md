@@ -391,6 +391,12 @@
 - `id`: `string`
 - `methodId`: `string`
 
+### `extensions.autoConfigure`
+
+- `cwd`: `string`
+- `enable`: `boolean`
+- `id`: `string`
+
 ### `extensions.delete`
 
 - `id`: `string`

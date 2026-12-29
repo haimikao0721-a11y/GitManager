@@ -71,7 +71,11 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 | `@codex` | `codex-acp` | Codex ACP 适配器 |
 | `@opencode` | `opencode acp` | OpenCode |
 | `@claude` | `claude-agent-acp` | Claude Code ACP 适配（默认不自动探测） |
+| `@kimi` | `kimi acp` | Kimi Code CLI 官方 ACP |
+| `@minimax` | `mcode acp` | MiniMax Code CLI 官方 ACP |
 | `@agy` / `@dsh` / `@devin` | 各官方 CLI | 见扩展页描述 |
+
+扩展页的「自动检测并配置」会按目录依次尝试候选命令（例如 Cursor 的 `agent` / `cursor-agent`），通过一次真实 ACP 握手后写入命令并启用；不会读取或转发桌面端凭据，也不会代替用户登录。桌面端 GUI 不是 ACP 入口，需要先安装对应 CLI/适配器并完成官方登录。
 
 ## 会话上下文与压缩
 

@@ -16,7 +16,8 @@ json DetectAgentExtension(const AgentExtension& ext);
 json DetectAgentExtensions(const Config& config);
 json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd = {},
                    bool loadModels = false, const std::string& requestedAuthMethod = {},
-                   bool authOnly = false);
+                   bool authOnly = false, int timeoutSec = 45);
+json AutoConfigureAgentExtension(const AgentExtension& ext, const std::string& cwd = {});
 
 class AgentTaskManager {
 public:
