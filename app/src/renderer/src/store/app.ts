@@ -272,6 +272,7 @@ export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, Ra
   agentDispatchPrefill: string
   agentDrawerOpen: boolean
   workspaceAgentFloatOpen: boolean
+  agentTaskDetailId: string | null
 
   setEnvSetupOpen: (open: boolean) => void
   dismissEnvBanner: () => void
@@ -290,6 +291,8 @@ export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, Ra
   setAgentDispatchOpen: (open: boolean, prefill?: string) => void
   setAgentDrawerOpen: (open: boolean) => void
   setWorkspaceAgentFloatOpen: (open: boolean) => void
+  openAgentTaskDetail: (taskId: string) => void
+  closeAgentTaskDetail: () => void
   runAgentPlan: (params: {
     name: string
     steps: Array<{ alias: string; prompt: string }>
@@ -583,6 +586,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     agentDispatchPrefill: '',
     agentDrawerOpen: false,
     workspaceAgentFloatOpen: false,
+    agentTaskDetailId: null,
 
     toast: (kind, title, description) => {
       const id = toastId++
@@ -1701,6 +1705,13 @@ export const useAppStore = create<AppState>()((set, get) => {
     setAgentDrawerOpen: (open) => set({ agentDrawerOpen: open }),
 
     setWorkspaceAgentFloatOpen: (open) => set({ workspaceAgentFloatOpen: open }),
+
+    openAgentTaskDetail: (taskId) => {
+      const id = String(taskId ?? '').trim()
+      if (id) set({ agentTaskDetailId: id })
+    },
+
+    closeAgentTaskDetail: () => set({ agentTaskDetailId: null }),
 
     runAgentPlan: async ({ name, steps, repoPath, passPrevious }) => {
       if (steps.length === 0) return null

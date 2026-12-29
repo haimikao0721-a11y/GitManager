@@ -651,6 +651,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
       writeLocal(`\x1b[2m  ${t('terminalFusionIntentWorkers')}\x1b[0m\r\n`)
     }
     writeLocal(`\x1b[2m  ${t('terminalFusionModeMcp')}\x1b[0m\r\n`)
+    writeLocal(`\x1b[2m  ${t('terminalFusionWorkersHint')}\x1b[0m\r\n`)
 
     const request = state.runAgentCoordinator({
       brainAlias: plan.brain.alias,
