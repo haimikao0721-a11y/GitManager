@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Bot,
   CheckCircle2,
   ChevronUp,
   Copy,
@@ -18,6 +19,7 @@ import {
 import { useAppStore } from '@/store/app'
 import { useI18n } from '@/lib/i18n'
 import type { AgentTask, TerminalTab } from '@/types/api'
+import { fusionRunTasks } from '@/lib/fusionWorkers'
 import { colorWithAlpha } from '@/lib/terminalAppearance'
 import {
   TERMINAL_BLOCK_ACTION_EVENT,
@@ -136,12 +138,14 @@ export function TerminalStatusBar({
   const [blocksOpen, setBlocksOpen] = useState(false)
   const [commandsOpen, setCommandsOpen] = useState(false)
   const [evidenceOpen, setEvidenceOpen] = useState(false)
+  const [workersOpen, setWorkersOpen] = useState(false)
   const [evidencePacks, setEvidencePacks] = useState<TerminalEvidencePack[]>(() =>
     loadEvidencePacks()
   )
   const blocksPopoverRef = useRef<HTMLDivElement>(null)
   const commandsPopoverRef = useRef<HTMLDivElement>(null)
   const evidencePopoverRef = useRef<HTMLDivElement>(null)
+  const workersPopoverRef = useRef<HTMLDivElement>(null)
   const agentTasks = useAppStore((state) => state.agentTasks)
   const agentCoordinator = useAppStore((state) => state.agentCoordinator)
   const agentFusionHistory = useAppStore((state) => state.agentFusionHistory)
@@ -158,6 +162,15 @@ export function TerminalStatusBar({
     }
     return null
   }, [agentCoordinator, agentFusionHistory, meta])
+
+  const fusionWorkerEntries = useMemo(() => {
+    if (!fusionRun) return []
+    const grouped = fusionRunTasks(fusionRun, agentTasks)
+    return [
+      ...grouped.brain.map((task) => ({ task, brain: true })),
+      ...grouped.workers.map((task) => ({ task, brain: false }))
+    ]
+  }, [agentTasks, fusionRun])
 
   const task: AgentTask | undefined = useMemo(() => {
     if (meta?.taskId) {
@@ -289,10 +302,11 @@ export function TerminalStatusBar({
   useEffect(() => {
     setBlocksOpen(false)
     setCommandsOpen(false)
+    setWorkersOpen(false)
   }, [activeTabId])
 
   useEffect(() => {
-    if (!blocksOpen && !commandsOpen && !evidenceOpen) return
+    if (!blocksOpen && !commandsOpen && !evidenceOpen && !workersOpen) return
     const onPointerDown = (event: MouseEvent) => {
       if (!(event.target instanceof Node)) return
       if (blocksOpen && blocksPopoverRef.current && !blocksPopoverRef.current.contains(event.target)) {
@@ -312,12 +326,20 @@ export function TerminalStatusBar({
       ) {
         setEvidenceOpen(false)
       }
+      if (
+        workersOpen &&
+        workersPopoverRef.current &&
+        !workersPopoverRef.current.contains(event.target)
+      ) {
+        setWorkersOpen(false)
+      }
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setBlocksOpen(false)
         setCommandsOpen(false)
         setEvidenceOpen(false)
+        setWorkersOpen(false)
       }
     }
     window.addEventListener('mousedown', onPointerDown)
@@ -326,7 +348,7 @@ export function TerminalStatusBar({
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [blocksOpen, commandsOpen, evidenceOpen])
+  }, [blocksOpen, commandsOpen, evidenceOpen, workersOpen])
 
   const latestBlock = blocks.length > 0 ? blocks[blocks.length - 1] : null
   const recentBlocks = useMemo(() => blocks.slice().reverse(), [blocks])
@@ -419,6 +441,16 @@ export function TerminalStatusBar({
   const effectiveCwd = activeTab?.cwd || workspacePath
   const folderLabel = folderBaseName(effectiveCwd)
   const shellLabel = activeTab?.shell || ''
+
+  const fusionStatusLabel = (status: AgentTask['status']): string => {
+    if (status === 'completed') return t('terminalAgentStatusCompleted')
+    if (status === 'failed') return t('terminalAgentStatusFailed')
+    if (status === 'cancelled') return t('terminalAgentStatusCancelled')
+    if (status === 'paused') return t('terminalAgentStatusPaused')
+    if (status === 'waiting_permission') return t('terminalAgentStatusWaiting')
+    if (status === 'queued') return t('fusionWorkerStatusQueued')
+    return t('terminalAgentStatusRunning')
+  }
 
   return (
     <div
@@ -619,8 +651,141 @@ export function TerminalStatusBar({
           ) : null}
         </div>
 
-        {/* Right: Evidence Packs + Command Blocks + Compact Quick-Commands Popover */}
+        {/* Right: Fusion workers + Evidence Packs + Command Blocks + Compact Quick-Commands Popover */}
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {fusionRun && fusionWorkerEntries.length > 0 ? (
+            <div ref={workersPopoverRef} className="relative flex shrink-0 items-center">
+              <button
+                type="button"
+                onClick={() => {
+                  setBlocksOpen(false)
+                  setCommandsOpen(false)
+                  setEvidenceOpen(false)
+                  setWorkersOpen((open) => !open)
+                }}
+                className={cn(
+                  'focus-ring inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  pillHoverClass
+                )}
+                style={{
+                  borderColor: workersOpen ? 'var(--accent-border)' : hairlineBorder,
+                  backgroundColor: workersOpen ? 'var(--accent-soft)' : pillBg,
+                  color: workersOpen ? 'var(--accent)' : primaryText
+                }}
+                title={t('fusionWorkersTitle')}
+              >
+                <Bot className="h-3 w-3 shrink-0 opacity-80" />
+                <span>{t('fusionWorkersBtn')}</span>
+                <span
+                  className="rounded px-1 text-[10px] tabular-nums"
+                  style={{ backgroundColor: pillBg }}
+                >
+                  {fusionWorkerEntries.length}
+                </span>
+                <ChevronUp
+                  className={cn(
+                    'h-3 w-3 shrink-0 transition-transform',
+                    workersOpen && 'rotate-180'
+                  )}
+                />
+              </button>
+
+              {workersOpen ? (
+                <div
+                  className="absolute bottom-full right-0 z-50 mb-2 w-[380px] max-w-[90vw] overflow-hidden rounded-lg border shadow-2xl backdrop-blur-xl"
+                  style={{
+                    backgroundColor: popoverBg,
+                    borderColor: hairlineBorder,
+                    color: primaryText
+                  }}
+                >
+                  <div
+                    className="flex items-center justify-between border-b px-3 py-2"
+                    style={{ borderColor: hairlineBorder }}
+                  >
+                    <span className="text-xs font-semibold">{t('fusionWorkersTitle')}</span>
+                    <span className="code-font text-[10px]" style={{ color: subtleText }}>
+                      {fusionRun.id}
+                    </span>
+                  </div>
+                  <div
+                    className="max-h-[300px] divide-y overflow-y-auto"
+                    style={{ borderColor: hairlineBorder }}
+                  >
+                    {fusionWorkerEntries.map(({ task: entry, brain }) => {
+                      const live =
+                        entry.status === 'queued' ||
+                        entry.status === 'starting' ||
+                        entry.status === 'running' ||
+                        entry.status === 'waiting_permission'
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => {
+                            useAppStore.getState().openAgentTaskDetail(entry.id)
+                            setWorkersOpen(false)
+                          }}
+                          className={cn(
+                            'flex w-full items-start gap-2 px-3 py-2 text-left transition-colors',
+                            isDarkSurface ? 'hover:bg-white/5' : 'hover:bg-black/5'
+                          )}
+                        >
+                          <span className="mt-0.5 flex h-3 w-3 shrink-0 items-center justify-center">
+                            {live ? (
+                              <Loader2 className="h-3 w-3 animate-spin text-[var(--accent)]" />
+                            ) : entry.status === 'completed' ? (
+                              <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                            ) : entry.status === 'failed' ? (
+                              <XCircle className="h-3 w-3 text-rose-400" />
+                            ) : (
+                              <span className="h-1.5 w-1.5 rounded-full bg-zinc-500" />
+                            )}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className="code-font text-[11px] font-medium"
+                                style={{ color: primaryText }}
+                              >
+                                @{entry.alias}
+                              </span>
+                              <span
+                                className="rounded px-1 text-[9px]"
+                                style={{ backgroundColor: pillBg, color: subtleText }}
+                              >
+                                {brain ? t('fusionBrainLabel') : t('fusionWorkerLabel')}
+                              </span>
+                              <span
+                                className="ml-auto shrink-0 text-[10px]"
+                                style={{ color: subtleText }}
+                              >
+                                {fusionStatusLabel(entry.status)}
+                              </span>
+                            </span>
+                            <span
+                              className="mt-0.5 block truncate text-[10px]"
+                              style={{ color: subtleText }}
+                              title={entry.prompt}
+                            >
+                              {entry.prompt || entry.id}
+                            </span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div
+                    className="border-t px-3 py-1.5 text-[10px] leading-4"
+                    style={{ borderColor: hairlineBorder, color: subtleText }}
+                  >
+                    {t('fusionWorkerDetailDesc')}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {evidencePacks.length > 0 ? (
             <div ref={evidencePopoverRef} className="relative flex shrink-0 items-center">
               <button

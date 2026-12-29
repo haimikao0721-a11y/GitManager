@@ -1749,5 +1749,31 @@ export const en: Messages = {
   sshMultiplexDesc: 'Reuses the first SSH connection for 10 minutes (best for Git Bash / WSL; native Windows ssh.exe may ignore it).',
   sshSpeedupSavedToast: 'SSH speedup config updated',
   sshSpeedupDisabledToast: 'SSH speedup managed block removed',
-  sshSpeedupFailedToast: 'Failed to update SSH speedup config'
+  sshSpeedupFailedToast: 'Failed to update SSH speedup config',
+  fusionWorkersBtn: 'Workers',
+  fusionWorkersTitle: 'Fusion workers',
+  fusionBrainLabel: 'Brain',
+  fusionWorkerLabel: 'Worker',
+  fusionWorkerDetailTitle: 'Subagent details · @{alias}',
+  fusionWorkerDetailDesc:
+    'Live input and answer of this subagent; viewing it does not affect Fusion orchestration.',
+  fusionWorkerInputLabel: 'Input (prompt sent to the subagent)',
+  fusionWorkerAnswerLabel: 'Answer (live output)',
+  fusionWorkerNoOutput: 'No output yet',
+  fusionWorkerThoughtLabel: 'Reasoning',
+  fusionWorkerStepsLabel: 'Tool steps',
+  fusionWorkerLoadFullOutput: 'Load full output',
+  fusionWorkerLoadingFullOutput: 'Loading full output…',
+  fusionWorkerLoadingTask: 'Loading subagent task…',
+  fusionWorkerFullOutputTruncated:
+    'Full output is still truncated (over 512 KB); read it in Index & Archive.',
+  fusionWorkerLoadFullOutputFailed: 'Failed to load full output',
+  fusionWorkerCopyInput: 'Copy input',
+  fusionWorkerCopied: 'Copied',
+  fusionWorkerTaskIdLabel: 'Task ID',
+  fusionWorkerRunLabel: 'Fusion run',
+  fusionWorkerAutoApprove: 'Auto-approve',
+  fusionWorkerStatusQueued: 'Queued',
+  terminalFusionWorkersHint:
+    'Use Workers in the status bar to watch each subagent input and answer live'
 }

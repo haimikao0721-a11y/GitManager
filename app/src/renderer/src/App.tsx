@@ -26,6 +26,7 @@ import { ENV_INSTALL_PRESETS } from '@/lib/envPresets'
 import { subscribeAgentTaskEvents, subscribeRepoEvents } from '@/lib/api'
 import { toggleFullscreen, isFullscreen } from '@/lib/fullscreen'
 import { getActiveShortcuts, isShortcutRecording, matchesShortcut } from '@/lib/shortcuts'
+import { parseTaskIdFromUrl } from '@/lib/fusionWorkers'
 
 const loadWorkspacePage = () =>
   import('@/pages/WorkspacePage').then((m) => ({ default: m.WorkspacePage }))
@@ -49,6 +50,11 @@ const AgentHubPage = lazy(() =>
 const AgentDispatchPanel = lazy(() =>
   import('@/components/AgentDispatchPanel').then((m) => ({
     default: m.AgentDispatchPanel
+  }))
+)
+const AgentTaskDetailDialog = lazy(() =>
+  import('@/components/AgentTaskDetailDialog').then((m) => ({
+    default: m.AgentTaskDetailDialog
   }))
 )
 const WorkspaceAgentFloat = lazy(() =>
@@ -172,6 +178,8 @@ export default function App() {
   const hasToasts = useAppStore((state) => state.toasts.length > 0)
   const agentDispatchOpen = useAppStore((state) => state.agentDispatchOpen)
   const agentDrawerOpen = useAppStore((state) => state.agentDrawerOpen)
+  const agentTaskDetailId = useAppStore((state) => state.agentTaskDetailId)
+  const openAgentTaskDetail = useAppStore((state) => state.openAgentTaskDetail)
   const setAgentDispatchOpen = useAppStore((state) => state.setAgentDispatchOpen)
   const setAgentHubTab = useAppStore((state) => state.setAgentHubTab)
   const setWorkspaceAgentFloatOpen = useAppStore((state) => state.setWorkspaceAgentFloatOpen)
@@ -248,6 +256,16 @@ export default function App() {
       handleAgentTaskEvent(payload)
     })
   }, [handleAgentTaskEvent])
+
+  useEffect(() => {
+    const syncTaskLink = () => {
+      const taskId = parseTaskIdFromUrl(window.location.search, window.location.hash)
+      if (taskId) openAgentTaskDetail(taskId)
+    }
+    syncTaskLink()
+    window.addEventListener('hashchange', syncTaskLink)
+    return () => window.removeEventListener('hashchange', syncTaskLink)
+  }, [openAgentTaskDetail])
 
   useEffect(() => {
     void refreshAgentTasks()
@@ -738,6 +756,11 @@ export default function App() {
       {agentDispatchOpen || agentDrawerOpen ? (
         <Suspense fallback={null}>
           <AgentDispatchPanel />
+        </Suspense>
+      ) : null}
+      {agentTaskDetailId ? (
+        <Suspense fallback={null}>
+          <AgentTaskDetailDialog />
         </Suspense>
       ) : null}
       {activePage === 'workspace' && selectedRepoPath ? (
