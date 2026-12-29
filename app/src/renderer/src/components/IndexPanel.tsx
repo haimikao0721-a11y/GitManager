@@ -59,6 +59,7 @@ export function IndexPanel() {
     maxConcurrentAgents: '0',
     admissionMinFreeMb: '0',
     taskMemoryLimitMb: '0',
+    maxTranscriptMb: '0',
     profileOverride: ''
   })
   const [globalState, setGlobalState] = useState<JsonObj | null>(null)
@@ -117,6 +118,9 @@ export function IndexPanel() {
           maxConcurrentAgents: String(Number(nextRetention.maxConcurrentAgents ?? 0)),
           admissionMinFreeMb: String(Number(nextRetention.admissionMinFreeMb ?? 0)),
           taskMemoryLimitMb: String(Number(nextRetention.taskMemoryLimitMb ?? 0)),
+          maxTranscriptMb: String(
+            Number((Number(nextRetention.maxTranscriptBytes ?? 0) / 1048576).toFixed(1))
+          ),
           profileOverride: String(nextRetention.profileOverride ?? '')
         })
       }
@@ -513,6 +517,10 @@ export function IndexPanel() {
         maxConcurrentAgents: Math.max(0, Math.round(Number(retentionForm.maxConcurrentAgents) || 0)),
         admissionMinFreeMb: Math.max(0, Math.round(Number(retentionForm.admissionMinFreeMb) || 0)),
         taskMemoryLimitMb: Math.max(0, Math.round(Number(retentionForm.taskMemoryLimitMb) || 0)),
+        maxTranscriptBytes: Math.max(
+          0,
+          Math.round((Number(retentionForm.maxTranscriptMb) || 0) * 1024 * 1024)
+        ),
         profileOverride: retentionForm.profileOverride
       })
       toast('success', en ? 'Retention policy saved' : '保留策略已保存', en ? 'Applied to new sweeps and future task records.' : '将应用于后续清理与新任务记录。')

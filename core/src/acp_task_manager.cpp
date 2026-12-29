@@ -97,9 +97,11 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"pendingPermission", task.pendingPermission},
         {"autoApprove", task.autoApprove.load()},
         {"acpSessionId", task.acpSessionId},
+        {"role", task.role.empty() ? (task.parentId.empty() ? "main" : "subagent") : task.role},
         {"autonomy", task.autonomy},
         {"autoContinues", task.autoContinues},
         {"maxAutoContinues", task.maxAutoContinues},
+        {"outputTruncated", task.transcriptTruncated},
         {"usage", task.usage},
         {"ownerHostId", AgentIndex::Instance().HostId()},
         {"ownerHostKind", AgentIndex::Instance().HostKind()},
@@ -121,7 +123,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                                  const std::string& threadId, const std::string& displayPrompt,
                                  const json& mcpServers, const json& configValuesOverride,
                                  bool autoApprove, const json& attachments,
-                                 const std::string& autonomy) {
+                                 const std::string& autonomy, const std::string& taskRole) {
     if (!ext.enabled) {
         throw std::runtime_error(UiText("扩展 @" + ext.alias + " 尚未启用，请先在「扩展」页手动登录并启用。",
                                         "Extension @" + ext.alias + " is disabled. Enable and log in from the Extensions page first."));
@@ -151,6 +153,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->mcpServers = mcpServers;
     task->resumeSessionId = inheritedSessionId;
     task->autoApprove.store(autoApprove);
+    task->role = NormalizeTaskRole(taskRole);
     task->autonomy = NormalizeAutonomy(autonomy);
     task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
     task->extension = ext;
@@ -467,6 +470,7 @@ void AgentTaskManager::PersistTasks() {
 }
 
 void AgentTaskManager::RestoreTasks(const std::string& path, const Config& config) {
+    bool pruned = false;
     try {
         if (path.empty() || !fs::exists(PathFromUtf8(path))) return;
         json parsed = json::parse(ReadFileUtf8(PathFromUtf8(path)));
@@ -479,6 +483,10 @@ void AgentTaskManager::RestoreTasks(const std::string& path, const Config& confi
             const json& obj = *it;
             std::string id = obj.value("id", "");
             if (id.empty() || tasks_.count(id)) continue;
+            if (!AgentIndex::Instance().ShouldRestorePersistedTask(id)) {
+                pruned = true;
+                continue;
+            }
             auto task = std::make_shared<TaskState>();
             task->id = id;
             task->alias = obj.value("alias", "");
@@ -512,6 +520,7 @@ void AgentTaskManager::RestoreTasks(const std::string& path, const Config& confi
                 task->attachments = obj["attachments"];
             }
             if (obj.contains("usage")) task->usage = obj["usage"];
+            task->role = NormalizeTaskRole(obj.value("role", ""));
             task->autoApprove.store(obj.value("autoApprove", false));
             task->acpSessionId = obj.value("acpSessionId", "");
             task->autonomy = NormalizeAutonomy(obj.value("autonomy", "collaborate"));
@@ -543,7 +552,9 @@ void AgentTaskManager::RestoreTasks(const std::string& path, const Config& confi
             restored.push_back(task);
         }
     } catch (...) {
+        return;
     }
+    if (pruned) PersistTasks();
 }
 
 void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
@@ -562,6 +573,16 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         return task->cancelRequested.load() ? "cancelled" : "paused";
     };
     const ResourceProfile& profile = GetResourceProfile();
+    int taskTranscriptLimitBytes = profile.maxTranscriptBytes;
+    try {
+        const json retention = AgentIndex::Instance().GetRetention();
+        taskTranscriptLimitBytes =
+            retention.value("effectiveMaxTranscriptBytes", taskTranscriptLimitBytes);
+    } catch (...) {
+    }
+    size_t transcriptBytesWritten = 0;
+    bool transcriptLimitReached = false;
+    bool transcriptLimitNotified = false;
     auto trimTaskMemory = [&]() {
         if (task->outputText.size() > static_cast<size_t>(profile.outputTailBytes)) {
             task->outputText.erase(0, task->outputText.size() - static_cast<size_t>(profile.outputTailBytes));
@@ -587,10 +608,29 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
         }
     };
     auto appendTranscript = [&](const std::string& kind, const std::string& chunk) {
+        if (chunk.empty()) return;
         std::ofstream& stream = kind == "thought" ? task->transcriptThought : task->transcriptOut;
-        if (!stream.is_open() || chunk.empty()) return;
-        stream.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
-        if (!stream) stream.clear();
+        if (!stream.is_open()) return;
+        size_t allowed = chunk.size();
+        if (taskTranscriptLimitBytes > 0) {
+            const size_t limit = static_cast<size_t>(taskTranscriptLimitBytes);
+            if (transcriptBytesWritten >= limit) {
+                transcriptLimitReached = true;
+                return;
+            }
+            allowed = std::min(chunk.size(), limit - transcriptBytesWritten);
+        }
+        std::string payload = chunk;
+        if (allowed < chunk.size()) {
+            payload.assign(chunk.data(), allowed);
+            payload = TrimIncompleteUtf8Suffix(std::move(payload));
+            transcriptLimitReached = true;
+        }
+        if (!payload.empty()) {
+            stream.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+            if (!stream) stream.clear();
+            transcriptBytesWritten += payload.size();
+        }
     };
     long long lastStreamEmitTick = 0;
     auto updateAndEmit = [&](const std::string& eventName, const std::function<void()>& fn) {
@@ -604,6 +644,18 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
             std::lock_guard<std::mutex> lock(mutex_);
             const std::string previousStatus = task->status;
             fn();
+            if (transcriptLimitReached && !transcriptLimitNotified) {
+                transcriptLimitNotified = true;
+                task->transcriptTruncated = true;
+                if (task->steps.is_array()) {
+                    task->steps.push_back(json{
+                        {"toolCallId", "transcript-truncated"},
+                        {"title", UiText("输出超过单任务 transcript 上限，后续内容已截断",
+                                          "Output exceeded the per-task transcript limit; further output was truncated")},
+                        {"status", "failed"},
+                    });
+                }
+            }
             trimTaskMemory();
             task->updatedAt = IsoNow();
             task->durationMs = static_cast<long long>(GetTickCount64()) - task->startedTick;

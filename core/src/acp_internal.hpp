@@ -1497,6 +1497,7 @@ struct AgentTaskManager::TaskState {
     long long generationMs = 0;
     std::string outputText;
     std::string thoughtText;
+    bool transcriptTruncated = false;
     std::string stopReason;
     std::string error;
     json steps = json::array();
@@ -1510,6 +1511,8 @@ struct AgentTaskManager::TaskState {
     std::atomic<bool> autoApprove{false};
     std::string acpSessionId;
     std::string resumeSessionId;
+    std::string resumePrompt;
+    std::string role;
     std::string autonomy = "collaborate";
     int maxAutoContinues = 0;
     int autoContinues = 0;

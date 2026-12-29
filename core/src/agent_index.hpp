@@ -85,6 +85,7 @@ struct RetentionPolicy {
     int maxConcurrentAgents = 0;       // 0 = use profile default
     int admissionMinFreeMb = 0;        // 0 = use profile default
     int taskMemoryLimitMb = 0;         // 0 = use profile default
+    int maxTranscriptBytes = 0;        // 0 = use profile default
     std::string profileOverride;       // "", low, balanced, high
 };
 
@@ -128,6 +129,10 @@ public:
     // shared SQLite index so every host/window sees the same values.
     json GetClientState();
     json SetClientState(const json& patch);
+
+    // Whether a persisted task may be restored from agent-tasks.json (false
+    // when its indexed payload has expired or the row was already purged).
+    bool ShouldRestorePersistedTask(const std::string& taskId);
 
     // Retention / lifecycle
     json Sweep(long long nowMs = 0, bool includeGrep = true);

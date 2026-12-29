@@ -253,6 +253,7 @@
 - `prompt`: `string`
 - `repoPath`: `string`
 - `selectedText`: `string`
+- `taskRole`: `string`
 - `threadId`: `string`
 
 ### `agent.task.transcript`

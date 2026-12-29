@@ -7,7 +7,7 @@
 - **核心模块**：`core/src/agent_index.{hpp,cpp}`（SQLite 表/迁移/保留策略/线程-任务-节点-上下文-产物/用量/grep/全局状态/资源档位/并发槽位）、`core/src/host_ipc.{hpp,cpp}`（桌面宿主命名管道代理 + MCP 客户端转发）、`core/src/acp.cpp`（transcript 流式落盘、尾部有界、事件 100ms 合并、子进程 stdout 有界队列/背压/单行上限、任务内存 Watchdog、全局并发槽位与内存准入、任务快照入库）、`core/third_party/sqlite/`（SQLite 3.49.1 amalgamation，WAL + FTS5，`gmsqlite` 静态库同时链接 `gitcore` 与 `GitNative`）。
 - **落盘位置**：`<dataDir>/gitmanager.db`、`storage/transcripts/`、`storage/context/`、`storage/evidence/`、`cache/grep/<yyyymmdd>/`、`state/global-state.json`；旧 `agent-tasks.json` 在新库为空时自动导入，`terminal-blocks.json` / `evidence-packs.json` 继续写入兼容旧 MCP 路径并同步索引。
 - **已实现行为**：
-  - 子代理载荷 30 分钟 / 主代理载荷 48 小时 / 骨架 30 天 / 宽限 10 分钟（RPC 可调，任务级默认按 main/subagent 角色）；过期清理只删载荷与索引文件，保留 task/node 骨架；归档级联保护，取消归档不复活已删载荷，删除归档需 `force=true`。
+  - 子代理载荷 30 分钟 / 主代理载荷 48 小时 / 骨架 30 天 / 宽限 10 分钟（RPC 可调，任务级默认按 main/subagent 角色）；thread 仍有运行中任务时不会清理该 thread 的载荷，thread 结束后按角色重新计算载荷到期时间；单任务输出/思考 transcript 受 `maxTranscriptBytes` 硬上限约束；过期清理只删载荷与索引文件，保留 task/node 骨架；归档级联保护，取消归档不复活已删载荷，删除归档需 `force=true`。
   - 任务完成创建 `task_start`/`task_end` 节点、用量原始与日聚合；`agent.node.restore` 以新线程 + `restore` 节点 + `restored_from` 关系 Fork，并克隆最新上下文快照。
   - 24h 强制过期 grep 缓存（单文档/总配额 + 最旧淘汰 + FTS5/contentless；literal/regex 行级扫描、fts 关键词召回）；任务输出、证物袋、终端命令自动入缓存。
   - 源数据索引 `source_assets`：`/app/attachment` 上传与 `agent.asset.index`（MCP `agent_asset_index`）只记录位置/哈希/MIME/大小/归属，不复制内容也不删除源文件；过期或删除只清理索引行。

@@ -1029,6 +1029,9 @@ struct AgentIndex::Impl {
             static_cast<int>(std::clamp(GetSettingInt("admissionMinFreeMb", 0), 0LL, 65536LL));
         policy.taskMemoryLimitMb =
             static_cast<int>(std::clamp(GetSettingInt("taskMemoryLimitMb", 0), 0LL, 262144LL));
+        policy.maxTranscriptBytes =
+            static_cast<int>(std::clamp(GetSettingInt("maxTranscriptBytes", 0), 0LL,
+                                         1024LL * 1024LL * 1024LL));
         policy.profileOverride = GetSetting("profileOverride");
         return policy;
     }
@@ -1041,6 +1044,8 @@ struct AgentIndex::Impl {
             policy.admissionMinFreeMb > 0 ? policy.admissionMinFreeMb : profile.minFreeRamMb;
         const int effectiveTaskLimit =
             policy.taskMemoryLimitMb > 0 ? policy.taskMemoryLimitMb : profile.taskMemoryLimitMb;
+        const int effectiveTranscriptLimit =
+            policy.maxTranscriptBytes > 0 ? policy.maxTranscriptBytes : profile.maxTranscriptBytes;
         return json{
             {"subagentPayloadMs", policy.subagentPayloadMs},
             {"mainPayloadMs", policy.mainPayloadMs},
@@ -1055,12 +1060,67 @@ struct AgentIndex::Impl {
             {"effectiveAdmissionMinFreeMb", effectiveMinFree},
             {"taskMemoryLimitMb", policy.taskMemoryLimitMb},
             {"effectiveTaskMemoryLimitMb", effectiveTaskLimit},
+            {"maxTranscriptBytes", policy.maxTranscriptBytes},
+            {"effectiveMaxTranscriptBytes", effectiveTranscriptLimit},
             {"profileOverride", policy.profileOverride},
         };
     }
 
     long long PayloadTtlForRole(const RetentionPolicy& policy, const std::string& role) const {
         return role == "subagent" ? policy.subagentPayloadMs : policy.mainPayloadMs;
+    }
+
+    // Called when a task reaches a terminal state. If the thread has no other
+    // active tasks, anchor every terminal task's payload expiry to now + its
+    // role TTL so Fusion workers stay readable for the whole Fusion run plus
+    // the configured TTL instead of expiring per-worker mid-run.
+    void RefreshThreadPayloadExpiryLocked(const std::string& threadId, long long now,
+                                           const RetentionPolicy& policy) {
+        if (threadId.empty()) return;
+        {
+            SqliteStmt active;
+            if (Prepare("SELECT COUNT(*) FROM tasks WHERE thread_id=? AND status IN "
+                         "('queued','starting','running','waiting_permission')",
+                         active)) {
+                BindText(active.stmt, 1, threadId);
+                if (sqlite3_step(active.stmt) == SQLITE_ROW && RowInt(active.stmt, 0) > 0) {
+                    return;
+                }
+            }
+        }
+        auto updateForRole = [&](const char* roleClause, long long deadline) {
+            SqliteStmt upd;
+            if (Prepare(std::string("UPDATE tasks SET payload_expires_at=? WHERE thread_id=? "
+                                     "AND archived_at IS NULL AND payload_state='full' AND ") +
+                             roleClause,
+                         upd)) {
+                BindInt64(upd.stmt, 1, deadline);
+                BindText(upd.stmt, 2, threadId);
+                sqlite3_step(upd.stmt);
+            }
+            SqliteStmt linkUpd;
+            if (Prepare(std::string("UPDATE content_links SET expires_at=? WHERE archived=0 AND "
+                                     "owner_type='task' AND owner_id IN (SELECT id FROM tasks WHERE "
+                                     "thread_id=? AND ") +
+                             roleClause + ")",
+                         linkUpd)) {
+                BindInt64(linkUpd.stmt, 1, deadline);
+                BindText(linkUpd.stmt, 2, threadId);
+                sqlite3_step(linkUpd.stmt);
+            }
+            SqliteStmt nodeLinkUpd;
+            if (Prepare(std::string("UPDATE content_links SET expires_at=? WHERE archived=0 AND "
+                                     "owner_type='node' AND owner_id IN (SELECT id FROM nodes WHERE "
+                                     "thread_id=? AND ") +
+                             roleClause + ")",
+                         nodeLinkUpd)) {
+                BindInt64(nodeLinkUpd.stmt, 1, deadline);
+                BindText(nodeLinkUpd.stmt, 2, threadId);
+                sqlite3_step(nodeLinkUpd.stmt);
+            }
+        };
+        updateForRole("role='subagent'", now + policy.subagentPayloadMs);
+        updateForRole("role<>'subagent'", now + policy.mainPayloadMs);
     }
 
     std::string RelDataPath(const fs::path& path) const {
@@ -1707,7 +1767,9 @@ struct AgentIndex::Impl {
             SqliteStmt sel;
             if (Prepare("SELECT id, role FROM tasks WHERE archived_at IS NULL AND payload_state='full' "
                         "AND payload_expires_at IS NOT NULL AND payload_expires_at + ? <= ? "
-                        "AND status IN ('completed','failed','cancelled','paused')",
+                        "AND status IN ('completed','failed','cancelled','paused') "
+                        "AND NOT EXISTS (SELECT 1 FROM tasks active WHERE active.thread_id=tasks.thread_id "
+                        "AND active.status IN ('queued','starting','running','waiting_permission'))",
                         sel)) {
                 BindInt64(sel.stmt, 1, grace);
                 BindInt64(sel.stmt, 2, now);
@@ -1756,7 +1818,13 @@ struct AgentIndex::Impl {
         {
             SqliteStmt sel;
             if (Prepare("SELECT content_id, owner_type, owner_id FROM content_links "
-                        "WHERE archived=0 AND expires_at IS NOT NULL AND expires_at + ? <= ?",
+                        "WHERE archived=0 AND expires_at IS NOT NULL AND expires_at + ? <= ? "
+                        "AND NOT EXISTS (SELECT 1 FROM tasks active WHERE active.status IN "
+                        "('queued','starting','running','waiting_permission') AND ("
+                        "(content_links.owner_type='task' AND active.thread_id=(SELECT t.thread_id "
+                        "FROM tasks t WHERE t.id=content_links.owner_id)) OR "
+                        "(content_links.owner_type='node' AND active.thread_id=(SELECT n.thread_id "
+                        "FROM nodes n WHERE n.id=content_links.owner_id))))",
                         sel)) {
                 BindInt64(sel.stmt, 1, grace);
                 BindInt64(sel.stmt, 2, now);
@@ -2140,6 +2208,40 @@ struct AgentIndex::Impl {
                 BindInt64(st.stmt, 1, now);
                 sqlite3_step(st.stmt);
                 stats["eventsDeleted"] = sqlite3_changes(db);
+            }
+        }
+
+        // 7c. Empty transcript files left by terminal tasks that produced no
+        // output/thought. Only terminal tasks are touched, so a running task's
+        // open file is never removed before its first chunk.
+        {
+            SqliteStmt sel;
+            if (Prepare("SELECT id, output_ref, thought_ref FROM tasks WHERE "
+                        "status IN ('completed','failed','cancelled','paused') AND "
+                        "payload_state='full' AND (output_ref IS NULL OR thought_ref IS NULL)",
+                        sel)) {
+                while (sqlite3_step(sel.stmt) == SQLITE_ROW) {
+                    const std::string taskId = RowStr(sel.stmt, 0);
+                    if (taskId.empty()) continue;
+                    const std::string safe = SafeComponent(taskId, 60);
+                    const bool outputMissing = sqlite3_column_type(sel.stmt, 1) == SQLITE_NULL;
+                    const bool thoughtMissing = sqlite3_column_type(sel.stmt, 2) == SQLITE_NULL;
+                    auto prune = [&](const char* kind) {
+                        std::error_code ec;
+                        const fs::path file =
+                            DataPath("storage/transcripts/" + safe + "." + kind + ".log");
+                        if (fs::exists(file, ec) && fs::is_regular_file(file, ec) &&
+                            fs::file_size(file, ec) == 0) {
+                            fs::remove(file, ec);
+                            if (!ec) {
+                                stats["filesDeleted"] =
+                                    stats["filesDeleted"].get<long long>() + 1;
+                            }
+                        }
+                    };
+                    if (outputMissing) prune("output");
+                    if (thoughtMissing) prune("thought");
+                }
             }
         }
 

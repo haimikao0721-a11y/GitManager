@@ -119,6 +119,13 @@ inline bool IEquals(const std::string& a, const std::string& b) {
     return ToLower(a) == ToLower(b);
 }
 
+inline std::string NormalizeTaskRole(const std::string& value) {
+    const std::string role = ToLower(Trim(value));
+    if (role == "subagent" || role == "worker") return "subagent";
+    if (role == "main" || role == "brain") return "main";
+    return {};
+}
+
 inline bool StartsWith(const std::string& value, const std::string& prefix) {
     return value.size() >= prefix.size() && value.compare(0, prefix.size(), prefix) == 0;
 }
