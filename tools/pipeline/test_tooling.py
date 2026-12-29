@@ -67,15 +67,18 @@ def test_rpc_schema_contract() -> None:
         "agent.checkpoint.rollback",
         "agent.task.permission",
         "agent.hosts.list",
+        "app.state.get",
+        "app.state.set",
     }
     check(
-        len(methods) >= 158 and required_methods <= method_set,
+        len(methods) >= 160 and required_methods <= method_set,
         f"rpc_schema extracts generated RPC method contract ({len(methods)} methods)",
     )
     required = rpc_schema.collect_required()
     check(
         "repoPath" in required.get("agent.checkpoint.capture", [])
-        and "checkpointId" in required.get("agent.checkpoint.validate", []),
+        and "checkpointId" in required.get("agent.checkpoint.validate", [])
+        and "patch" in required.get("app.state.set", []),
         "rpc_schema collects required parameters for new RPC methods",
     )
     # Verify checked-in generated outputs are exactly in sync with the source.

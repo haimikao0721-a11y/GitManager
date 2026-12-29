@@ -25,7 +25,7 @@
   - TypeScript `RpcMethod`：`app/src/renderer/src/types/rpc-methods.generated.ts`
   - 参数文档：`docs/RPC_REFERENCE.generated.md`
 - 新增/删除 RPC 方法或必填参数后必须重新生成并提交生成文件，否则 `--check` 失败。
-- 当前契约：158 个 RPC 方法。
+- 当前契约：160 个 RPC 方法（含共享客户端状态 `app.state.get` / `app.state.set`）。
 
 ### 2. Python 工具链测试
 
@@ -46,14 +46,15 @@
   - RPC schema 参数校验；
   - `LooksDestructivePermission` 与 `ClassifyPermissionRisk`（`core/src/permission_policy.hpp`）：Write 文件内容不误判、危险命令、仓库外路径、网络/远程命令、凭据命令；
   - 资源档位默认值（`ApplyResourceProfileTier`）；
-  - 不可信数据边界包装（`core/src/agent_guardrails.hpp`）。
+  - 不可信数据边界包装（`core/src/agent_guardrails.hpp`）；
+  - 共享客户端状态校验（`core/src/client_state.hpp`）。
 - 新增纯 C++ 策略函数时优先放到独立头文件，便于直接加入该测试目标。
 
 ### 4. 核心自检与集成测试
 
 - `gitcore.exe --selftest`：核心基本自检。
 - `tools/pipeline/test_core.py`：启动真实 `gitcore.exe` HTTP 服务，使用临时仓库和 mock ACP，端到端验证 RPC、终端、Git、ACP 任务、Fusion 协调、MCP bridge、SQLite 索引/保留策略、跨主机控制、UTF-8 恢复等。
-- 当前检查数：350 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (350)`。
+- 当前检查数：355 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (355)`。
 - 常用回归点：
   - ACP 权限/自动批准/危险与护栏拦截：搜索 `test_core.py` 中的 `permission` / `guardrail`；
   - 任务自动续跑：`mock_acp.py` 的 `incomplete` 模式；
@@ -65,7 +66,7 @@
 
 - 配置：`app/vitest.config.ts`（`environment: 'node'`，别名 `@` 指向 `src/renderer/src`，匹配 `src/renderer/src/**/*.test.ts`）。
 - 运行：`pnpm --dir app test`（watch：`pnpm --dir app test:watch`）。
-- 当前共 19 个测试文件 / 108 个测试，覆盖：
+- 当前共 20 个测试文件 / 117 个测试，覆盖：
   - `lib/agentFusion.ts`：目标校验、`@alias` 预选与合并、worker 解析、不可信数据包装；
   - `lib/shortcuts.ts`：快捷键解析、归一化、冲突检测、本地覆盖读写；
   - `lib/terminalAgentDispatch.ts`：`@alias` 行匹配、命令解析、转义序列、本地输入路由；
@@ -82,7 +83,9 @@
   - `lib/race.ts`：diff 统计、排行榜、race prompt；
   - `lib/terminalAppearance.ts`、`lib/terminalSkins.ts`：外观归一化、主题解析、季节性皮肤；
   - `lib/terminalEvidence.ts`：证据包 Markdown 与查找；
-  - `lib/utils.ts`、`store/agentStorage.ts`：通用工具与本地存储迁移。
+  - `lib/utils.ts`、`store/agentStorage.ts`：通用工具与本地存储迁移；
+  - `lib/clientState.ts`：共享客户端状态的首次迁移、远端覆盖、过期键删除、批量回写与失败重试。
+- 共享客户端状态（`app.state.get` / `app.state.set`）把白名单内的 localStorage 键（终端标签/布局、打开的仓库、Fusion 路由、快捷键、语言、自主模式、diff 布局、宏、证物袋、race/review 历史等）镜像到核心 SQLite 的 `index_settings`（`client_state:` 前缀），每个键值上限 2 MB、最多 64 个键、总量上限 8 MB。
 - 测试辅助：`app/src/renderer/src/test/helpers.ts`（内存 `localStorage`、mock `window`、`makeTask` / `makeExtension`）。
 - 注意：测试运行在 Node 环境，没有浏览器 `window`；需要存储时用 `vi.stubGlobal('window', createMockWindow())`，并在 `afterEach` 调用 `vi.unstubAllGlobals()`。
 - 依赖 store 初始化顺序的测试（如 `agentStorage.test.ts`）需先 `import '@/store/app'`，与浏览器中的模块初始化顺序保持一致。
@@ -96,7 +99,7 @@
 ## 持续集成
 
 - `.github/workflows/tooling-verify.yml`：RPC schema 检查、Python 工具链测试、`pnpm install --frozen-lockfile`、前端 typecheck / lint / Vitest。
-- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、350 项核心集成测试、前端检查与 `dist/` 组装）。
+- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、355 项核心集成测试、前端检查与 `dist/` 组装）。
 
 ## 新增测试的建议
 

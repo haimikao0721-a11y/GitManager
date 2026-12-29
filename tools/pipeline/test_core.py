@@ -2036,6 +2036,98 @@ def main() -> int:
                 "agent.index.status exposes ready SQLite index and resource profile",
             )
 
+            # Shared client state: terminal layout and local preferences are
+            # mirrored to the core so every window/host sees the same values.
+            initial_client_state = core.rpc("app.state.get", {})
+            check(
+                initial_client_state.get("initialized") is False
+                and initial_client_state.get("state") == {},
+                "shared client state starts empty and uninitialized",
+            )
+            terminal_state_payload = json.dumps(
+                {
+                    "tabs": [
+                        {
+                            "id": "tab-1",
+                            "repoPath": str(repo),
+                            "title": "Terminal 1",
+                            "shell": "pwsh",
+                            "cwd": str(repo),
+                            "running": True,
+                            "createdAt": 1,
+                        }
+                    ],
+                    "activeByRepo": {str(repo): "tab-1"},
+                    "layouts": {str(repo): {"type": "leaf", "tabId": "tab-1"}},
+                }
+            )
+            saved_client_state = core.rpc(
+                "app.state.set",
+                {
+                    "patch": {
+                        "gitmanager.terminalState.v1": terminal_state_payload,
+                        "gitmanager.openRepos.v1": json.dumps(
+                            {"openRepoPaths": [str(repo)], "selectedRepoPath": str(repo)}
+                        ),
+                    }
+                },
+            )
+            check(
+                saved_client_state.get("initialized") is True
+                and saved_client_state["state"].get("gitmanager.terminalState.v1")
+                == terminal_state_payload,
+                "app.state.set persists shared terminal layout and preferences",
+            )
+            updated_client_state = core.rpc(
+                "app.state.set",
+                {
+                    "patch": {
+                        "gitmanager.language.v1": "en",
+                        "gitmanager.openRepos.v1": None,
+                    }
+                },
+            )
+            read_client_state = core.rpc("app.state.get", {})
+            check(
+                read_client_state.get("initialized") is True
+                and read_client_state["state"].get("gitmanager.language.v1") == "en"
+                and "gitmanager.openRepos.v1" not in read_client_state["state"]
+                and read_client_state["state"].get("gitmanager.terminalState.v1")
+                == terminal_state_payload
+                and updated_client_state["state"] == read_client_state["state"],
+                "app.state.set merges updates, deletes null keys and app.state.get returns them",
+            )
+            invalid_client_key_rejected = False
+            try:
+                core.rpc("app.state.set", {"patch": {"bad key": "x"}})
+            except Exception:
+                invalid_client_key_rejected = True
+            invalid_client_value_rejected = False
+            try:
+                core.rpc("app.state.set", {"patch": {"gitmanager.bad": 123}})
+            except Exception:
+                invalid_client_value_rejected = True
+            check(
+                invalid_client_key_rejected and invalid_client_value_rejected,
+                "app.state.set rejects invalid keys and non-string values",
+            )
+            import sqlite3 as client_state_sqlite
+
+            client_state_db = client_state_sqlite.connect(str(index_db), timeout=5)
+            client_state_rows = dict(
+                client_state_db.execute(
+                    "SELECT key, value FROM index_settings WHERE key LIKE 'client_state:%'"
+                ).fetchall()
+            )
+            client_state_db.close()
+            check(
+                client_state_rows.get("client_state:gitmanager.terminalState.v1")
+                == terminal_state_payload
+                and client_state_rows.get("client_state:gitmanager.language.v1") == "en"
+                and "client_state:gitmanager.openRepos.v1" not in client_state_rows,
+                "shared client state is stored durably in the SQLite index",
+            )
+
             # Fusion/worker reliability regressions: forward-looking end_turn
             # responses auto-continue in the same session, Write permissions
             # with code-like content auto-approve, real destructive commands

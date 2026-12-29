@@ -1,5 +1,9 @@
-import { useAppStore } from '@/store/app'
-import type { CommitFileChange, Language, StatusFile } from '@/types/api'
+import { useSyncExternalStore } from 'react'
+import type {
+  CommitFileChange,
+  Language,
+  StatusFile
+} from '@/types/api'
 import { zhCN } from './i18n/zh-CN'
 import { en } from './i18n/en'
 import type { MessageKey, Messages } from './i18n/types'
@@ -7,6 +11,8 @@ import type { MessageKey, Messages } from './i18n/types'
 export type { MessageKey, Messages } from './i18n/types'
 
 const LANGUAGE_STORAGE_KEY = 'gitmanager.language.v1'
+let activeLanguage: Language | null = null
+const languageListeners = new Set<() => void>()
 
 export function normalizeLanguage(value: unknown): Language {
   return value === 'en' ? 'en' : 'zh-CN'
@@ -26,6 +32,8 @@ export function getStoredLanguage(): Language {
 
 export function applyLanguage(language: Language): void {
   const normalized = normalizeLanguage(language)
+  const changed = activeLanguage !== normalized
+  activeLanguage = normalized
   try {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = normalized
@@ -36,6 +44,9 @@ export function applyLanguage(language: Language): void {
     }
   } catch {
     // Ignore DOM/storage errors in non-browser environments.
+  }
+  if (changed) {
+    for (const listener of languageListeners) listener()
   }
 }
 
@@ -60,17 +71,22 @@ export function translate(
 }
 
 export function getActiveLanguage(): Language {
-  const configured = useAppStore.getState().config?.settings.language
-  return configured ? normalizeLanguage(configured) : getStoredLanguage()
+  return activeLanguage ?? getStoredLanguage()
 }
 
 export function tStatic(key: MessageKey, params?: Record<string, string | number>): string {
   return translate(getActiveLanguage(), key, params)
 }
 
+export function subscribeLanguage(listener: () => void): () => void {
+  languageListeners.add(listener)
+  return () => {
+    languageListeners.delete(listener)
+  }
+}
+
 export function useI18n() {
-  const configured = useAppStore((state) => state.config?.settings.language)
-  const language: Language = configured ? normalizeLanguage(configured) : getStoredLanguage()
+  const language = useSyncExternalStore(subscribeLanguage, getActiveLanguage, getActiveLanguage)
   const t = (key: MessageKey, params?: Record<string, string | number>) =>
     translate(language, key, params)
   return { language, t }

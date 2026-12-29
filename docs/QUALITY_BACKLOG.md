@@ -5,8 +5,11 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 ## P0
 
 - [x] P0-01 Unified single-instance guard for native and web hosts.
-- [~] P0-02 Shared client state: agent task history now persists in the core;
-  terminal layout and some local preferences still live in per-host storage.
+- [x] P0-02 Shared client state: agent task history persists in the core, and
+  terminal tabs/layout plus local UI preferences are mirrored through
+  `app.state.get` / `app.state.set` into the shared SQLite index so every
+  window/host using the same data directory shares them (localStorage remains a
+  synchronous cache and first-run migration source).
 - [x] P0-03 ACP follow-up snapshot now reads under the task mutex; workers are
   counted and joined during shutdown.
 - [x] P0-04 ACP stream reads in 500 ms slices so cancel is responsive.

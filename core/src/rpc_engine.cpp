@@ -980,6 +980,22 @@ json Dispatch(const std::string& method, const json& params) {
             {"resources", ResourceProfileJson()},
         };
     }
+    if (method == "app.state.get") {
+        return AgentIndex::Instance().GetClientState();
+    }
+    if (method == "app.state.set") {
+        if (!params.contains("patch") || !params["patch"].is_object()) {
+            throw RpcError("invalid_params",
+                            UiText("缺少 patch 对象。", "Missing patch object."));
+        }
+        try {
+            return AgentIndex::Instance().SetClientState(params["patch"]);
+        } catch (const RpcError&) {
+            throw;
+        } catch (const std::exception& error) {
+            throw RpcError("invalid_params", error.what());
+        }
+    }
     if (method == "system.resources") {
         return json{
             {"profile", ResourceProfileJson()},

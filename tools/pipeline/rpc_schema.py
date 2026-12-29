@@ -114,6 +114,7 @@ MANUAL_REQUIRED = {
     "extensions.delete": ["id"],
     "repo.worktreeRemove": ["targetPath"],
     "repo.splitPatchToWorktree": ["patch", "branch"],
+    "app.state.set": ["patch"],
 }
 
 
