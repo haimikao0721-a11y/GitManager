@@ -2142,10 +2142,12 @@ json Dispatch(const std::string& method, const json& params) {
                 std::string threadId = S(params, "threadId");
                 std::string autonomy = S(params, "autonomy");
                 std::string taskRole = S(params, "taskRole");
+                std::string resumePrompt = S(params, "resumePrompt");
                 bool autoApprove = B(params, "autoApprove", false);
                 json task = AgentTaskManager::Instance().StartTask(
                     ext, repoPath, prompt, filePath, selectedText, parentId, threadId, displayPrompt,
-                    mcpServers, configValues, autoApprove, attachments, autonomy, taskRole);
+                    mcpServers, configValues, autoApprove, attachments, autonomy, taskRole,
+                    resumePrompt);
                 return json{{"task", task}};
             }
         }

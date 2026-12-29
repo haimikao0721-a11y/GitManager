@@ -123,7 +123,8 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                                  const std::string& threadId, const std::string& displayPrompt,
                                  const json& mcpServers, const json& configValuesOverride,
                                  bool autoApprove, const json& attachments,
-                                 const std::string& autonomy, const std::string& taskRole) {
+                                 const std::string& autonomy, const std::string& taskRole,
+                                 const std::string& resumePrompt) {
     if (!ext.enabled) {
         throw std::runtime_error(UiText("扩展 @" + ext.alias + " 尚未启用，请先在「扩展」页手动登录并启用。",
                                         "Extension @" + ext.alias + " is disabled. Enable and log in from the Extensions page first."));
@@ -154,6 +155,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->resumeSessionId = inheritedSessionId;
     task->autoApprove.store(autoApprove);
     task->role = NormalizeTaskRole(taskRole);
+    task->resumePrompt = Trim(resumePrompt);
     task->autonomy = NormalizeAutonomy(autonomy);
     task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
     task->extension = ext;
@@ -1140,13 +1142,18 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     });
 
     // 3. session/prompt
-    std::string fullPrompt = task->prompt;
+    // When an existing provider session was loaded successfully, its own
+    // history already contains the earlier turns; send only the raw follow-up
+    // (resumePrompt) instead of also injecting the synthesized bounded context.
+    const std::string basePrompt =
+        (resumed && !task->resumePrompt.empty()) ? task->resumePrompt : task->prompt;
+    std::string fullPrompt = basePrompt;
     if (!task->filePath.empty()) {
         fullPrompt = "Context file: " + task->filePath + "\n";
         if (!task->selectedText.empty()) {
             fullPrompt += "Selected snippet:\n```\n" + task->selectedText + "\n```\n";
         }
-        fullPrompt += "\nUser instruction:\n" + task->prompt;
+        fullPrompt += "\nUser instruction:\n" + basePrompt;
     }
     fullPrompt = BuildAutonomyPreamble(task->autonomy) + BuildGuardrailsPreamble() + fullPrompt;
 

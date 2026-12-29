@@ -252,6 +252,7 @@
 - `parentId`: `string`
 - `prompt`: `string`
 - `repoPath`: `string`
+- `resumePrompt`: `string`
 - `selectedText`: `string`
 - `taskRole`: `string`
 - `threadId`: `string`

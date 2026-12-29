@@ -84,6 +84,7 @@ inline constexpr RpcParamType kRpcParamTypes[] = {
     {"agent.task.start", "parentId", "string"},
     {"agent.task.start", "prompt", "string"},
     {"agent.task.start", "repoPath", "string"},
+    {"agent.task.start", "resumePrompt", "string"},
     {"agent.task.start", "selectedText", "string"},
     {"agent.task.start", "taskRole", "string"},
     {"agent.task.start", "threadId", "string"},
