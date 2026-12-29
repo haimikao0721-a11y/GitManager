@@ -484,6 +484,13 @@ void TestAgentCatalog() {
     gs::AgentExtension empty;
     CHECK(gs::CandidateCommandsForExtension(empty).empty());
 
+    CHECK(gs::NormalizeTaskRole("SubAgent") == "subagent");
+    CHECK(gs::NormalizeTaskRole("worker") == "subagent");
+    CHECK(gs::NormalizeTaskRole("main") == "main");
+    CHECK(gs::NormalizeTaskRole("brain") == "main");
+    CHECK(gs::NormalizeTaskRole("").empty());
+    CHECK(gs::NormalizeTaskRole("bogus").empty());
+
     CHECK(gs::VersionSuggestsOtherCatalogAgent(
         "cursor", "grok 2.0.13 (c886b8920efa, public 1.0.104) [unified]"));
     CHECK(!gs::VersionSuggestsOtherCatalogAgent("grok", "grok 2.0.13"));

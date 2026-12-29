@@ -2336,7 +2336,8 @@ export const useAppStore = create<AppState>()((set, get) => {
               prompt,
               repoPath,
               configValues: workerConfigValues?.[alias] ?? {},
-              threadId: runId
+              threadId: runId,
+              taskRole: 'subagent'
             })
             if (!workerTask) {
               failWorker('无法启动 worker 任务')

@@ -15,6 +15,7 @@ export type RetentionForm = {
   maxConcurrentAgents: string
   admissionMinFreeMb: string
   taskMemoryLimitMb: string
+  maxTranscriptMb: string
   profileOverride: string
 }
 

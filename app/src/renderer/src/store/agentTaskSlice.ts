@@ -68,6 +68,7 @@ export interface AgentTaskSlice {
     displayPrompt?: string
     parentId?: string
     threadId?: string
+    taskRole?: 'main' | 'subagent'
     autoApprove?: boolean
     autonomy?: AgentAutonomy
     silent?: boolean
@@ -153,6 +154,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
       displayPrompt,
       parentId,
       threadId,
+      taskRole,
       autoApprove,
       autonomy,
       silent
@@ -175,6 +177,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           displayPrompt: displayPrompt ?? '',
           parentId: parentId ?? '',
           threadId: threadId ?? '',
+          taskRole: taskRole ?? '',
           autoApprove: autoApprove ?? mode !== 'collaborate',
           autonomy: mode
         })
@@ -235,6 +238,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           displayPrompt: prompt,
           parentId: parent.id,
           threadId: parent.threadId || parent.id,
+          taskRole: 'subagent',
           autoApprove: parent.autoApprove ?? false,
           autonomy: parent.autonomy,
           silent: true

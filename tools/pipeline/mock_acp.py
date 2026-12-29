@@ -332,6 +332,13 @@ def main() -> int:
                     notify(chunk)
                 notify("FLOOD_END_MARKER\n")
                 reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "silent":
+                # Complete without any output or thought.
+                reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "hold":
+                time.sleep(2.2)
+                notify("Hold task completed.\n")
+                reply(request_id, {"stopReason": "end_turn"})
             elif auth_mode == "incomplete":
                 # Mimics agents that return end_turn right after announcing
                 # the next implementation step instead of completing it.

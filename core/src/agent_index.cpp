@@ -668,6 +668,18 @@ json AgentIndex::GetClientState() {
     return json{{"state", state}, {"initialized", initialized}};
 }
 
+bool AgentIndex::ShouldRestorePersistedTask(const std::string& taskId) {
+    auto& d = *impl_;
+    std::lock_guard<std::recursive_mutex> lock(d.mtx);
+    if (!d.ready) return true;
+    if (taskId.empty()) return false;
+    SqliteStmt st;
+    if (!d.Prepare("SELECT payload_state FROM tasks WHERE id=?", st)) return true;
+    BindText(st.stmt, 1, taskId);
+    if (sqlite3_step(st.stmt) != SQLITE_ROW) return false;
+    return RowStr(st.stmt, 0) == "full";
+}
+
 json AgentIndex::SetClientState(const json& patch) {
     auto& d = *impl_;
     std::lock_guard<std::recursive_mutex> lock(d.mtx);
@@ -778,6 +790,9 @@ json AgentIndex::SetRetention(const json& patch) {
     long long taskLimit = current.taskMemoryLimitMb;
     readPositive("taskMemoryLimitMb", 0, 262144, taskLimit);
     current.taskMemoryLimitMb = static_cast<int>(taskLimit);
+    long long transcriptLimit = current.maxTranscriptBytes;
+    readPositive("maxTranscriptBytes", 0, 1024LL * 1024LL * 1024LL, transcriptLimit);
+    current.maxTranscriptBytes = static_cast<int>(transcriptLimit);
     if (patch.contains("profileOverride")) {
         const std::string value = JStr(patch, "profileOverride");
         if (!value.empty() && value != "low" && value != "balanced" && value != "high") {
@@ -795,6 +810,7 @@ json AgentIndex::SetRetention(const json& patch) {
         d.SetSetting("maxConcurrentAgents", std::to_string(current.maxConcurrentAgents));
         d.SetSetting("admissionMinFreeMb", std::to_string(current.admissionMinFreeMb));
         d.SetSetting("taskMemoryLimitMb", std::to_string(current.taskMemoryLimitMb));
+        d.SetSetting("maxTranscriptBytes", std::to_string(current.maxTranscriptBytes));
         d.SetSetting("profileOverride", current.profileOverride);
         d.RecomputeResourceProfileLocked();
         const int cacheKb = GetResourceProfile().sqliteCacheKb;
@@ -830,7 +846,8 @@ void AgentIndex::SyncTaskSnapshot(const json& task, bool terminal) {
         const std::string parentId = JStr(task, "parentId");
         std::string threadId = JStr(task, "threadId");
         if (threadId.empty()) threadId = taskId;
-        const std::string role = parentId.empty() ? "main" : "subagent";
+        std::string role = NormalizeTaskRole(JStr(task, "role"));
+        if (role.empty()) role = parentId.empty() ? "main" : "subagent";
         const std::string alias = JStr(task, "alias");
         const std::string extensionId = JStr(task, "extensionId");
         const std::string repoPath = JStr(task, "repoPath");
@@ -1109,6 +1126,7 @@ void AgentIndex::SyncTaskSnapshot(const json& task, bool terminal) {
                 d.GrepIndexLocked("task", taskId, alias + " · " + repoPath,
                                   outputText, "text/plain");
             }
+            d.RefreshThreadPayloadExpiryLocked(threadId, now, policy);
             d.WriteGlobalStateLocked();
         }
     } catch (const std::exception& error) {

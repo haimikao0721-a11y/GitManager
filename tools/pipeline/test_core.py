@@ -1643,6 +1643,8 @@ def main() -> int:
                 ),
                 mock_extension("mock-incomplete", "mockincomplete", work / "mock-incomplete.log", "incomplete"),
                 mock_extension("mock-slow", "mockslow", work / "mock-slow.log", "slow"),
+                mock_extension("mock-hold", "mockhold", work / "mock-hold.log", "hold"),
+                mock_extension("mock-silent", "mocksilent", work / "mock-silent.log", "silent"),
                 mock_extension(
                     "mock-perm-outside",
                     "mockpermoutside",
@@ -1934,6 +1936,7 @@ def main() -> int:
             )["task"]
             check(started.get("autonomy") == "auto", "agent.task.start persists autonomy")
             check(started.get("autoApprove") is True, "agent.task.start enables auto-approve")
+            check(started.get("role") == "main", "agent.task.start defaults to the main role")
             finished = started
             for _ in range(120):
                 finished = core.rpc("agent.task.get", {"id": started["id"]})["task"]
@@ -2008,6 +2011,10 @@ def main() -> int:
                     break
                 time.sleep(0.1)
             check(followed.get("status") == "completed", "agent follow-up task completed")
+            check(
+                followed.get("role") == "subagent",
+                "agent follow-up task is recorded with the subagent role",
+            )
             resumed_entries = [
                 json.loads(line)
                 for line in mock_log.read_text(encoding="utf-8").splitlines()
@@ -3509,6 +3516,197 @@ def main() -> int:
             )
             core.rpc("agent.retention.set", {"profileOverride": "", "taskMemoryLimitMb": 0})
 
+            # Explicit task roles and thread-anchored payload expiry: Fusion workers
+            # are subagents (fresh session, no parentId session inheritance), stay
+            # readable while the Fusion run is active and expire after the run ends.
+            saved_policy_before_retention = core.rpc("agent.retention.get", {})["retention"]
+            core.rpc(
+                "agent.retention.set",
+                {"subagentPayloadMs": 600, "mainPayloadMs": 60000, "graceMs": 0},
+            )
+            try:
+                retention_thread = "coord_retention_test"
+                retention_brain = core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockhold",
+                        "prompt": "Retention brain task.",
+                        "repoPath": str(repo),
+                        "threadId": retention_thread,
+                        "autonomy": "collaborate",
+                        "autoApprove": False,
+                    },
+                )["task"]
+                retention_worker = core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mocksteps",
+                        "prompt": "Retention worker task.",
+                        "repoPath": str(repo),
+                        "threadId": retention_thread,
+                        "taskRole": "subagent",
+                        "autonomy": "collaborate",
+                        "autoApprove": False,
+                    },
+                )["task"]
+                check(
+                    retention_brain.get("role") == "main"
+                    and retention_worker.get("role") == "subagent",
+                    "agent.task.start stores explicit main/subagent roles",
+                )
+                for _ in range(100):
+                    worker_now = core.rpc(
+                        "agent.task.get", {"id": retention_worker["id"]}
+                    )["task"]
+                    if worker_now.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.05)
+                # The worker's 600ms payload TTL expires while the 2.2s brain task is
+                # still running; the explicit sweep must not clear the worker payload.
+                time.sleep(0.85)
+                core.rpc("agent.index.sweep", {})
+                retention_db = sqlite3.connect(str(index_db), timeout=5)
+                worker_during = retention_db.execute(
+                    "SELECT role, payload_state FROM tasks WHERE id=?",
+                    (retention_worker["id"],),
+                ).fetchone()
+                retention_db.close()
+                check(
+                    worker_during is not None
+                    and worker_during[0] == "subagent"
+                    and worker_during[1] == "full",
+                    "active Fusion thread protects worker payloads from expiry mid-run",
+                )
+                for _ in range(150):
+                    brain_now = core.rpc(
+                        "agent.task.get", {"id": retention_brain["id"]}
+                    )["task"]
+                    if brain_now.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.05)
+                retention_db = sqlite3.connect(str(index_db), timeout=5)
+                worker_after = retention_db.execute(
+                    "SELECT payload_state, payload_expires_at FROM tasks WHERE id=?",
+                    (retention_worker["id"],),
+                ).fetchone()
+                brain_after = retention_db.execute(
+                    "SELECT role, payload_state, finished_at FROM tasks WHERE id=?",
+                    (retention_brain["id"],),
+                ).fetchone()
+                retention_db.close()
+                check(
+                    worker_after is not None
+                    and worker_after[0] == "full"
+                    and brain_after is not None
+                    and brain_after[0] == "main"
+                    and brain_after[1] == "full"
+                    and worker_after[1] >= (brain_after[2] or 0) + 300,
+                    "Fusion worker payload expiry is re-anchored when the run ends",
+                )
+                time.sleep(0.85)
+                core.rpc("agent.index.sweep", {})
+                retention_db = sqlite3.connect(str(index_db), timeout=5)
+                worker_swept = retention_db.execute(
+                    "SELECT payload_state FROM tasks WHERE id=?",
+                    (retention_worker["id"],),
+                ).fetchone()
+                brain_swept = retention_db.execute(
+                    "SELECT payload_state FROM tasks WHERE id=?",
+                    (retention_brain["id"],),
+                ).fetchone()
+                retention_db.close()
+                check(
+                    worker_swept is not None
+                    and worker_swept[0] == "skeleton"
+                    and brain_swept is not None
+                    and brain_swept[0] == "full",
+                    "subagent payload is swept after the Fusion run ends while main payload remains",
+                )
+            finally:
+                core.rpc(
+                    "agent.retention.set",
+                    {
+                        "subagentPayloadMs": saved_policy_before_retention["subagentPayloadMs"],
+                        "mainPayloadMs": saved_policy_before_retention["mainPayloadMs"],
+                        "graceMs": saved_policy_before_retention["graceMs"],
+                    },
+                )
+
+            # Per-task transcript limit is enforced on disk (not just in memory).
+            core.rpc("agent.retention.set", {"maxTranscriptBytes": 1024})
+            try:
+                capped_task = core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockflood",
+                        "prompt": "Capped flood transcript test.",
+                        "repoPath": str(repo),
+                        "autonomy": "collaborate",
+                    },
+                )["task"]
+                capped_final = capped_task
+                for _ in range(200):
+                    capped_final = core.rpc(
+                        "agent.task.get", {"id": capped_task["id"]}
+                    )["task"]
+                    if capped_final.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.05)
+                capped_transcript = core.rpc(
+                    "agent.task.transcript",
+                    {"taskId": capped_task["id"], "kind": "output", "offset": 0, "limit": 4096},
+                )
+                check(
+                    capped_final.get("status") == "completed"
+                    and capped_final.get("outputTruncated") is True
+                    and capped_transcript.get("available") is True
+                    and capped_transcript.get("size", 0) <= 1024
+                    and "FLOOD_END_MARKER" in (capped_final.get("outputText") or "")
+                    and any(
+                        step.get("toolCallId") == "transcript-truncated"
+                        for step in capped_final.get("steps", [])
+                    ),
+                    "maxTranscriptBytes caps on-disk output while live tail and step marker remain",
+                )
+            finally:
+                core.rpc("agent.retention.set", {"maxTranscriptBytes": 0})
+
+            # Empty transcripts are pruned instead of leaving 0-byte files behind.
+            silent_task = core.rpc(
+                "agent.task.start",
+                {
+                    "alias": "mocksilent",
+                    "prompt": "Silent task with no output.",
+                    "repoPath": str(repo),
+                    "autonomy": "collaborate",
+                },
+            )["task"]
+            silent_final = silent_task
+            for _ in range(100):
+                silent_final = core.rpc(
+                    "agent.task.get", {"id": silent_task["id"]}
+                )["task"]
+                if silent_final.get("status") in {"completed", "failed", "cancelled"}:
+                    break
+                time.sleep(0.05)
+            silent_out_path = (
+                core.config.parent / "storage" / "transcripts" / f"{silent_task['id']}.output.log"
+            )
+            silent_thought_path = (
+                core.config.parent / "storage" / "transcripts" / f"{silent_task['id']}.thought.log"
+            )
+            silent_pruned = False
+            for _ in range(20):
+                core.rpc("agent.index.sweep", {})
+                if not silent_out_path.exists() and not silent_thought_path.exists():
+                    silent_pruned = True
+                    break
+                time.sleep(0.05)
+            check(
+                silent_final.get("status") == "completed" and silent_pruned,
+                "empty transcript files are removed after the task finishes",
+            )
+
             # MCP bridge policy: allowed worker list, per-worker config and
             # autonomy flow through the loopback bridge, and disallowed
             # workers are rejected server-side.
@@ -3611,9 +3809,10 @@ def main() -> int:
                     and (dispatched_task.get("configValues") or {}).get("effort") == "high"
                     and dispatched_task.get("autonomy") == "auto"
                     and dispatched_task.get("autoApprove") is True
+                    and dispatched_task.get("role") == "subagent"
                     and dispatched_task.get("threadId") == coordinator_run
                     and dispatched_task.get("repoPath") == str(repo),
-                    "MCP dispatch forwards worker config, autonomy, repo and run thread",
+                    "MCP dispatch forwards worker config, autonomy, role, repo and run thread",
                 )
                 mcp_final = dispatched_task
                 for _ in range(120):
@@ -4857,6 +5056,78 @@ def main() -> int:
                 )
             finally:
                 catalog_core.stop()
+
+            # Persisted task snapshots whose indexed payload already expired are
+            # pruned on restore instead of resurrecting stale output forever.
+            restore_work = work / "restore-prune"
+            restore_core = Core(
+                args.core, args.web, restore_work, instance=f"{work.name}-restore"
+            )
+            try:
+                restore_core.wait()
+                restore_cfg = restore_core.rpc("config.get")["config"]
+                restore_ext = mock_extension(
+                    "mock-restore",
+                    "mockrestore",
+                    restore_work / "mock-restore.log",
+                    "silent",
+                )
+                restore_ext["enabled"] = True
+                restore_ext["acpConfigured"] = True
+                restore_cfg["agentExtensions"].append(restore_ext)
+                restore_core.rpc("config.save", {"config": restore_cfg})
+                restore_task = restore_core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": "mockrestore",
+                        "prompt": "Restore pruning test",
+                        "repoPath": str(repo),
+                        "autonomy": "collaborate",
+                    },
+                )["task"]
+                for _ in range(100):
+                    restore_now = restore_core.rpc(
+                        "agent.task.get", {"id": restore_task["id"]}
+                    )["task"]
+                    if restore_now.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.05)
+                restore_core.stop()
+                restore_file = restore_work / "config" / "agent-tasks.json"
+                before_prune = (
+                    json.loads(restore_file.read_text(encoding="utf-8"))
+                    if restore_file.exists()
+                    else []
+                )
+                restore_db = sqlite3.connect(
+                    str(restore_work / "config" / "gitmanager.db"), timeout=5
+                )
+                restore_db.execute(
+                    "UPDATE tasks SET payload_state='skeleton', prompt_ref=NULL, output_ref=NULL, "
+                    "thought_ref=NULL WHERE id=?",
+                    (restore_task["id"],),
+                )
+                restore_db.commit()
+                restore_db.close()
+                restore_core2 = Core(
+                    args.core, args.web, restore_work, instance=f"{work.name}-restore2"
+                )
+                try:
+                    restore_core2.wait()
+                    after_prune = (
+                        json.loads(restore_file.read_text(encoding="utf-8"))
+                        if restore_file.exists()
+                        else []
+                    )
+                    check(
+                        any(item.get("id") == restore_task["id"] for item in before_prune)
+                        and all(item.get("id") != restore_task["id"] for item in after_prune),
+                        "restore prunes persisted agent-tasks entries whose indexed payload expired",
+                    )
+                finally:
+                    restore_core2.stop()
+            finally:
+                restore_core.stop()
 
             # UTF-8 boundary and legacy DB recovery: summaries truncated at a
             # multibyte boundary must stay valid JSON, and existing rows with

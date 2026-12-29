@@ -42,7 +42,8 @@ public:
                    const json& configValuesOverride = json::object(),
                    bool autoApprove = false,
                    const json& attachments = json::array(),
-                   const std::string& autonomy = "collaborate");
+                   const std::string& autonomy = "collaborate",
+                   const std::string& taskRole = {});
     json ListTasks() const;
     json GetTask(const std::string& id) const;
     bool RespondPermission(const std::string& taskId, const std::string& outcome,
