@@ -25,31 +25,98 @@ export interface FusionPlan {
   maxRounds: number
 }
 
-const ROUTE_STORAGE_KEY = 'gitmanager.agentRouter.v1'
+export interface FusionRouteConfig {
+  weeklyCostBudget: number
+  weeklyTaskBudget: number
+  routes: Record<FusionLevel, FusionRouteRule>
+}
 
-function loadRoutes(): Record<FusionLevel, FusionRouteRule> {
-  const empty: Record<FusionLevel, FusionRouteRule> = {
+export const FUSION_ROUTER_STORAGE_KEY = 'gitmanager.agentRouter.v1'
+
+function emptyFusionRoutes(): Record<FusionLevel, FusionRouteRule> {
+  return {
     light: { alias: '', model: '', custom: false },
     standard: { alias: '', model: '', custom: false },
     heavy: { alias: '', model: '', custom: false }
   }
-  try {
-    const raw = window.localStorage.getItem(ROUTE_STORAGE_KEY)
-    if (!raw) return empty
-    const parsed = JSON.parse(raw) as {
-      routes?: Partial<Record<FusionLevel, Partial<FusionRouteRule>>>
-    }
-    for (const level of ['light', 'standard', 'heavy'] as FusionLevel[]) {
-      empty[level] = {
-        alias: String(parsed.routes?.[level]?.alias ?? ''),
-        model: String(parsed.routes?.[level]?.model ?? ''),
-        custom: Boolean(parsed.routes?.[level]?.custom)
-      }
-    }
-  } catch {
-    // Fall back to defaults.
+}
+
+export function defaultFusionRouteConfig(): FusionRouteConfig {
+  return { weeklyCostBudget: 0, weeklyTaskBudget: 0, routes: emptyFusionRoutes() }
+}
+
+export function normalizeFusionRouteConfig(raw: unknown): FusionRouteConfig {
+  const config = defaultFusionRouteConfig()
+  if (!raw || typeof raw !== 'object') return config
+  const value = raw as {
+    weeklyCostBudget?: unknown
+    weeklyTaskBudget?: unknown
+    routes?: Partial<Record<FusionLevel, Partial<FusionRouteRule>>>
   }
-  return empty
+  config.weeklyCostBudget = Number(value.weeklyCostBudget) || 0
+  config.weeklyTaskBudget = Number(value.weeklyTaskBudget) || 0
+  for (const level of ['light', 'standard', 'heavy'] as FusionLevel[]) {
+    const rule = value.routes?.[level]
+    config.routes[level] = {
+      alias: String(rule?.alias ?? '').replace(/^@+/, '').trim(),
+      model: String(rule?.model ?? '').trim(),
+      custom: Boolean(rule?.custom)
+    }
+  }
+  return config
+}
+
+export function loadFusionRouteConfig(): FusionRouteConfig {
+  try {
+    const raw = window.localStorage.getItem(FUSION_ROUTER_STORAGE_KEY)
+    if (!raw) return defaultFusionRouteConfig()
+    return normalizeFusionRouteConfig(JSON.parse(raw))
+  } catch {
+    // Fall back to defaults when storage/localStorage is unavailable.
+    return defaultFusionRouteConfig()
+  }
+}
+
+export function saveFusionRouteConfig(config: FusionRouteConfig): FusionRouteConfig {
+  const normalized = normalizeFusionRouteConfig(config)
+  try {
+    window.localStorage.setItem(FUSION_ROUTER_STORAGE_KEY, JSON.stringify(normalized))
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+  return normalized
+}
+
+export function setFusionBrain(
+  level: FusionLevel,
+  alias: string,
+  model = ''
+): FusionRouteConfig {
+  const config = loadFusionRouteConfig()
+  const cleanAlias = alias.replace(/^@/, '').trim().toLowerCase()
+  const cleanModel = model.trim()
+  config.routes[level] = {
+    alias: cleanAlias,
+    model: cleanModel,
+    custom: Boolean(cleanModel)
+  }
+  return saveFusionRouteConfig(config)
+}
+
+/** Resolve the brain ACP for a Fusion level, falling back to the first enabled ACP. */
+export function resolveFusionBrainAlias(params: {
+  level: FusionLevel
+  extensions: AgentExtension[]
+}): string {
+  const enabled = params.extensions.filter((ext) => ext.enabled)
+  if (enabled.length === 0) return ''
+  const route = loadFusionRouteConfig().routes[params.level]
+  const wanted = route.alias.toLowerCase()
+  return (enabled.find((ext) => ext.alias.toLowerCase() === wanted) ?? enabled[0]).alias
+}
+
+function loadRoutes(): Record<FusionLevel, FusionRouteRule> {
+  return loadFusionRouteConfig().routes
 }
 
 const FUSION_MENTION_PATTERN = /@[a-z0-9_.-]+/gi

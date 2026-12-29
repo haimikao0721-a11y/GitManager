@@ -1240,7 +1240,7 @@ export const zhCN = {
   terminalFusionPromptHint:
     '直接输入下一个目标 · 拖入或粘贴媒体后回车即发送 · /fusion 切换档位 · /exit 返回 Shell',
   terminalFusionUsage:
-    '用法：/fusion [lite|standard|heavy] <目标>（可在目标里用 @别名 指定 worker；/fusion @别名 只预选 worker，不启动任务）',
+    '用法：/fusion [lite|standard|heavy] <目标>（@别名 指定 worker；只写 @别名 仅预选；/brain @别名 切换大脑）',
   terminalFusionPreparing: 'Fusion 准备中：读取模型配置…',
   terminalFusionModeMcp: '模式：MCP 原生工具桥（不可用时自动回退 JSON）',
   terminalFusionIntentWorkers: '已根据目标中的 @别名 限定 worker',
@@ -1270,7 +1270,7 @@ export const zhCN = {
   terminalConfigInvalid: '无效的{kind}：{value}',
   terminalAgentHelpTitle: '终端命令参考',
   terminalAgentHelpBody:
-    '@别名 <指令>                  新建一个带别名 Agent 任务\n直接输入内容                   在当前会话中继续追问\n/models [@别名] [序号|名称]    查看或切换模型\n/effort [@别名] [序号|档位]    查看或切换思考强度\n/fusion [lite|standard|heavy] <目标>   混合调度\n/fusion -model [@别名] [序号|名称]   查看或切换模型\n/session [序号|new|clear]      会话列表 / 切换 / 新建 / 清空\n/session <序号> @别名          把该会话上下文交给指定 ACP\n/compact [clear]              手动压缩当前会话上下文（自动压缩阈值 80%）\n/attach [路径]                 可选。拖入或 Ctrl+V 直接进入输入，回车即发送；留空则打开选择器\n/attachments                   查看待发送附件\n/detach                        清空待发送附件\n/macro [rec <名称>|stop|cancel|list|save|run|copy|del]  录制 / 保存 / 回放终端命令宏\n/evidence [list|add|copy|clear]  查看、附加或复制终端证物袋\n/review [@别名…] [--staged|--unstaged]  多个 ACP 并行评审当前 diff\n/redteam [@红队…] [vs @蓝队] [--staged|--unstaged]  红蓝对抗：红队写攻击测试，蓝队防守并给出修复\n/race [@别名…] <任务>  在独立 worktree 中让多个 ACP 并行实现同一任务并对比择优\n/think                        展开或折叠思考链\n/tools                        展开工具链\n/pause                        暂停当前任务（/resume 继续）\n/resume                       继续已暂停的任务\n/stop                         取消当前任务\n/rollback [轮数]              回退当前会话到之前的任务轮次（/rewind 同义）\n@别名 <指令>                  在任何 Agent 提示符下直接派发新任务给该 ACP\n/approve [序号]               确认权限请求\n/auto                         自动接管后续权限\n/deny                         拒绝权限请求\n/docs                         显示本命令参考\n/exit                         返回 Shell',
+    '@别名 <指令>                  新建一个带别名 Agent 任务\n直接输入内容                   在当前会话中继续追问\n/models [@别名] [序号|名称]    查看或切换模型\n/effort [@别名] [序号|档位]    查看或切换思考强度\n/fusion [lite|standard|heavy] <目标>   混合调度\n/fusion -model [@别名] [序号|名称]   查看或切换模型\n/brain [lite|standard|heavy] [@别名]   查看或切换 Fusion 大脑（/models、/effort 默认作用于大脑）\n/brain -list 或 /brain   显示当前大脑与可用 ACP\n/session [序号|new|clear]      会话列表 / 切换 / 新建 / 清空\n/session <序号> @别名          把该会话上下文交给指定 ACP\n/compact [clear]              手动压缩当前会话上下文（自动压缩阈值 80%）\n/attach [路径]                 可选。拖入或 Ctrl+V 直接进入输入，回车即发送；留空则打开选择器\n/attachments                   查看待发送附件\n/detach                        清空待发送附件\n/macro [rec <名称>|stop|cancel|list|save|run|copy|del]  录制 / 保存 / 回放终端命令宏\n/evidence [list|add|copy|clear]  查看、附加或复制终端证物袋\n/review [@别名…] [--staged|--unstaged]  多个 ACP 并行评审当前 diff\n/redteam [@红队…] [vs @蓝队] [--staged|--unstaged]  红蓝对抗：红队写攻击测试，蓝队防守并给出修复\n/race [@别名…] <任务>  在独立 worktree 中让多个 ACP 并行实现同一任务并对比择优\n/think                        展开或折叠思考链\n/tools                        展开工具链\n/pause                        暂停当前任务（/resume 继续）\n/resume                       继续已暂停的任务\n/stop                         取消当前任务\n/rollback [轮数]              回退当前会话到之前的任务轮次（/rewind 同义）\n@别名 <指令>                  在任何 Agent 提示符下直接派发新任务给该 ACP\n/approve [序号]               确认权限请求\n/auto                         自动接管后续权限\n/deny                         拒绝权限请求\n/docs                         显示本命令参考\n/exit                         返回 Shell',
   terminalAgentOutputStream: '输出',
   terminalAgentStatusRunning: '执行中',
   terminalAgentStatusWaiting: '等待确认',
@@ -1723,5 +1723,9 @@ export const zhCN = {
   fusionWorkerStatusQueued: '排队中',
   fusionWorkerOpenWindow: '在独立窗口打开',
   fusionWorkerOpenWindowFailed: '无法打开独立窗口',
-  terminalFusionWorkersHint: '状态栏「子代理」可实时查看每个子代理的输入与回答'
+  terminalFusionWorkersHint: '状态栏「子代理」可实时查看每个子代理的输入与回答',
+  terminalBrainTitle: 'Fusion 大脑 · {level}',
+  terminalBrainUsage:
+    '用法：/brain [lite|standard|heavy] @别名 切换大脑 ACP；Fusion 下 /models、/effort 默认作用于当前大脑',
+  terminalBrainSet: '已设置 Fusion {level} 大脑：@{alias}（下次运行生效）'
 } as const

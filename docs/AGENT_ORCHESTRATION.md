@@ -60,7 +60,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
    @codex 根据 {{previous}} 补测试
    @cursor 修掉失败用例
    ```
-6. **进阶编排 → 大脑 / 路由**：协调 ACP 或按任务轻重选模型；日常不必打开。
+6. **进阶编排 → 大脑 / 路由**：协调 ACP 或按任务轻重选模型；日常不必打开。也可以直接在终端用 `/brain` 查看或切换 Fusion 大脑（如 `/brain @codex`、`/brain heavy @cursor`），在 Fusion 提示符下 `/models`、`/effort` 默认作用于当前大脑。
 
 ## 内置 ACP 入口（默认）
 
@@ -78,6 +78,16 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 扩展页的「自动检测并配置」会按目录依次尝试候选命令（例如 Cursor 的 `agent` / `cursor-agent`），通过一次真实 ACP 握手后写入命令并启用；不会读取或转发桌面端凭据，也不会代替用户登录。桌面端 GUI 不是 ACP 入口，需要先安装对应 CLI/适配器并完成官方登录。
 
 在 Fusion 运行中，终端状态栏会显示「子代理」列表（主脑 + 各 worker），点击任一子代理即可打开实时详情，查看发给它的完整输入、流式回答、思考过程、工具步骤与权限请求；详情窗口不影响 Fusion 调度，并可通过「在独立窗口打开」在新窗口（`#task=<taskId>`）中继续实时查看。
+
+Fusion 大脑也可以在终端直接调整，无需进入 Agent 页面：
+
+- `/brain`：查看当前档位的大脑与可用 ACP
+- `/brain @codex`：把当前档位（未在 Fusion 中时为 `standard`）的大脑切换为 `@codex`
+- `/brain heavy @cursor`：指定档位切换
+- `/fusion -brain @alias`：同上
+- `/fusion -model ...`：调整大脑模型
+- Fusion 提示符下的 `/models`、`/effort` 未写 `@别名` 时默认调整当前大脑
+- 路由保存在 `gitmanager.agentRouter.v1`（会随共享客户端状态同步到核心），下次运行生效
 
 ## 会话上下文与压缩
 

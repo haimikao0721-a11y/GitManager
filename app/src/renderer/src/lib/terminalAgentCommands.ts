@@ -39,6 +39,7 @@ export interface TerminalAgentCommandContext {
   findPendingPermissionTask: () => AgentTask | null
   runFusion: (level: FusionLevel, goal: string) => Promise<void> | void
   handleFusionCommand: (argText: string) => void
+  handleBrainCommand: (argText: string) => void
   handleSessionCommand: (argText: string) => void
   handleCompactCommand: (argText: string) => void
   handleConfigCommand: (kind: 'model' | 'effort', argText: string) => Promise<void> | void
@@ -57,10 +58,11 @@ export interface TerminalAgentCommandContext {
 const PERMISSION_COMMAND = /^\/(?:approve|allow|yes|auto|takeover|deny|reject|no)(?:\s|$)/i
 
 const MANAGED_COMMAND =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|brain|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 const ALL_SLASH_NAMES = [
   'fusion',
+  'brain',
   'session',
   'sessions',
   'compact',
@@ -95,7 +97,7 @@ const ALL_SLASH_NAMES = [
 ]
 
 const SLASH_COMMAND_PATTERN =
-  /^\/(?:fusion|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
+  /^\/(?:fusion|brain|sessions?|compact|models|effort|effo|attach|attachments?|detach|macro|evidence|review|redteam|race|docs|help|pause|resume|continue|rollback|rewind|stop|cancel)(?:\s|$)/i
 
 export function isManagedSlashCommand(line: string): boolean {
   return SLASH_COMMAND_PATTERN.test(line) || PERMISSION_COMMAND.test(line)
@@ -302,6 +304,11 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
       ctx.handleFusionCommand(fusionMatch[1] ?? '')
       return
     }
+    const brainMatch = text.match(/^\/brain(?:\s+(.*))?$/i)
+    if (brainMatch) {
+      ctx.handleBrainCommand(brainMatch[1] ?? '')
+      return
+    }
     const sessionMatch = text.match(/^\/sessions?(?:\s+(.*))?$/i)
     if (sessionMatch) {
       ctx.handleSessionCommand(sessionMatch[1] ?? '')
@@ -424,6 +431,7 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     }
     const isClear = /^\/sessions?\s+(clear|reset)\b/i.test(line)
     const fusion = line.match(/^\/fusion(?:\s+(.*))?$/i)
+    const brain = line.match(/^\/brain(?:\s+(.*))?$/i)
     const session = line.match(/^\/sessions?(?:\s+(.*))?$/i)
     const compact = line.match(/^\/compact(?:\s+(.*))?$/i)
     const models = line.match(/^\/models(?:\s+(.*))?$/i)
@@ -437,6 +445,8 @@ export function createTerminalAgentCommands(ctx: TerminalAgentCommandContext) {
     let asyncHandled = false
     if (fusion) {
       ctx.handleFusionCommand(fusion[1] ?? '')
+    } else if (brain) {
+      ctx.handleBrainCommand(brain[1] ?? '')
     } else if (session) {
       ctx.handleSessionCommand(session[1] ?? '')
     } else if (compact) {

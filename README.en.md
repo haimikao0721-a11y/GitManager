@@ -40,7 +40,7 @@ See [Changelog (English)](CHANGELOG.en.md) or [更新记录 (中文)](CHANGELOG.
 
 - Unified Agent workbench: detect/install/sign in to ACP extensions, with a task board, model and thinking-level selection, usage/model statistics, history, and serial plan orchestration.
 - Dispatch ACP tasks directly with `@alias` at the terminal prompt, with streamed output, Markdown, tool steps, permission requests, reasoning, and follow-ups after a task ends.
-- `/session` manages repository-scoped sessions with switching, cross-ACP handoff, creation, and clearing; `/fusion [lite|standard|heavy]` coordinates the brain and workers automatically.
+- `/session` manages repository-scoped sessions with switching, cross-ACP handoff, creation, and clearing; `/fusion [lite|standard|heavy]` coordinates the brain and workers automatically; `/brain [level] @alias` switches the Fusion brain from the terminal, and `/models` / `/effort` target the current brain in Fusion.
 - The workspace `Ctrl+J` command float can dispatch a task with the selected commit.
 
 ### Diff and Conflicts
