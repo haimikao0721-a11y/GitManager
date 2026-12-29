@@ -142,6 +142,8 @@ export interface AgentExtensionDetectStatus {
   resolvedPath: string
   version: string
   error: string
+  matchedCommand?: string
+  desktopHint?: string
 }
 
 export interface AgentConfigOptionValue {

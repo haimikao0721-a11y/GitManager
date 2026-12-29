@@ -1060,6 +1060,11 @@ export const zhCN = {
     '按需检测、终端安装并由用户独立登录各 AI 工具，确认后通过标准 ACP 协议在后台调度并弹窗通知。',
   extComplianceBanner:
     '防封号与权限声明：所有扩展默认关闭且不读取任何客户端凭据；安装与登录均在内置终端透明执行，是否启用及监听完全由你控制。',
+  extAutoConfigureBtn: '自动检测并配置',
+  extAutoConfigureHint: '检测已安装的 ACP CLI，ACP 握手验证通过后自动写入命令并启用',
+  extAutoConfigureDone: '已自动配置并启用 {count} 个 ACP',
+  extAutoConfigureNone: '未发现可自动配置的 ACP（请先安装 CLI/适配器并完成登录）',
+  extMatchedCommandLabel: '检测到命令',
   extDetectAllBtn: '一键检测',
   extDetectingBtn: '检测中…',
   extAddCustomBtn: '添加自定义 ACP',

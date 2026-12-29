@@ -1958,6 +1958,67 @@ json Dispatch(const std::string& method, const json& params) {
         }
         return json{{"statuses", DetectAgentExtensions(snapshot)}};
     }
+    if (method == "extensions.autoConfigure") {
+        const std::string targetId = Trim(S(params, "id"));
+        const bool enable = B(params, "enable", true);
+        const std::string cwd = S(params, "cwd", g_dataDir);
+        const Config snapshot = SnapshotConfig();
+        std::vector<AgentExtension> targets;
+        for (const auto& ext : snapshot.agentExtensions) {
+            if (!targetId.empty() && ext.id != targetId && ext.alias != targetId) continue;
+            targets.push_back(ext);
+        }
+        if (!targetId.empty() && targets.empty()) {
+            throw RpcError("extension_not_found",
+                           UiText("未找到扩展：" + targetId, "Extension not found: " + targetId));
+        }
+        struct AutoUpdate {
+            std::string id;
+            std::string command;
+            bool enabled;
+        };
+        std::vector<AutoUpdate> updates;
+        json configured = json::array();
+        for (const auto& ext : targets) {
+            json result = AutoConfigureAgentExtension(ext, cwd);
+            if (!result.value("ok", false)) continue;
+            const std::string chosen = result.value("command", ext.command);
+            const bool nextEnabled = enable ? true : ext.enabled;
+            json probe = result.value("probe", json::object());
+            if (chosen != ext.command || !ext.acpConfigured || nextEnabled != ext.enabled) {
+                updates.push_back({ext.id, chosen, nextEnabled});
+            }
+            configured.push_back(json{
+                {"id", ext.id},
+                {"alias", ext.alias},
+                {"command", chosen},
+                {"resolvedPath", result.value("resolvedPath", "")},
+                {"enabled", nextEnabled},
+                {"acpConfigured", true},
+                {"agentInfo", probe.value("agentInfo", json::object())},
+                {"probe", probe},
+            });
+        }
+        if (!updates.empty()) {
+            std::lock_guard<std::mutex> lock(g_configMutex);
+            for (const auto& update : updates) {
+                for (auto& existing : g_config.agentExtensions) {
+                    if (existing.id != update.id) continue;
+                    existing.command = update.command;
+                    existing.acpConfigured = true;
+                    existing.enabled = update.enabled;
+                    existing.Normalize();
+                    break;
+                }
+            }
+            SaveConfigLockedOrThrow();
+        }
+        return json{
+            {"ok", true},
+            {"configured", configured},
+            {"config", SnapshotConfig().ToJson()},
+        };
+    }
     if (method == "extensions.save") {
         if (!params.contains("extension") || !params["extension"].is_object()) {
             throw std::runtime_error(UiText("缺少 extension 参数。", "Missing extension parameter."));

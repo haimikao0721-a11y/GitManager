@@ -107,9 +107,11 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
   const extensionModelsError = useAppStore((state) => state.extensionModelsError)
   const loadingModels = useAppStore((state) => state.loadingModels)
   const detectingExtensions = useAppStore((state) => state.detectingExtensions)
+  const autoConfiguringExtensions = useAppStore((state) => state.autoConfiguringExtensions)
   const probingExtensionId = useAppStore((state) => state.probingExtensionId)
   const authenticatingExtensionId = useAppStore((state) => state.authenticatingExtensionId)
   const detectExtensions = useAppStore((state) => state.detectExtensions)
+  const autoConfigureExtensions = useAppStore((state) => state.autoConfigureExtensions)
   const saveExtension = useAppStore((state) => state.saveExtension)
   const deleteExtension = useAppStore((state) => state.deleteExtension)
   const probeExtensionAcp = useAppStore((state) => state.probeExtensionAcp)
@@ -225,6 +227,17 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
             </Button>
           ) : null}
           <Button
+            variant="primary"
+            size="sm"
+            loading={autoConfiguringExtensions}
+            disabled={detectingExtensions || autoConfiguringExtensions}
+            onClick={() => void autoConfigureExtensions()}
+            title={t('extAutoConfigureHint')}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {t('extAutoConfigureBtn')}
+          </Button>
+          <Button
             variant="secondary"
             size="sm"
             loading={detectingExtensions}
@@ -320,6 +333,11 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                         {ext.description}
                       </p>
                     ) : null}
+                    {st?.desktopHint && !installed ? (
+                      <p className="mt-1 text-[11px] leading-5 text-[var(--warning)]">
+                        {st.desktopHint}
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -405,6 +423,19 @@ export function ExtensionsPage({ embedded = false }: { embedded?: boolean }) {
                       {acpCmdDisplay}
                     </span>
                   </div>
+                  {st?.matchedCommand && st.matchedCommand !== ext.command ? (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-[var(--faint)]">
+                        {t('extMatchedCommandLabel')}
+                      </span>
+                      <span
+                        className="code-font truncate text-[var(--success)]"
+                        title={st.matchedCommand}
+                      >
+                        {st.matchedCommand}
+                      </span>
+                    </div>
+                  ) : null}
                   {st?.resolvedPath ? (
                     <div className="flex items-center justify-between gap-2">
                       <span className="shrink-0 text-[var(--faint)]">Path</span>

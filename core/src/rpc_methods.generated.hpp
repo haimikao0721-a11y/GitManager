@@ -85,6 +85,7 @@ inline constexpr const char* kRpcMethodNames[] = {
     "env.setupGit",
     "env.status",
     "extensions.authenticate",
+    "extensions.autoConfigure",
     "extensions.delete",
     "extensions.detect",
     "extensions.list",

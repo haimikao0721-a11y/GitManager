@@ -1,49 +1,81 @@
 #include "acp_internal.hpp"
+#include "agent_catalog.hpp"
 
 namespace gs {
 
 json DetectAgentExtension(const AgentExtension& ext) {
-    ResolvedExe resolved = ResolveCommandTarget(ext.command);
-    if (resolved.path.empty()) {
-        return json{
-            {"id", ext.id},
-            {"alias", ext.alias},
-            {"installed", false},
-            {"brokenShim", false},
-            {"resolvedPath", ""},
-            {"version", ""},
-            {"error", ""},
-        };
+    const std::vector<std::string> candidates = CandidateCommandsForExtension(ext);
+    const std::string desktopHint = DesktopHintForExtension(ext.id);
+
+    std::string firstResolvedPath;
+    std::string firstError;
+    bool sawBrokenVersion = false;
+    bool sawCandidate = false;
+
+    for (const auto& candidate : candidates) {
+        ResolvedExe resolved = ResolveCommandTarget(candidate);
+        if (resolved.path.empty()) continue;
+        sawCandidate = true;
+
+        std::vector<std::wstring> vArgs;
+        for (const auto& tok : SplitWhitespace(ext.versionArgs)) {
+            vArgs.push_back(Utf8ToWide(tok));
+        }
+        if (vArgs.empty()) vArgs.push_back(L"--version");
+
+        ProcessResult ver;
+        if (resolved.kind == L"cmd") {
+            std::wstring inner = BuildCommandLine(resolved.path, vArgs);
+            ver = RunProcess(L"cmd.exe", {L"/d", L"/s", L"/c", inner}, L"", 5000);
+        } else if (resolved.kind == L"ps1") {
+            std::vector<std::wstring> psArgs{L"-NoProfile", L"-ExecutionPolicy", L"Bypass",
+                                              L"-File", resolved.path};
+            psArgs.insert(psArgs.end(), vArgs.begin(), vArgs.end());
+            ver = RunProcess(L"powershell.exe", psArgs, L"", 5000);
+        } else {
+            ver = RunProcess(resolved.path, vArgs, L"", 5000);
+        }
+
+        const bool ok = ver.launched && ver.exitCode == 0;
+        const std::string firstLine = FirstNonEmptyLine(ver.output);
+        if (ok) {
+            if (VersionSuggestsOtherCatalogAgent(ext.id, firstLine)) {
+                if (firstResolvedPath.empty()) {
+                    firstResolvedPath = WideToUtf8(resolved.path);
+                    firstError = UiText("检测到的命令看起来属于其他 Agent：" + firstLine,
+                                         "Detected command looks like another agent: " + firstLine);
+                }
+                continue;
+            }
+            return json{
+                {"id", ext.id},
+                {"alias", ext.alias},
+                {"installed", true},
+                {"brokenShim", false},
+                {"resolvedPath", WideToUtf8(resolved.path)},
+                {"version", firstLine},
+                {"error", ""},
+                {"matchedCommand", candidate},
+                {"desktopHint", desktopHint},
+            };
+        }
+        sawBrokenVersion = true;
+        if (firstResolvedPath.empty()) {
+            firstResolvedPath = WideToUtf8(resolved.path);
+            firstError = firstLine;
+        }
     }
 
-    std::vector<std::wstring> vArgs;
-    for (const auto& tok : SplitWhitespace(ext.versionArgs)) {
-        vArgs.push_back(Utf8ToWide(tok));
-    }
-    if (vArgs.empty()) vArgs.push_back(L"--version");
-
-    ProcessResult ver;
-    if (resolved.kind == L"cmd") {
-        std::wstring inner = BuildCommandLine(resolved.path, vArgs);
-        ver = RunProcess(L"cmd.exe", {L"/d", L"/s", L"/c", inner}, L"", 5000);
-    } else if (resolved.kind == L"ps1") {
-        std::vector<std::wstring> psArgs{L"-NoProfile", L"-ExecutionPolicy", L"Bypass", L"-File", resolved.path};
-        psArgs.insert(psArgs.end(), vArgs.begin(), vArgs.end());
-        ver = RunProcess(L"powershell.exe", psArgs, L"", 5000);
-    } else {
-        ver = RunProcess(resolved.path, vArgs, L"", 5000);
-    }
-
-    bool ok = ver.launched && ver.exitCode == 0;
-    std::string firstLine = FirstNonEmptyLine(ver.output);
     return json{
         {"id", ext.id},
         {"alias", ext.alias},
-        {"installed", ok},
-        {"brokenShim", !ok},
-        {"resolvedPath", WideToUtf8(resolved.path)},
-        {"version", ok ? firstLine : ""},
-        {"error", ok ? "" : firstLine},
+        {"installed", false},
+        {"brokenShim", sawBrokenVersion},
+        {"resolvedPath", firstResolvedPath},
+        {"version", ""},
+        {"error", sawCandidate ? firstError : ""},
+        {"matchedCommand", ""},
+        {"desktopHint", desktopHint},
     };
 }
 
@@ -63,7 +95,7 @@ json DetectAgentExtensions(const Config& config) {
 }
 
 json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadModels,
-                   const std::string& requestedAuthMethod, bool authOnly) {
+                   const std::string& requestedAuthMethod, bool authOnly, int timeoutSec) {
     ResolvedExe resolved = ResolveCommandTarget(ext.command);
     if (resolved.path.empty()) {
         return json{
@@ -97,7 +129,8 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
         return json{{"ok", false}, {"error", UiText("向 ACP 进程写入握手消息失败。", "Failed to write ACP initialize request.")}};
     }
 
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+    const int effectiveTimeoutSec = std::max(1, timeoutSec);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(effectiveTimeoutSec);
     std::vector<std::string> nonJsonLogs;
     while (std::chrono::steady_clock::now() < deadline) {
         std::string line;
@@ -180,7 +213,7 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                                                   "Failed to send ACP authenticate.");
                         return out;
                     }
-                    const int authTimeout = authOnly ? 180 : 45;
+                    const int authTimeout = authOnly ? 180 : effectiveTimeoutSec;
                     auto authDeadline =
                         std::chrono::steady_clock::now() + std::chrono::seconds(authTimeout);
                     bool authDone = false;
@@ -268,7 +301,8 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
                         if (!replaced) target.push_back(option);
                     }
                 };
-                auto sessDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+                auto sessDeadline =
+                    std::chrono::steady_clock::now() + std::chrono::seconds(effectiveTimeoutSec);
                 std::vector<std::string> sessLogs;
                 json liveConfigOptions = json::array();
                 bool gotSession = false;
@@ -418,10 +452,52 @@ json ProbeAgentAcp(const AgentExtension& ext, const std::string& cwd, bool loadM
     }
 
     std::string detail = nonJsonLogs.empty()
-                             ? UiText("ACP 握手超时（45 秒内未收到 initialize 响应）。",
-                                      "ACP handshake timed out waiting for initialize response.")
+                             ? UiText("ACP 握手超时（" + std::to_string(effectiveTimeoutSec) +
+                                          " 秒内未收到 initialize 响应）。",
+                                      "ACP handshake timed out waiting for initialize response (" +
+                                          std::to_string(effectiveTimeoutSec) + "s).")
                              : Join(nonJsonLogs, "\n");
     return json{{"ok", false}, {"resolvedPath", WideToUtf8(resolved.path)}, {"error", detail}};
+}
+
+json AutoConfigureAgentExtension(const AgentExtension& ext, const std::string& cwd) {
+    json attempts = json::array();
+    const std::vector<std::string> candidates = CandidateCommandsForExtension(ext);
+    for (const auto& candidate : candidates) {
+        ResolvedExe resolved = ResolveCommandTarget(candidate);
+        if (resolved.path.empty()) continue;
+        AgentExtension probeExt = ext;
+        probeExt.command = candidate;
+        json result = ProbeAgentAcp(probeExt, cwd, false, "", false, 12);
+        const bool ok = result.value("ok", false);
+        const bool authenticated = result.value("authenticated", false);
+        const std::string authError = result.value("authError", "");
+        const std::string error = result.value("error", "");
+        attempts.push_back(json{
+            {"command", candidate},
+            {"resolvedPath", WideToUtf8(resolved.path)},
+            {"ok", ok},
+            {"authenticated", authenticated},
+            {"authError", authError},
+            {"error", error},
+            {"agentInfo", result.value("agentInfo", json::object())},
+        });
+        if (ok && authenticated) {
+            return json{
+                {"ok", true},
+                {"command", candidate},
+                {"resolvedPath", WideToUtf8(resolved.path)},
+                {"probe", result},
+                {"attempts", attempts},
+            };
+        }
+    }
+    return json{
+        {"ok", false},
+        {"command", ""},
+        {"resolvedPath", ""},
+        {"attempts", attempts},
+    };
 }
 
 }  // namespace gs

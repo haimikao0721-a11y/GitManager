@@ -1,4 +1,5 @@
 #include "common.hpp"
+#include "agent_catalog.hpp"
 #include "agent_guardrails.hpp"
 #include "agent_index.hpp"
 #include "client_state.hpp"
@@ -457,6 +458,42 @@ void TestClientStateValidation() {
     CHECK(error == "client state too large");
 }
 
+void TestAgentCatalog() {
+    CHECK(gs::FindAgentCatalogEntry("kimi") != nullptr);
+    CHECK(gs::FindAgentCatalogEntry("minimax") != nullptr);
+    CHECK(gs::FindAgentCatalogEntry("claude-code") != nullptr);
+    CHECK(gs::FindAgentCatalogEntry("codex") != nullptr);
+    CHECK(gs::FindAgentCatalogEntry("unknown") == nullptr);
+
+    gs::AgentExtension cursor;
+    cursor.id = "cursor";
+    cursor.command = "agent";
+    const auto cursorCandidates = gs::CandidateCommandsForExtension(cursor);
+    CHECK(cursorCandidates.size() == 2);
+    CHECK(cursorCandidates[0] == "agent");
+    CHECK(cursorCandidates[1] == "cursor-agent");
+
+    gs::AgentExtension custom;
+    custom.id = "custom-agent";
+    custom.command = "my-agent";
+    const auto customCandidates = gs::CandidateCommandsForExtension(custom);
+    CHECK(customCandidates.size() == 1);
+    CHECK(customCandidates[0] == "my-agent");
+
+    gs::AgentExtension empty;
+    CHECK(gs::CandidateCommandsForExtension(empty).empty());
+
+    CHECK(gs::VersionSuggestsOtherCatalogAgent(
+        "cursor", "grok 2.0.13 (c886b8920efa, public 1.0.104) [unified]"));
+    CHECK(!gs::VersionSuggestsOtherCatalogAgent("grok", "grok 2.0.13"));
+    CHECK(!gs::VersionSuggestsOtherCatalogAgent("cursor", "1.19.6"));
+    CHECK(!gs::VersionSuggestsOtherCatalogAgent("cursor", ""));
+
+    CHECK(gs::DesktopHintForExtension("cursor").find("Cursor") != std::string::npos);
+    CHECK(gs::DesktopHintForExtension("kimi").find("Kimi") != std::string::npos);
+    CHECK(gs::DesktopHintForExtension("opencode").empty());
+}
+
 }  // namespace
 
 int main() {
@@ -475,6 +512,7 @@ int main() {
     TestPermissionRiskGuardrails();
     TestUntrustedPromptBoundary();
     TestClientStateValidation();
+    TestAgentCatalog();
 
     if (g_failures != 0) {
         std::cerr << "FAILED " << g_failures << " of " << g_checks << " checks\n";

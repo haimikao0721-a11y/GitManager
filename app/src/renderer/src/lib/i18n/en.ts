@@ -1087,6 +1087,13 @@ export const en: Messages = {
     'Detect tools on demand, install cleanly via terminal, log in independently, and run background ACP tasks with completion notifications.',
   extComplianceBanner:
     'Anti-ban & Safety: All extensions are disabled by default with zero credential scraping. Installs and logins run transparently in your terminal under your explicit control.',
+  extAutoConfigureBtn: 'Auto-detect & configure',
+  extAutoConfigureHint:
+    'Detect installed ACP CLIs, verify the ACP handshake, then apply the command and enable them',
+  extAutoConfigureDone: 'Auto-configured and enabled {count} ACP(s)',
+  extAutoConfigureNone:
+    'No ACP could be auto-configured (install the CLI/adapter and sign in first)',
+  extMatchedCommandLabel: 'Detected command',
   extDetectAllBtn: 'Detect All',
   extDetectingBtn: 'Detecting…',
   extAddCustomBtn: 'Add Custom ACP',

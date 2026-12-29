@@ -4756,6 +4756,108 @@ def main() -> int:
                 "agent.task.history supports offset pagination, text search, repo/status filters",
             )
 
+            # ACP catalog & auto-detection: new builtins carry official ACP
+            # commands and autoConfigure verifies the ACP handshake before
+            # writing the command and enabling the extension.
+            catalog_work = work / "acp-catalog"
+            fake_bin = catalog_work / "bin"
+            fake_bin.mkdir(parents=True, exist_ok=True)
+            auto_log = catalog_work / "mock-auto.log"
+            (fake_bin / "mcode.cmd").write_text(
+                "@echo off\r\n"
+                'if "%~1"=="--version" (\r\n'
+                "  echo mcode 0.0.0-test\r\n"
+                "  exit /b 0\r\n"
+                ")\r\n"
+                f'"{sys.executable}" "{mock_script}" "{auto_log}" steps\r\n',
+                encoding="utf-8",
+            )
+            catalog_core = Core(
+                args.core,
+                args.web,
+                catalog_work,
+                instance=f"{work.name}-catalog",
+                extra_env={
+                    "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", "")
+                },
+            )
+            try:
+                catalog_core.wait()
+                catalog_cfg = catalog_core.rpc("config.get")["config"]
+                catalog_exts = {
+                    ext["id"]: ext for ext in catalog_cfg.get("agentExtensions", [])
+                }
+                check(
+                    {"kimi", "minimax", "codex", "claude-code", "cursor"}
+                    <= set(catalog_exts)
+                    and catalog_exts["kimi"].get("command") == "kimi"
+                    and catalog_exts["kimi"].get("acpArgs") == ["acp"]
+                    and catalog_exts["kimi"].get("loginCommand") == "kimi login"
+                    and "code.kimi.com" in catalog_exts["kimi"].get("installCommand", "")
+                    and catalog_exts["minimax"].get("command") == "mcode"
+                    and catalog_exts["minimax"].get("acpArgs") == ["acp"]
+                    and catalog_exts["minimax"].get("loginCommand") == "mcode login"
+                    and "minimax.chat"
+                    in catalog_exts["minimax"].get("installCommand", "")
+                    and "@agentclientprotocol/claude-agent-acp"
+                    in catalog_exts["claude-code"].get("installCommand", "")
+                    and "@agentclientprotocol/codex-acp"
+                    in catalog_exts["codex"].get("installCommand", ""),
+                    "builtin ACP catalog includes Kimi, MiniMax and current Codex/Claude adapters",
+                )
+                kimi_status = catalog_core.rpc(
+                    "extensions.detect", {"id": "kimi"}
+                )["statuses"][0]
+                check(
+                    kimi_status.get("id") == "kimi"
+                    and "matchedCommand" in kimi_status
+                    and "desktopHint" in kimi_status
+                    and (
+                        "Kimi" in kimi_status.get("desktopHint", "")
+                        or kimi_status.get("installed") is True
+                    ),
+                    "extensions.detect exposes matched command and desktop hint metadata",
+                )
+                minimax_status = catalog_core.rpc(
+                    "extensions.detect", {"id": "minimax"}
+                )["statuses"][0]
+                check(
+                    minimax_status.get("installed") is True
+                    and minimax_status.get("matchedCommand") == "mcode",
+                    "extensions.detect resolves catalog candidate commands",
+                )
+                auto_res = catalog_core.rpc(
+                    "extensions.autoConfigure",
+                    {"id": "minimax", "enable": True},
+                )
+                auto_cfg = {
+                    ext["id"]: ext
+                    for ext in auto_res.get("config", {})
+                    .get("agentExtensions", [])
+                }
+                check(
+                    auto_res.get("ok") is True
+                    and any(
+                        item.get("id") == "minimax"
+                        and item.get("command") == "mcode"
+                        for item in auto_res.get("configured", [])
+                    )
+                    and auto_cfg.get("minimax", {}).get("enabled") is True
+                    and auto_cfg.get("minimax", {}).get("acpConfigured") is True,
+                    "extensions.autoConfigure verifies ACP handshake and enables the adapter",
+                )
+                unknown_rejected = False
+                try:
+                    catalog_core.rpc("extensions.autoConfigure", {"id": "no-such-ext"})
+                except Exception:
+                    unknown_rejected = True
+                check(
+                    unknown_rejected,
+                    "extensions.autoConfigure rejects unknown extension ids",
+                )
+            finally:
+                catalog_core.stop()
+
             # UTF-8 boundary and legacy DB recovery: summaries truncated at a
             # multibyte boundary must stay valid JSON, and existing rows with
             # corrupted UTF-8 bytes must not crash startup/global-state writes.

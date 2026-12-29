@@ -261,6 +261,7 @@ export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, Ra
   extensionModelsUpdatedAt: Record<string, number>
   extensionModelsError: Record<string, string>
   detectingExtensions: boolean
+  autoConfiguringExtensions: boolean
   probingExtensionId: string
   authenticatingExtensionId: string
   loadingModels: Record<string, boolean>
@@ -277,6 +278,7 @@ export interface AppState extends TerminalSlice, AgentTaskSlice, ReviewSlice, Ra
   loadEnvStatus: (refresh?: boolean) => Promise<EnvStatus | null>
 
   detectExtensions: (id?: string) => Promise<void>
+  autoConfigureExtensions: () => Promise<void>
   saveExtension: (ext: AgentExtension, silent?: boolean) => Promise<boolean>
   deleteExtension: (id: string) => Promise<void>
   probeExtensionAcp: (id: string, enableOnSuccess?: boolean) => Promise<AgentAcpProbeResult | null>
@@ -570,6 +572,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     ),
     extensionModelsError: {},
     detectingExtensions: false,
+    autoConfiguringExtensions: false,
     probingExtensionId: '',
     authenticatingExtensionId: '',
     loadingModels: {},
@@ -1459,6 +1462,42 @@ export const useAppStore = create<AppState>()((set, get) => {
         fail(error)
       } finally {
         set({ detectingExtensions: false })
+      }
+    },
+
+    autoConfigureExtensions: async () => {
+      set({ autoConfiguringExtensions: true })
+      try {
+        const res = await call<{
+          config: AppConfig
+          configured: Array<{
+            id: string
+            alias: string
+            command: string
+            probe?: AgentAcpProbeResult
+          }>
+        }>('extensions.autoConfigure', { enable: true })
+        set((state) => {
+          const probes = { ...state.extensionProbes }
+          for (const item of res.configured ?? []) {
+            if (item.probe) probes[item.id] = item.probe
+          }
+          return { config: res.config, extensionProbes: probes }
+        })
+        const count = res.configured?.length ?? 0
+        if (count > 0) {
+          get().toast(
+            'success',
+            tStatic('extAutoConfigureDone', { count: String(count) })
+          )
+        } else {
+          get().toast('info', tStatic('extAutoConfigureNone'))
+        }
+        await get().detectExtensions()
+      } catch (error) {
+        fail(error)
+      } finally {
+        set({ autoConfiguringExtensions: false })
       }
     },
 
