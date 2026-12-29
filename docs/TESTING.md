@@ -69,7 +69,7 @@
 
 - 配置：`app/vitest.config.ts`（`environment: 'node'`，别名 `@` 指向 `src/renderer/src`，匹配 `src/renderer/src/**/*.test.ts`）。
 - 运行：`pnpm --dir app test`（watch：`pnpm --dir app test:watch`）。
-- 当前共 21 个测试文件 / 121 个测试，覆盖：
+- 当前共 22 个测试文件 / 128 个测试，覆盖：
   - `lib/agentFusion.ts`：目标校验、`@alias` 预选与合并、worker 解析、不可信数据包装；
   - `lib/shortcuts.ts`：快捷键解析、归一化、冲突检测、本地覆盖读写；
   - `lib/terminalAgentDispatch.ts`：`@alias` 行匹配、命令解析、转义序列、本地输入路由；

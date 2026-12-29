@@ -1,13 +1,21 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  FUSION_ROUTER_STORAGE_KEY,
+  defaultFusionRouteConfig,
   extractFusionMentions,
   isMentionOnlyFusionGoal,
+  loadFusionRouteConfig,
   mergeFusionMentions,
+  normalizeFusionRouteConfig,
   planFusion,
+  resolveFusionBrainAlias,
   resolveFusionWorkers,
+  saveFusionRouteConfig,
+  setFusionBrain,
   stripFusionMentions,
   wrapUntrustedPromptData
 } from '@/lib/agentFusion'
+import { MemoryStorage, createMockWindow } from '@/test/helpers'
 import type { AgentExtension } from '@/types/api'
 
 function extension(alias: string, enabled = true): AgentExtension {
@@ -134,5 +142,101 @@ describe('fusion worker resolution', () => {
         brainAlias: 'opencode'
       })
     ).toEqual({ workers: ['codex'], fromGoal: true })
+  })
+})
+
+describe('fusion brain route config', () => {
+  let storage: MemoryStorage
+
+  beforeEach(() => {
+    storage = new MemoryStorage()
+    vi.stubGlobal('window', createMockWindow(storage))
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns defaults when no route config is stored or JSON is corrupt', () => {
+    expect(loadFusionRouteConfig()).toEqual(defaultFusionRouteConfig())
+    storage.setItem(FUSION_ROUTER_STORAGE_KEY, '{broken')
+    expect(loadFusionRouteConfig()).toEqual(defaultFusionRouteConfig())
+    storage.setItem(
+      FUSION_ROUTER_STORAGE_KEY,
+      JSON.stringify({
+        weeklyCostBudget: 12,
+        weeklyTaskBudget: 5,
+        routes: { heavy: { alias: '@Codex', model: 'gpt-5', custom: true } }
+      })
+    )
+    const loaded = loadFusionRouteConfig()
+    expect(loaded.weeklyCostBudget).toBe(12)
+    expect(loaded.weeklyTaskBudget).toBe(5)
+    expect(loaded.routes.heavy).toEqual({ alias: 'Codex', model: 'gpt-5', custom: true })
+    expect(loaded.routes.light).toEqual({ alias: '', model: '', custom: false })
+  })
+
+  it('sets the brain for one level while preserving other config', () => {
+    storage.setItem(
+      FUSION_ROUTER_STORAGE_KEY,
+      JSON.stringify({
+        weeklyCostBudget: 30,
+        weeklyTaskBudget: 8,
+        routes: {
+          light: { alias: 'opencode', model: '', custom: false },
+          standard: { alias: 'cursor', model: 'old-model', custom: true },
+          heavy: { alias: 'claude', model: '', custom: false }
+        }
+      })
+    )
+    const updated = setFusionBrain('standard', '@Codex')
+    expect(updated.routes.standard).toEqual({ alias: 'codex', model: '', custom: false })
+    expect(updated.routes.light.alias).toBe('opencode')
+    expect(updated.routes.heavy.alias).toBe('claude')
+    expect(updated.weeklyCostBudget).toBe(30)
+    expect(updated.weeklyTaskBudget).toBe(8)
+    expect(loadFusionRouteConfig().routes.standard.alias).toBe('codex')
+
+    saveFusionRouteConfig({
+      ...updated,
+      routes: { ...updated.routes, light: { alias: 'cursor', model: 'x', custom: true } }
+    })
+    expect(loadFusionRouteConfig().routes.light).toEqual({
+      alias: 'cursor',
+      model: 'x',
+      custom: true
+    })
+    expect(normalizeFusionRouteConfig(null)).toEqual(defaultFusionRouteConfig())
+  })
+
+  it('resolves the configured brain or falls back to the first enabled ACP', () => {
+    const extensions = [
+      extension('opencode'),
+      extension('cursor'),
+      extension('disabled', false)
+    ]
+    setFusionBrain('standard', 'cursor')
+    expect(resolveFusionBrainAlias({ level: 'standard', extensions })).toBe('cursor')
+    expect(resolveFusionBrainAlias({ level: 'heavy', extensions })).toBe('opencode')
+    setFusionBrain('standard', 'disabled')
+    expect(resolveFusionBrainAlias({ level: 'standard', extensions })).toBe('opencode')
+    expect(resolveFusionBrainAlias({ level: 'standard', extensions: [extension('off', false)] })).toBe(
+      ''
+    )
+  })
+
+  it('uses the persisted brain in planFusion for the selected level', () => {
+    setFusionBrain('heavy', 'codex')
+    const planned = planFusion({
+      level: 'heavy',
+      extensions: [extension('opencode'), extension('cursor'), extension('codex')],
+      models: {},
+      goal: 'Refactor the parser'
+    })
+    expect('plan' in planned).toBe(true)
+    if ('plan' in planned) {
+      expect(planned.plan.brain.alias).toBe('codex')
+      expect(planned.plan.workers.map((worker) => worker.alias)).toEqual(['opencode', 'cursor'])
+    }
   })
 })

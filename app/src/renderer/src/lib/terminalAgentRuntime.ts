@@ -24,9 +24,13 @@ import {
   extractFusionMentions,
   fusionAssignmentLabel,
   isMentionOnlyFusionGoal,
+  loadFusionRouteConfig,
   mergeFusionMentions,
   normalizeFusionLevel,
   planFusion,
+  resolveFusionBrainAlias,
+  saveFusionRouteConfig,
+  setFusionBrain,
   type FusionLevel
 } from '@/lib/agentFusion'
 import { sanitizeTerminalText } from '@/lib/terminalMarkdown'
@@ -701,7 +705,15 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     const parts = raw.split(/\s+/)
     const flag = (parts[0] ?? '').toLowerCase()
     if (flag === '-model' || flag === '--model' || flag === 'model') {
-      void handleConfigCommand('model', parts.slice(1).join(' ').trim())
+      void handleConfigCommand(
+        'model',
+        parts.slice(1).join(' ').trim(),
+        currentFusionBrainAlias(fusionLevel ?? 'standard')
+      )
+      return
+    }
+    if (flag === '-brain' || flag === '--brain' || flag === 'brain') {
+      handleBrainCommand(parts.slice(1).join(' ').trim())
       return
     }
     const explicit = normalizeFusionLevel(parts[0] ?? '')
@@ -721,9 +733,95 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     void runFusion(level, goal)
   }
 
+  const handleBrainCommand = (argText: string) => {
+    if (agentModeRef.current && !followUpReady) {
+      writeLocal(`\r\n\x1b[2m[${t('agentTaskBusy')}]\x1b[0m\r\n`)
+      return
+    }
+    const state = useAppStore.getState()
+    const allExtensions = state.config?.agentExtensions ?? []
+    const enabled = allExtensions.filter((ext) => ext.enabled)
+    const leavePrompt = () => {
+      if (fusionLevel) printFusionPrompt(fusionLevel, fusionRunId, true)
+      else if (pendingAlias || followUpTask) restoreTerminalPrompt()
+    }
+    if (enabled.length === 0) {
+      writeLocal(`\r\n\x1b[33m[${t('terminalConfigNoAgent')}]\x1b[0m\r\n`)
+      leavePrompt()
+      return
+    }
+    let rest = argText.trim()
+    let targetLevel: FusionLevel = fusionLevel ?? 'standard'
+    const first = rest.split(/\s+/)[0] ?? ''
+    const explicitLevel = first ? normalizeFusionLevel(first) : null
+    const firstIsAlias = enabled.some(
+      (ext) => ext.alias.toLowerCase() === first.toLowerCase()
+    )
+    if (explicitLevel && !firstIsAlias) {
+      targetLevel = explicitLevel
+      rest = rest.slice(first.length).trim()
+    }
+    if (!rest || /^(list|status|show)$/i.test(rest)) {
+      const currentAlias = resolveFusionBrainAlias({
+        level: targetLevel,
+        extensions: allExtensions
+      })
+      const route = loadFusionRouteConfig().routes[targetLevel]
+      writeLocal(
+        `\r\n\x1b[36m── ${t('terminalBrainTitle', { level: targetLevel })} ──\x1b[0m\r\n`
+      )
+      for (const ext of enabled) {
+        const isBrain = ext.alias.toLowerCase() === currentAlias.toLowerCase()
+        const configured =
+          route.alias &&
+          route.alias.toLowerCase() === ext.alias.toLowerCase()
+        const model = displayCurrentConfig(ext, 'model')
+        writeLocal(
+          `\x1b[2m  ${isBrain ? '●' : ' '} @${ext.alias}${model ? ` · ${model}` : ''}${
+            configured ? ` · ${targetLevel}` : ''
+          }\x1b[0m\r\n`
+        )
+      }
+      writeLocal(`\x1b[2m${t('terminalBrainUsage')}\x1b[0m\r\n`)
+      leavePrompt()
+      return
+    }
+    const tokens = rest.split(/\s+/)
+    if (tokens.length > 1) {
+      writeLocal(`\r\n\x1b[33m[${t('terminalBrainUsage')}]\x1b[0m\r\n`)
+      leavePrompt()
+      return
+    }
+    const rawAlias = tokens[0] ?? ''
+    const wanted = rawAlias.replace(/^@/, '').toLowerCase()
+    const ext = enabled.find((item) => item.alias.toLowerCase() === wanted)
+    if (!ext) {
+      writeLocal(
+        `\r\n\x1b[33m[${t('terminalConfigUnknownAgent', {
+          alias: rawAlias.replace(/^@/, '')
+        })}]\x1b[0m\r\n`
+      )
+      leavePrompt()
+      return
+    }
+    setFusionBrain(targetLevel, ext.alias)
+    writeLocal(
+      `\r\n\x1b[32m[${t('terminalBrainSet', {
+        level: targetLevel,
+        alias: ext.alias
+      })}]\x1b[0m\r\n`
+    )
+    leavePrompt()
+  }
+
   const currentSessionAlias = (): string | null => {
     const alias = pendingAlias ?? followUpTask?.alias ?? activeTask?.alias ?? null
     return alias ? alias.replace(/^@/, '').toLowerCase() : null
+  }
+
+  const currentFusionBrainAlias = (level: FusionLevel): string => {
+    const extensions = useAppStore.getState().config?.agentExtensions ?? []
+    return resolveFusionBrainAlias({ level, extensions })
   }
 
   const restoreTerminalPrompt = () => {
@@ -802,12 +900,16 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     }
   }
 
-  const handleConfigCommand = async (kind: 'model' | 'effort', argText: string) => {
+  const handleConfigCommand = async (
+    kind: 'model' | 'effort',
+    argText: string,
+    fallbackAlias = ''
+  ) => {
     const kindLabel =
       kind === 'model' ? t('terminalConfigKindModel') : t('terminalConfigKindEffort')
     const usage = kind === 'model' ? t('terminalConfigModelUsage') : t('terminalConfigEffortUsage')
     let text = argText.trim()
-    let alias = currentSessionAlias()
+    let alias = currentSessionAlias() || fallbackAlias || (fusionLevel ? currentFusionBrainAlias(fusionLevel) : null)
     if (text.startsWith('@')) {
       const parsed = text.match(/^@([a-zA-Z0-9_-]+)\s*([\s\S]*)$/)
       if (parsed) {
@@ -930,6 +1032,23 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
         value: configValueLabel(chosen)
       })}]\x1b[0m\r\n`
     )
+    const routeTargetLevel: FusionLevel | null = fusionLevel ?? (fallbackAlias ? 'standard' : null)
+    if (kind === 'model' && routeTargetLevel) {
+      const brainAlias = currentFusionBrainAlias(routeTargetLevel).toLowerCase()
+      if (alias === brainAlias) {
+        const routeConfig = loadFusionRouteConfig()
+        const route = routeConfig.routes[routeTargetLevel]
+        if (route.custom || route.model) {
+          routeConfig.routes[routeTargetLevel] = {
+            ...route,
+            alias: ext.alias,
+            model: '',
+            custom: false
+          }
+          saveFusionRouteConfig(routeConfig)
+        }
+      }
+    }
     if (kind === 'model') {
       // Reasoning-effort options are model-dependent in OpenCode and several
       // other ACP adapters. Re-probe after switching models so /effort shows
@@ -2754,6 +2873,7 @@ export function createTerminalAgentRuntime(deps: TerminalAgentRuntimeDeps) {
     findPendingPermissionTask,
     runFusion,
     handleFusionCommand,
+    handleBrainCommand,
     handleSessionCommand,
     handleCompactCommand,
     handleConfigCommand,

@@ -50,6 +50,7 @@ const QUICK_COMMANDS = [
   '/help',
   '/docs',
   '/session',
+  '/brain',
   '/models',
   '/effort',
   '/compact',
