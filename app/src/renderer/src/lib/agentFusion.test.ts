@@ -66,9 +66,7 @@ describe('fusion goal validation', () => {
     expect(extractFusionMentions('@Cursor @codex fix @cursor')).toEqual(['cursor', 'codex'])
     expect(mergeFusionMentions(['cursor'], 'fix the tests')).toBe('@cursor fix the tests')
     expect(mergeFusionMentions(['cursor'], '@cursor fix the tests')).toBe('@cursor fix the tests')
-    expect(mergeFusionMentions(['cursor', 'codex'], 'fix @base')).toBe(
-      '@cursor @codex fix @base'
-    )
+    expect(mergeFusionMentions(['cursor', 'codex'], 'fix @base')).toBe('@cursor @codex fix @base')
     expect(mergeFusionMentions([], 'fix the tests')).toBe('fix the tests')
   })
 

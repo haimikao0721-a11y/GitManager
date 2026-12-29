@@ -52,7 +52,8 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 - [x] P1-12 Append-only agent audit log with permission and lifecycle events.
 - [x] P1-13 Structured RPC error codes for HTTP, stdio and WebView2 transports.
 - [x] P1-14 Log rotation.
-- [x] P1-15 Architecture/protocol docs updated; contributing/testing guide open.
+- [x] P1-15 Architecture/protocol docs updated; contributing/testing guides added
+  (`CONTRIBUTING.md`, `docs/TESTING.md`).
 - [x] P1-16 Data directory remains visible in Settings and documented.
 - [x] P1-17 Stop adding `D:\` to the default scan roots.
 - [x] P1-18 i18n dictionaries split into `lib/i18n/zh-CN.ts` and `lib/i18n/en.ts`.
@@ -67,8 +68,9 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 ## P2
 
 - [x] P2-01 CI now runs tests and handles pull requests.
-- [~] Mock ACP integration coverage added (184 checks); frontend/E2E and
-  coverage gates remain open.
+- [~] P2-02 Test coverage expanded: 350 mock ACP integration checks, core CTest
+  unit suite and Vitest frontend unit tests (19 files / 108 tests). Frontend
+  E2E and coverage thresholds remain open.
 - [x] P2-03 CodeQL workflow added.
 - [ ] P2-04 Enable signed releases (blocked on SignPath secrets; see
   `docs/RELEASE_BLOCKERS.md`).

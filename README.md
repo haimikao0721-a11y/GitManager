@@ -162,7 +162,7 @@ pnpm --dir app install
 python tools/pipeline/build.py
 ```
 
-生成的便携目录位于 `dist\`，可用 `dist\start.ps1` 启动。一键构建会先运行 RPC 契约校验、工具链单元测试（`tools/pipeline/test_tooling.py`，覆盖 mock ACP 权限/步骤/认证回退与生成文件同步），再运行核心自检、完整集成测试和前端 typecheck/lint/build；CI 另通过 `.github/workflows/tooling-verify.yml` 提供快速 schema/工具/前端检查。单独运行工具测试：`python tools/pipeline/test_tooling.py`。
+生成的便携目录位于 `dist\`，可用 `dist\start.ps1` 启动。一键构建会先运行 RPC 契约校验、工具链单元测试（`tools/pipeline/test_tooling.py`，覆盖 mock ACP 权限/步骤/认证回退与生成文件同步），再运行 C++ 单元测试（CTest）、核心自检、完整集成测试和前端 typecheck/lint/Vitest 单元测试/build；CI 另通过 `.github/workflows/tooling-verify.yml` 提供快速 schema/工具/前端检查。详细测试分层与命令见 [`docs/TESTING.md`](docs/TESTING.md)，贡献与分支命名约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ### 单独构建
 
