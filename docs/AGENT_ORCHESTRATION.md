@@ -18,7 +18,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
                            │ stdin/stdout  newline JSON-RPC
 ┌──────────────────────────▼──────────────────────────────┐
 │ 各 ACP Agent 子进程（本机已登录 CLI）                      │
-│  agent acp · grok agent stdio · codex-acp · opencode acp │
+│  agent --trust acp · grok agent stdio · codex-acp · opencode acp │
 └─────────────────────────────────────────────────────────┘
 
 旁路：
@@ -41,7 +41,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 
 | 形态 | 用途 | 在本项目中的接法 |
 | --- | --- | --- |
-| CLI ACP（`agent acp`、`grok agent stdio`、`codex-acp`） | 后台可调度、可编排、可追问 | 扩展页启用 → 调度中心 / `@alias` 派发 |
+| CLI ACP（`agent --trust acp`、`grok agent stdio`、`codex-acp`） | 后台可调度、可编排、可追问 | 扩展页启用 → 调度中心 / `@alias` 派发 |
 | CLI 交互 TUI | 人工登录、排障 | 扩展页「终端登录」打开 ConPTY |
 | Desktop / IDE GUI | 可视化改代码、diff、多窗口 | 设置 `editor=cursor`（或 `code`）+ 打开仓库；**不**冒充 ACP 会话 |
 | Cloud Agent | 远端云端任务 | 走各厂商云产品；本机调度层不替代云端队列 |
@@ -66,7 +66,7 @@ Git管理器把 **Cursor / Grok / Codex / OpenCode / Claude ACP 适配器** 等 
 
 | Alias | 命令 | 说明 |
 | --- | --- | --- |
-| `@cursor` | `agent acp` | Cursor 官方 CLI ACP |
+| `@cursor` | `agent --trust acp` | Cursor 官方 CLI ACP（`--trust` 避免新项目文件夹被工作区信任检查阻塞） |
 | `@grok` | `grok agent stdio` | Grok / xAI CLI ACP |
 | `@codex` | `codex-acp` | Codex ACP 适配器 |
 | `@opencode` | `opencode acp` | OpenCode |
