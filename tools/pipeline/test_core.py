@@ -5148,6 +5148,8 @@ def main() -> int:
                     <= set(catalog_exts)
                     and catalog_exts["kimi"].get("command") == "kimi"
                     and catalog_exts["kimi"].get("acpArgs") == ["acp"]
+                    and catalog_exts["cursor"].get("command") == "agent"
+                    and catalog_exts["cursor"].get("acpArgs") == ["--trust", "acp"]
                     and catalog_exts["kimi"].get("loginCommand") == "kimi login"
                     and "code.kimi.com" in catalog_exts["kimi"].get("installCommand", "")
                     and catalog_exts["minimax"].get("command") == "mcode"

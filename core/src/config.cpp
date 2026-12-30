@@ -136,7 +136,7 @@ std::vector<AgentExtension> BuiltinAgentExtensions() {
     cursor.name = "Cursor CLI (ACP)";
     cursor.protocol = "acp";
     cursor.command = "agent";
-    cursor.acpArgs = {"acp"};
+    cursor.acpArgs = {"--trust", "acp"};
     cursor.installCommand =
         "irm 'https://cursor.com/install?win32=true' | iex;  # or: npm i -g @cursor/cli";
     cursor.loginCommand = "agent login";

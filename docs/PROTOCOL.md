@@ -180,7 +180,7 @@ Content-Type: application/json
 
 ## Agent 扩展与 ACP 调度
 
-扩展配置保存在 `config.agentExtensions`。内置入口含 `@cursor`（`agent acp`）、`@grok`（`grok agent stdio`）、`@codex`（`codex-acp`）等。握手顺序为 `initialize` → `authenticate`（如有）→ `session/new` → `session/prompt`。编排说明见 [AGENT_ORCHESTRATION.md](./AGENT_ORCHESTRATION.md)。
+扩展配置保存在 `config.agentExtensions`。内置入口含 `@cursor`（`agent --trust acp`）、`@grok`（`grok agent stdio`）、`@codex`（`codex-acp`）等。握手顺序为 `initialize` → `authenticate`（如有）→ `session/new` → `session/prompt`。编排说明见 [AGENT_ORCHESTRATION.md](./AGENT_ORCHESTRATION.md)。
 
 | 方法 | 参数 | 返回 |
 | --- | --- | --- |
