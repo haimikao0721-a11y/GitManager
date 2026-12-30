@@ -1909,6 +1909,10 @@ def main() -> int:
                 (merged_auth.get("opencode-go") or {}).get("type") == "api",
                 "OpenCode v2 key credential uses legacy api shape",
             )
+            check(
+                (env_auth_entry or {}).get("outputTokenMax") == "131072",
+                "OpenCode ACP receives the raised default output-token cap",
+            )
             shutil.rmtree(env_work, ignore_errors=True)
 
             invalid = core.post_json(
@@ -3326,7 +3330,8 @@ def main() -> int:
                 status_after_events.get("grepTtlMs") == 24 * 60 * 60 * 1000
                 and status_after_events.get("effectiveMaxConcurrentAgents", 0) >= 1
                 and status_after_events.get("effectiveAdmissionMinFreeMb", 0) >= 256
-                and status_after_events.get("effectiveTaskMemoryLimitMb", 0) >= 1024,
+                and status_after_events.get("effectiveTaskMemoryLimitMb", 0) >= 1024
+                and status_after_events.get("effectiveOpenCodeOutputTokenMax") == 131072,
                 "retention policy exposes effective concurrency, admission and memory limits",
             )
 

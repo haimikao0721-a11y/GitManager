@@ -414,10 +414,30 @@ inline std::string OpenCodeAuthContent() {
 
 inline std::vector<std::pair<std::wstring, std::wstring>> AcpExtraEnvironment(
     const AgentExtension& ext) {
-    if (!IsOpenCodeExtension(ext)) return {};
-    std::string authContent = OpenCodeAuthContent();
-    if (authContent.empty()) return {};
-    return {{L"OPENCODE_AUTH_CONTENT", Utf8ToWide(authContent)}};
+    std::vector<std::pair<std::wstring, std::wstring>> env;
+    if (!IsOpenCodeExtension(ext)) return env;
+    const std::string authContent = OpenCodeAuthContent();
+    if (!authContent.empty()) {
+        env.push_back({L"OPENCODE_AUTH_CONTENT", Utf8ToWide(authContent)});
+    }
+    // OpenCode caps every single model request at OUTPUT_TOKEN_MAX (32k by
+    // default), and reasoning tokens share that budget. High/max reasoning on
+    // large tasks can spend the whole 32k thinking and end with finish=length,
+    // no output and no tool call. Raise the cap by default and allow the user
+    // to override it via the retention policy or the environment variable.
+    std::string envCap = GetEnvUtf8("OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX");
+    if (envCap.empty()) {
+        int configured = 131072;
+        try {
+            const json retention = AgentIndex::Instance().GetRetention();
+            const int effective = retention.value("effectiveOpenCodeOutputTokenMax", 0);
+            if (effective > 0) configured = effective;
+        } catch (...) {
+        }
+        envCap = std::to_string(configured);
+    }
+    env.push_back({L"OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX", Utf8ToWide(envCap)});
+    return env;
 }
 
 inline std::wstring BuildWrappedCommandLine(const ResolvedExe& target, const std::vector<std::wstring>& args) {

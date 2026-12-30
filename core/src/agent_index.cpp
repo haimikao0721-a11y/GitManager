@@ -793,6 +793,9 @@ json AgentIndex::SetRetention(const json& patch) {
     long long transcriptLimit = current.maxTranscriptBytes;
     readPositive("maxTranscriptBytes", 0, 1024LL * 1024LL * 1024LL, transcriptLimit);
     current.maxTranscriptBytes = static_cast<int>(transcriptLimit);
+    long long openCodeOutput = current.openCodeOutputTokenMax;
+    readPositive("openCodeOutputTokenMax", 0, 2000000, openCodeOutput);
+    current.openCodeOutputTokenMax = static_cast<int>(openCodeOutput);
     if (patch.contains("profileOverride")) {
         const std::string value = JStr(patch, "profileOverride");
         if (!value.empty() && value != "low" && value != "balanced" && value != "high") {
@@ -811,6 +814,7 @@ json AgentIndex::SetRetention(const json& patch) {
         d.SetSetting("admissionMinFreeMb", std::to_string(current.admissionMinFreeMb));
         d.SetSetting("taskMemoryLimitMb", std::to_string(current.taskMemoryLimitMb));
         d.SetSetting("maxTranscriptBytes", std::to_string(current.maxTranscriptBytes));
+        d.SetSetting("openCodeOutputTokenMax", std::to_string(current.openCodeOutputTokenMax));
         d.SetSetting("profileOverride", current.profileOverride);
         d.RecomputeResourceProfileLocked();
         const int cacheKb = GetResourceProfile().sqliteCacheKb;

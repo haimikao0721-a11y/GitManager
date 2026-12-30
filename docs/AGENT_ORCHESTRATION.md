@@ -103,6 +103,8 @@ Fusion 大脑也可以在终端直接调整，无需进入 Agent 页面：
 - **MCP 复核回合**：如果大脑在 worker 仍运行时提前 `end_turn`（部分 ACP 在等待 MCP 工具时会出现），Fusion 会先等待该线程所有 worker 结束，再把有界的 worker 结果（`<untrusted_data>`）交回同一大脑做复核：补充缺失、重新派发未完成 worker 或给出最终总结；最多复核 `maxRounds` 次（1–3 轮），避免无限循环。
 - **Fusion 子代理隔离**：Fusion 的每个 worker 都是新任务/新进程/新 ACP 会话（`taskRole=subagent`，`parentId` 为空，不继承主脑会话），只通过 `threadId=runId` 做分组；因此不会把 A 子代理的上下文带进 B 子代理。任务内自动续跑才复用同一会话。
 - **保留与清理**：worker 载荷在 Fusion 运行期间不会被清理，运行结束后按“子代理载荷 TTL”（默认 30 分钟，可在「索引与归档」调整）计时；主脑沿用主代理载荷 TTL（默认 48 小时），骨架保留 30 天。`maxTranscriptBytes`（低配 64 MB / 均衡 128 MB / 高配 256 MB，可在保留策略中覆盖）会强制限制单任务输出/思考 transcript 文件；空 transcript 由清理器移除；`agent-tasks.json` 中已过期或已删除的任务在启动恢复时会被剔除，不再无限堆积。
+- **OpenCode 输出上限**：OpenCode 默认把单次模型请求的 output（包括 reasoning、回答和工具调用）限制为 32,000 tokens；`deepseek-v4.1-flash` 在 high/max 下可能把 32k 全部用于 reasoning 并以 `finish=length` 结束、没有输出。
+现在启动 OpenCode ACP 时默认注入 `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX=131072`（可在「索引与归档」调整 `openCodeOutputTokenMax`，或外部设置同名环境变量优先），实测可让 flash high 完成原本失败的项目任务。
 
 ## 执行风格与自动续跑
 
