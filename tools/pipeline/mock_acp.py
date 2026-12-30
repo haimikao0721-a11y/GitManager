@@ -84,7 +84,11 @@ def notify(text: str) -> None:
 def main() -> int:
     global prompt_count, session_id
     if auth_mode == "env":
-        log({"method": "acp-env", "authContent": os.environ.get("OPENCODE_AUTH_CONTENT", "")})
+        log({
+            "method": "acp-env",
+            "authContent": os.environ.get("OPENCODE_AUTH_CONTENT", ""),
+            "outputTokenMax": os.environ.get("OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX", ""),
+        })
     for raw in sys.stdin:
         line = raw.strip()
         if not line:

@@ -16,6 +16,7 @@ export type RetentionForm = {
   admissionMinFreeMb: string
   taskMemoryLimitMb: string
   maxTranscriptMb: string
+  openCodeOutputTokenMax: string
   profileOverride: string
 }
 
