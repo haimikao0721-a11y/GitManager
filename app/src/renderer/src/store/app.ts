@@ -57,7 +57,7 @@ import {
   isMentionOnlyFusionGoal,
   wrapUntrustedPromptData
 } from '@/lib/agentFusion'
-import { waitForFusionRunTasks } from '@/lib/fusionWorkers'
+import { buildFusionVerificationPrompt, waitForFusionRunTasks } from '@/lib/fusionWorkers'
 import {
   clearThreadSnapshot,
   prepareFollowUpContext,
@@ -2068,27 +2068,36 @@ export const useAppStore = create<AppState>()((set, get) => {
           if (!brainTask) {
             resetRunForJson()
           } else {
+            const brainTaskIds = new Set<string>([brainTask.id])
+            let activeBrainTask = brainTask
             updateRun((current) => ({
               ...current,
               currentTaskId: brainTask.id,
               rounds: current.rounds.map((item) => ({
                 ...item,
-                brainTaskId: brainTask.id
+                brainTaskId: brainTask.id,
+                brainTaskIds: [brainTask.id]
               }))
             }))
-            const finalTask = await waitForTask(brainTask.id)
+            let finalTask: AgentTask | null = await waitForTask(brainTask.id)
             if (cancelledCoordinators.has(runId)) {
               updateRun((current) => ({ ...current, status: 'cancelled' }))
               cancelledCoordinators.delete(runId)
               return runId
             }
+            const collectRunThread = async () =>
+              (await collectRunTasks()).filter((task) => task.threadId === runId)
+            const tasksAtBrainEnd = await collectRunThread()
+            const endedWithActiveWorkers = tasksAtBrainEnd.some(
+              (task) => !brainTaskIds.has(task.id) && isLiveTaskStatus(task.status)
+            )
             // A brain may return end_turn while its MCP acp_wait/worker is still
             // running. Keep the run open until every task in this Fusion thread
             // is terminal so the UI, terminal stream and summary do not finish
             // before the dispatched workers do.
-            const runTasks = await waitForFusionRunTasks({
+            let runTasks = await waitForFusionRunTasks({
               runId,
-              collect: async () => (await collectRunTasks()).filter((task) => task.threadId === runId),
+              collect: collectRunThread,
               isCancelled: () => cancelledCoordinators.has(runId)
             })
             if (cancelledCoordinators.has(runId)) {
@@ -2096,13 +2105,101 @@ export const useAppStore = create<AppState>()((set, get) => {
               cancelledCoordinators.delete(runId)
               return runId
             }
-            const dispatched = runTasks.filter((task) => task.id !== brainTask.id)
+            const dispatched = runTasks.filter((task) => !brainTaskIds.has(task.id))
             if (dispatched.length === 0) {
               // The brain ignored or could not reach the MCP bridge; fall back
               // to the JSON round loop so the run still coordinates workers.
               resetRunForJson()
             } else {
+              const brainFinishedBeforeWorkers = (
+                brainCandidate: AgentTask | null,
+                workers: AgentTask[]
+              ) => {
+                const brainTime = Date.parse(brainCandidate?.updatedAt ?? '') || 0
+                return workers.some((worker) => (Date.parse(worker.updatedAt) || 0) > brainTime)
+              }
+              let verificationRounds = 0
+              const maxVerificationRounds = Math.max(1, Math.min(3, run.maxRounds))
+              let needsVerification =
+                endedWithActiveWorkers || brainFinishedBeforeWorkers(finalTask, dispatched)
+              while (
+                needsVerification &&
+                verificationRounds < maxVerificationRounds &&
+                !cancelledCoordinators.has(runId)
+              ) {
+                verificationRounds += 1
+                const workersForPrompt = runTasks.filter(
+                  (task) => !brainTaskIds.has(task.id)
+                )
+                const verifyPrompt = buildFusionVerificationPrompt(
+                  run,
+                  workersForPrompt,
+                  repoPath
+                )
+                const verifyTask = await get().startAgentTask({
+                  aliasOrId: brainAlias,
+                  prompt: verifyPrompt,
+                  repoPath,
+                  attachments: [],
+                  mcpServers: [server],
+                  configValues: brainConfigValues ?? {},
+                  parentId: activeBrainTask.id,
+                  threadId: runId,
+                  taskRole: 'main',
+                  silent: true
+                })
+                if (!verifyTask) break
+                brainTaskIds.add(verifyTask.id)
+                activeBrainTask = verifyTask
+                updateRun((current) => ({
+                  ...current,
+                  currentTaskId: verifyTask.id,
+                  rounds: current.rounds.map((item) =>
+                    item.index === 1
+                      ? {
+                          ...item,
+                          brainTaskIds: Array.from(
+                            new Set([
+                              ...(item.brainTaskIds ?? [item.brainTaskId].filter(Boolean)),
+                              verifyTask.id
+                            ])
+                          )
+                        }
+                      : item
+                  )
+                }))
+                finalTask = await waitForTask(verifyTask.id)
+                if (cancelledCoordinators.has(runId)) {
+                  updateRun((current) => ({ ...current, status: 'cancelled' }))
+                  cancelledCoordinators.delete(runId)
+                  return runId
+                }
+                const tasksAtVerifyEnd = await collectRunThread()
+                const verifyEndedWithActiveWorkers = tasksAtVerifyEnd.some(
+                  (task) => !brainTaskIds.has(task.id) && isLiveTaskStatus(task.status)
+                )
+                runTasks = await waitForFusionRunTasks({
+                  runId,
+                  collect: collectRunThread,
+                  isCancelled: () => cancelledCoordinators.has(runId)
+                })
+                if (cancelledCoordinators.has(runId)) {
+                  updateRun((current) => ({ ...current, status: 'cancelled' }))
+                  cancelledCoordinators.delete(runId)
+                  return runId
+                }
+                const remainingWorkers = runTasks.filter(
+                  (task) => !brainTaskIds.has(task.id)
+                )
+                needsVerification =
+                  verifyEndedWithActiveWorkers ||
+                  brainFinishedBeforeWorkers(finalTask, remainingWorkers)
+              }
               const output = finalTask?.outputText || finalTask?.thoughtText || ''
+              const verificationNote =
+                needsVerification && verificationRounds >= maxVerificationRounds
+                  ? `\n\n[${tStatic('fusionVerificationExhausted')}]`
+                  : ''
               const finalStatus =
                 finalTask?.status === 'completed'
                   ? 'completed'
@@ -2112,7 +2209,9 @@ export const useAppStore = create<AppState>()((set, get) => {
               updateRun((current) => ({
                 ...current,
                 status: finalStatus,
-                summary: output.slice(0, 6000) || finalTask?.error || 'MCP 大脑任务已结束',
+                summary:
+                  `${output || finalTask?.error || 'MCP 大脑任务已结束'}`.slice(0, 6000) +
+                  verificationNote,
                 rounds: current.rounds.map((item) => ({
                   ...item,
                   brainOutput: output,

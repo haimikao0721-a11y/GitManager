@@ -371,6 +371,8 @@ export interface AgentCoordinatorTask {
 export interface AgentCoordinatorRound {
   index: number
   brainTaskId: string
+  /** Additional brain tasks (e.g. Fusion verification rounds) in this round. */
+  brainTaskIds?: string[]
   brainOutput: string
   status: AgentPlanStepStatus
   summary: string
