@@ -56,7 +56,7 @@
 
 - `gitcore.exe --selftest`：核心基本自检。
 - `tools/pipeline/test_core.py`：启动真实 `gitcore.exe` HTTP 服务，使用临时仓库和 mock ACP，端到端验证 RPC、终端、Git、ACP 任务、Fusion 协调、MCP bridge、SQLite 索引/保留策略、跨主机控制、UTF-8 恢复等。
-- 当前检查数：371 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (371)`。
+- 当前检查数：373 项；全部通过时输出 `ALL CORE INTEGRATION TESTS PASSED (373)`。
 - 常用回归点：
   - ACP 权限/自动批准/危险与护栏拦截：搜索 `test_core.py` 中的 `permission` / `guardrail`；
   - ACP 目录/候选命令/自动配置：搜索 `ACP catalog` / `autoConfigure`；
@@ -70,7 +70,7 @@
 
 - 配置：`app/vitest.config.ts`（`environment: 'node'`，别名 `@` 指向 `src/renderer/src`，匹配 `src/renderer/src/**/*.test.ts`）。
 - 运行：`pnpm --dir app test`（watch：`pnpm --dir app test:watch`）。
-- 当前共 22 个测试文件 / 130 个测试，覆盖：
+- 当前共 22 个测试文件 / 132 个测试，覆盖：
   - `lib/agentFusion.ts`：目标校验、`@alias` 预选与合并、worker 解析、不可信数据包装；
   - `lib/shortcuts.ts`：快捷键解析、归一化、冲突检测、本地覆盖读写；
   - `lib/terminalAgentDispatch.ts`：`@alias` 行匹配、命令解析、转义序列、本地输入路由；
@@ -89,7 +89,7 @@
   - `lib/terminalEvidence.ts`：证据包 Markdown 与查找；
   - `lib/utils.ts`、`store/agentStorage.ts`：通用工具与本地存储迁移；
   - `lib/clientState.ts`：共享客户端状态的首次迁移、远端覆盖、过期键删除、批量回写与失败重试；
-  - `lib/fusionWorkers.ts`：Fusion 大脑/子代理任务分组、`?task=` / `#task=` 深链解析。
+  - `lib/fusionWorkers.ts`：Fusion 大脑/子代理任务分组、`?task=` / `#task=` 深链解析、等待整条 Fusion 线程任务全部终态。
 - 共享客户端状态（`app.state.get` / `app.state.set`）把白名单内的 localStorage 键（终端标签/布局、打开的仓库、Fusion 路由、快捷键、语言、自主模式、diff 布局、宏、证物袋、race/review 历史等）镜像到核心 SQLite 的 `index_settings`（`client_state:` 前缀），每个键值上限 2 MB、最多 64 个键、总量上限 8 MB。
 - 测试辅助：`app/src/renderer/src/test/helpers.ts`（内存 `localStorage`、mock `window`、`makeTask` / `makeExtension`）。
 - 注意：测试运行在 Node 环境，没有浏览器 `window`；需要存储时用 `vi.stubGlobal('window', createMockWindow())`，并在 `afterEach` 调用 `vi.unstubAllGlobals()`。
@@ -104,7 +104,7 @@
 ## 持续集成
 
 - `.github/workflows/tooling-verify.yml`：RPC schema 检查、Python 工具链测试、`pnpm install --frozen-lockfile`、前端 typecheck / lint / Vitest。
-- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、371 项核心集成测试、前端检查与 `dist/` 组装）。
+- `.github/workflows/build-windows.yml`：运行完整 `python tools/pipeline/build.py`（包含 CTest、核心自检、373 项核心集成测试、前端检查与 `dist/` 组装）。
 
 ## 新增测试的建议
 

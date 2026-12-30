@@ -1267,8 +1267,19 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
                     return;
                 }
                 const bool clarificationTurn = LooksLikeClarification(turnOutput);
+                bool pendingToolStep = false;
+                if (task->steps.is_array()) {
+                    for (const auto& step : task->steps) {
+                        if (!step.is_object()) continue;
+                        const std::string st = step.value("status", "");
+                        if (st == "pending" || st == "in_progress" || st == "running") {
+                            pendingToolStep = true;
+                            break;
+                        }
+                    }
+                }
                 const bool incompleteTurn =
-                    !clarificationTurn && LooksLikeIncompleteTurn(turnOutput);
+                    !clarificationTurn && !pendingToolStep && LooksLikeIncompleteTurn(turnOutput);
                 if (task->maxAutoContinues > 0 &&
                     task->autoContinues < task->maxAutoContinues &&
                     stopReason == "end_turn" &&

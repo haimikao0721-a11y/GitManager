@@ -1323,13 +1323,31 @@ inline bool LooksLikeClarification(const std::string& text) {
     });
 }
 
+inline std::string LastSentenceOfLine(const std::string& line) {
+    const std::string text = Trim(line);
+    if (text.empty()) return {};
+    size_t start = 0;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const char ch = text[i];
+        if ((ch == '.' || ch == '!' || ch == '?') && i + 1 < text.size() &&
+            (text[i + 1] == ' ' || text[i + 1] == '\t')) {
+            size_t next = i + 1;
+            while (next < text.size() && (text[next] == ' ' || text[next] == '\t')) ++next;
+            start = next;
+            i = next - 1;
+        }
+    }
+    return Trim(text.substr(start));
+}
+
 // Some ACP agents end a prompt turn with end_turn even though their final
 // message only announces or starts the next step ("Next I'll add the tests…").
 // Treat those promises of immediate work as incomplete so auto-continue can
 // keep the same session moving instead of reporting a half-finished task.
 inline bool LooksLikeIncompleteTurn(const std::string& text) {
-    std::string last = ToLower(LastVisibleLine(text));
-    if (last.empty()) return false;
+    const std::string visible = LastVisibleLine(text);
+    std::string last = ToLower(LastSentenceOfLine(visible));
+    if (last.empty() || last.size() > 280) return false;
     // Normalize right/left single quotation marks used by model output.
     for (const std::string curly : {"\xE2\x80\x99", "\xE2\x80\x98"}) {
         size_t at = 0;

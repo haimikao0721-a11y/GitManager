@@ -3,10 +3,11 @@ import {
   fusionBrainTaskIds,
   fusionRunTasks,
   parseTaskIdFromUrl,
-  taskDeepLink
+  taskDeepLink,
+  waitForFusionRunTasks
 } from '@/lib/fusionWorkers'
 import { makeTask } from '@/test/helpers'
-import type { AgentCoordinatorRun } from '@/types/api'
+import type { AgentCoordinatorRun, AgentTask } from '@/types/api'
 
 function run(overrides: Partial<AgentCoordinatorRun> = {}): AgentCoordinatorRun {
   return {
@@ -138,5 +139,60 @@ describe('task deep links', () => {
     expect(parseTaskIdFromUrl('', '#other=1')).toBe('')
     expect(parseTaskIdFromUrl('', '')).toBe('')
     expect(parseTaskIdFromUrl('', `#task=${'a'.repeat(300)}`)).toHaveLength(160)
+  })
+})
+
+describe('waiting for a Fusion run', () => {
+  it('waits until every worker reaches a terminal status', async () => {
+    let calls = 0
+    const collected: AgentTask[][] = []
+    const tasks = await waitForFusionRunTasks({
+      runId: 'coord_wait',
+      pollMs: 5,
+      collect: async () => {
+        calls += 1
+        if (calls === 1) {
+          return [
+            makeTask({ id: 'task_brain', threadId: 'coord_wait', status: 'completed' }),
+            makeTask({ id: 'task_worker', threadId: 'coord_wait', status: 'running' })
+          ]
+        }
+        if (calls === 2) {
+          return [
+            makeTask({ id: 'task_brain', threadId: 'coord_wait', status: 'completed' }),
+            makeTask({
+              id: 'task_worker',
+              threadId: 'coord_wait',
+              status: 'completed',
+              outputText: 'worker done'
+            })
+          ]
+        }
+        return []
+      },
+      onTasks: (list) => collected.push(list)
+    })
+    expect(calls).toBe(2)
+    expect(collected).toHaveLength(2)
+    expect(tasks.map((task) => task.id)).toEqual(['task_brain', 'task_worker'])
+    expect(tasks.find((task) => task.id === 'task_worker')?.outputText).toBe('worker done')
+  })
+
+  it('ignores tasks from other runs and returns immediately when cancelled', async () => {
+    let calls = 0
+    const tasks = await waitForFusionRunTasks({
+      runId: 'coord_cancel',
+      pollMs: 5,
+      isCancelled: () => true,
+      collect: async () => {
+        calls += 1
+        return [
+          makeTask({ id: 'task_other', threadId: 'coord_other', status: 'running' }),
+          makeTask({ id: 'task_worker', threadId: 'coord_cancel', status: 'running' })
+        ]
+      }
+    })
+    expect(calls).toBe(1)
+    expect(tasks.map((task) => task.id)).toEqual(['task_worker'])
   })
 })

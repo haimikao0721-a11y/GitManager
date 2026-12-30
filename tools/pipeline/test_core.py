@@ -1642,6 +1642,18 @@ def main() -> int:
                     "permission_destructive",
                 ),
                 mock_extension("mock-incomplete", "mockincomplete", work / "mock-incomplete.log", "incomplete"),
+                mock_extension(
+                    "mock-incomplete-chatty",
+                    "mockincompletechatty",
+                    work / "mock-incomplete-chatty.log",
+                    "incomplete_chatty",
+                ),
+                mock_extension(
+                    "mock-incomplete-pending",
+                    "mockincompletepending",
+                    work / "mock-incomplete-pending.log",
+                    "incomplete_pending",
+                ),
                 mock_extension("mock-slow", "mockslow", work / "mock-slow.log", "slow"),
                 mock_extension("mock-hold", "mockhold", work / "mock-hold.log", "hold"),
                 mock_extension("mock-silent", "mocksilent", work / "mock-silent.log", "silent"),
@@ -2294,6 +2306,34 @@ def main() -> int:
                 ) == 2,
                 "auto-continue resumes end_turn responses that only announce the next step",
             )
+
+            for guard_alias, guard_label in (
+                ("mockincompletechatty", "chatty multi-sentence"),
+                ("mockincompletepending", "pending tool step"),
+            ):
+                guard_task = core.rpc(
+                    "agent.task.start",
+                    {
+                        "alias": guard_alias,
+                        "prompt": "Do not auto-continue this one.",
+                        "repoPath": str(repo),
+                        "autonomy": "auto",
+                        "autoApprove": False,
+                    },
+                )["task"]
+                guard_final = guard_task
+                for _ in range(120):
+                    guard_final = core.rpc(
+                        "agent.task.get", {"id": guard_task["id"]}
+                    )["task"]
+                    if guard_final.get("status") in {"completed", "failed", "cancelled"}:
+                        break
+                    time.sleep(0.1)
+                check(
+                    guard_final.get("status") == "completed"
+                    and guard_final.get("autoContinues", 0) == 0,
+                    f"auto-continue does not fire for {guard_label} end_turn responses",
+                )
 
             content_perm_task = core.rpc(
                 "agent.task.start",

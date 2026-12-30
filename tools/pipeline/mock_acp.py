@@ -349,6 +349,37 @@ def main() -> int:
                 else:
                     notify("Completed the remaining work.\n")
                 reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "incomplete_chatty":
+                # Multi-sentence status report that starts with a next-step
+                # phrase but ends with a normal statement; must not auto-continue.
+                if prompt_count == 1:
+                    notify(
+                        "I'll start by listing the files. The repository is empty. "
+                        "I'll dispatch the implementation to a worker.\n"
+                    )
+                else:
+                    notify("Completed the remaining work after chatty continue.\n")
+                reply(request_id, {"stopReason": "end_turn"})
+            elif auth_mode == "incomplete_pending":
+                # A pending tool step must block auto-continue even if the
+                # message looks like a plan to continue.
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {
+                            "sessionId": session_id,
+                            "update": {
+                                "sessionUpdate": "tool_call",
+                                "toolCallId": "pending-tool-1",
+                                "title": "Wait for worker",
+                                "status": "pending",
+                            },
+                        },
+                    }
+                )
+                notify("Next I'll wait for the worker result.\n")
+                reply(request_id, {"stopReason": "end_turn"})
             elif auth_mode == "slow":
                 time.sleep(1.2)
                 notify("Slow task completed.\n")
