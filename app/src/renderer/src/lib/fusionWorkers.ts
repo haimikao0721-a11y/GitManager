@@ -38,6 +38,42 @@ export function fusionRunTasks(
   }
 }
 
+/**
+ * Wait until every task belonging to a Fusion run reaches a terminal state.
+ * Falls back to the supplied collector so the UI's run status never flips to
+ * completed while a dispatched worker is still streaming.
+ */
+export async function waitForFusionRunTasks(options: {
+  runId: string
+  collect: () => Promise<AgentTask[]>
+  isCancelled?: () => boolean
+  onTasks?: (tasks: AgentTask[]) => void
+  pollMs?: number
+  timeoutMs?: number
+}): Promise<AgentTask[]> {
+  const pollMs = Math.max(50, options.pollMs ?? 1200)
+  const timeoutMs = options.timeoutMs ?? 0
+  const startedAt = Date.now()
+  while (true) {
+    const tasks = await options
+      .collect()
+      .then((list) => list.filter((task) => task.threadId === options.runId))
+      .catch(() => [] as AgentTask[])
+    options.onTasks?.(tasks)
+    const active = tasks.filter(
+      (task) =>
+        task.status === 'queued' ||
+        task.status === 'starting' ||
+        task.status === 'running' ||
+        task.status === 'waiting_permission'
+    )
+    if (active.length === 0) return tasks
+    if (options.isCancelled?.()) return tasks
+    if (timeoutMs > 0 && Date.now() - startedAt >= timeoutMs) return tasks
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
+  }
+}
+
 export function taskDeepLink(taskId: string): string {
   const id = taskId.trim().slice(0, 160)
   return id ? `#task=${encodeURIComponent(id)}` : ''

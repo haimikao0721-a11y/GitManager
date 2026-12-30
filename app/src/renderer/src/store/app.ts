@@ -57,6 +57,7 @@ import {
   isMentionOnlyFusionGoal,
   wrapUntrustedPromptData
 } from '@/lib/agentFusion'
+import { waitForFusionRunTasks } from '@/lib/fusionWorkers'
 import {
   clearThreadSnapshot,
   prepareFollowUpContext,
@@ -2081,14 +2082,21 @@ export const useAppStore = create<AppState>()((set, get) => {
               cancelledCoordinators.delete(runId)
               return runId
             }
-            const dispatched = (await collectRunTasks()).filter(
-              (task) => task.id !== brainTask.id
-            )
+            // A brain may return end_turn while its MCP acp_wait/worker is still
+            // running. Keep the run open until every task in this Fusion thread
+            // is terminal so the UI, terminal stream and summary do not finish
+            // before the dispatched workers do.
+            const runTasks = await waitForFusionRunTasks({
+              runId,
+              collect: async () => (await collectRunTasks()).filter((task) => task.threadId === runId),
+              isCancelled: () => cancelledCoordinators.has(runId)
+            })
             if (cancelledCoordinators.has(runId)) {
               updateRun((current) => ({ ...current, status: 'cancelled' }))
               cancelledCoordinators.delete(runId)
               return runId
             }
+            const dispatched = runTasks.filter((task) => task.id !== brainTask.id)
             if (dispatched.length === 0) {
               // The brain ignored or could not reach the MCP bridge; fall back
               // to the JSON round loop so the run still coordinates workers.

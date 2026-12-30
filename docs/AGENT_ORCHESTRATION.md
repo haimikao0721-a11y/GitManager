@@ -115,7 +115,7 @@ ACP 客户端无法改写各 CLI 内置的 system prompt，但可以通过会话
 
 - **会话模式**：`session/new` 返回 `modes` 时自动避开 `ask`/`plan`，优先选择 `build`/`code`/`agent`；`unattended` 才允许 `bypassPermissions`/`full-access`。
 - **权限优先 always**：自动接管时优先选 `allow_always`，避免同一工具反复弹窗；命中删除、强推、`git reset --hard`、格式化等破坏性模式时仍会弹窗。
-- **自动续跑**：当一轮以 `end_turn` 结束且最后一行是确认/提问（问号、`would you like`、`需要我` 等）时，复用同一 ACP 会话再发一条“继续执行”指令；缺凭据、删除/覆盖/强推等破坏性请求不会被自动确认。终端会显示“自动续跑第 N 轮”步骤。
+- **自动续跑**：当一轮以 `end_turn` 结束且最后一句是确认/提问（问号、`would you like`、`需要我` 等）或明确的下一步声明（如 `Next I'll add the tests…`）时，复用同一 ACP 会话再发一条“继续执行”指令；多句状态汇报不会仅因首句是 `I'll start…` 而误触发，存在未完成的工具步骤时也不会自动续跑；缺凭据、删除/覆盖/强推等破坏性请求不会被自动确认。终端会显示“自动续跑第 N 轮”步骤。
 - **可观察**：任务快照新增 `autonomy`、`autoContinues`、`maxAutoContinues`，任务卡会显示自动续跑次数。
 
 ## 反向 MCP 服务（外部 Agent / IDE → Git管理器）
