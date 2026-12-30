@@ -1776,6 +1776,8 @@ export const en: Messages = {
   fusionWorkerStatusQueued: 'Queued',
   fusionWorkerOpenWindow: 'Open in new window',
   fusionWorkerOpenWindowFailed: 'Failed to open a new window',
+  fusionVerificationExhausted:
+    'Brain verification rounds were exhausted; some worker results may not have been reviewed.',
   terminalFusionWorkersHint:
     'Use Workers in the status bar to watch each subagent input and answer live',
   terminalBrainTitle: 'Fusion brain · {level}',

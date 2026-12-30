@@ -1,6 +1,7 @@
 import type { AgentCoordinatorRun, AgentTask } from '@/types/api'
 import { tStatic } from '@/lib/i18n'
 import { useAppStore } from '@/store/app'
+import { fusionRunTasks } from '@/lib/fusionWorkers'
 import {
   createTerminalMarkdownStream,
   sanitizeTerminalText
@@ -129,18 +130,7 @@ export function attachTerminalFusionStream(
 
   const syncMcpTasks = (run: AgentCoordinatorRun | null, tasks: AgentTask[]) => {
     if (!run || run.id !== runId || run.mode !== 'mcp') return
-    const brainIds = new Set(
-      (run.rounds ?? []).map((round) => round.brainTaskId).filter(Boolean)
-    )
-    const workerTasks = tasks
-      .filter(
-        (task) =>
-          task.threadId === runId &&
-          !brainIds.has(task.id) &&
-          task.alias.toLowerCase() !== run.brainAlias.toLowerCase()
-      )
-      .slice()
-      .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0))
+    const workerTasks = fusionRunTasks(run, tasks).workers
     for (const task of workerTasks) printMcpTaskUpdate(task)
   }
 

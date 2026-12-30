@@ -1723,6 +1723,8 @@ export const zhCN = {
   fusionWorkerStatusQueued: '排队中',
   fusionWorkerOpenWindow: '在独立窗口打开',
   fusionWorkerOpenWindowFailed: '无法打开独立窗口',
+  fusionVerificationExhausted:
+    '大脑复核轮次已用完，可能仍有子代理结果尚未被主脑检查。',
   terminalFusionWorkersHint: '状态栏「子代理」可实时查看每个子代理的输入与回答',
   terminalBrainTitle: 'Fusion 大脑 · {level}',
   terminalBrainUsage:

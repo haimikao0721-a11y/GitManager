@@ -100,6 +100,7 @@ Fusion 大脑也可以在终端直接调整，无需进入 Agent 页面：
 - **手动压缩**：`/compact` 立即折叠较早轮次并打印摘要规模；`/compact clear` 清除该线程摘要。
 - **持久化**：压缩摘要按 `threadId` 存于本地，历史任务被裁剪后仍可继续；切换 ACP 或重启后仍保持正确上下文。
 - **跨 ACP 交接**：`/session <序号> @别名` 用同一套有界上下文生成接管提示，目标 ACP 不必重复原文。
+- **MCP 复核回合**：如果大脑在 worker 仍运行时提前 `end_turn`（部分 ACP 在等待 MCP 工具时会出现），Fusion 会先等待该线程所有 worker 结束，再把有界的 worker 结果（`<untrusted_data>`）交回同一大脑做复核：补充缺失、重新派发未完成 worker 或给出最终总结；最多复核 `maxRounds` 次（1–3 轮），避免无限循环。
 - **Fusion 子代理隔离**：Fusion 的每个 worker 都是新任务/新进程/新 ACP 会话（`taskRole=subagent`，`parentId` 为空，不继承主脑会话），只通过 `threadId=runId` 做分组；因此不会把 A 子代理的上下文带进 B 子代理。任务内自动续跑才复用同一会话。
 - **保留与清理**：worker 载荷在 Fusion 运行期间不会被清理，运行结束后按“子代理载荷 TTL”（默认 30 分钟，可在「索引与归档」调整）计时；主脑沿用主代理载荷 TTL（默认 48 小时），骨架保留 30 天。`maxTranscriptBytes`（低配 64 MB / 均衡 128 MB / 高配 256 MB，可在保留策略中覆盖）会强制限制单任务输出/思考 transcript 文件；空 transcript 由清理器移除；`agent-tasks.json` 中已过期或已删除的任务在启动恢复时会被剔除，不再无限堆积。
 
