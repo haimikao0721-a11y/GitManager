@@ -17,6 +17,7 @@ export type RetentionForm = {
   taskMemoryLimitMb: string
   maxTranscriptMb: string
   openCodeOutputTokenMax: string
+  subagentContextTokens: string
   profileOverride: string
 }
 

@@ -202,7 +202,8 @@ export function IndexOpsCard(props: Props) {
                 { key: 'admissionMinFreeMb', label: en ? 'Min free RAM before admit (MB, 0=auto)' : '准入最低可用内存（MB，0=自动）' },
                 { key: 'taskMemoryLimitMb', label: en ? 'Task memory watchdog (MB, 0=auto)' : '任务内存看门狗（MB，0=自动）' },
                 { key: 'maxTranscriptMb', label: en ? 'Max transcript per task (MB, 0=auto)' : '单任务输出上限（MB，0=自动）' },
-                { key: 'openCodeOutputTokenMax', label: en ? 'OpenCode output tokens (0=131072)' : 'OpenCode 输出上限（tokens，0=131072）' }
+                { key: 'openCodeOutputTokenMax', label: en ? 'OpenCode output tokens (0=131072)' : 'OpenCode 输出上限（tokens，0=131072）' },
+                { key: 'subagentContextTokens', label: en ? 'Fusion worker context (0=256000)' : 'Fusion 子代理上下文（tokens，0=256000）' }
               ].map((field) => (
                 <label key={field.key} className="space-y-1">
                   <span>{field.label}</span>
@@ -235,8 +236,8 @@ export function IndexOpsCard(props: Props) {
             </div>
             <div className="text-[10px] leading-4 text-[var(--faint)]">
               {en
-                ? `Effective: concurrency ${retention?.effectiveMaxConcurrentAgents ?? '—'}, admission ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB, watchdog ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB, transcript ${formatBytes(Number(retention?.effectiveMaxTranscriptBytes ?? 0))}, OpenCode output ${retention?.effectiveOpenCodeOutputTokenMax ?? 131072} tokens · grep TTL fixed 24h · archived records never expire.`
-                : `当前生效：并发 ${retention?.effectiveMaxConcurrentAgents ?? '—'}，内存准入 ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB，任务阈值 ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB，单任务输出 ${formatBytes(Number(retention?.effectiveMaxTranscriptBytes ?? 0))}，OpenCode 输出 ${retention?.effectiveOpenCodeOutputTokenMax ?? 131072} tokens · grep 固定 24h · 归档永久。`}
+                ? `Effective: concurrency ${retention?.effectiveMaxConcurrentAgents ?? '—'}, admission ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB, watchdog ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB, transcript ${formatBytes(Number(retention?.effectiveMaxTranscriptBytes ?? 0))}, OpenCode output ${retention?.effectiveOpenCodeOutputTokenMax ?? 131072} tokens, Fusion worker context ${retention?.effectiveSubagentContextTokens ?? 256000} tokens · grep TTL fixed 24h · archived records never expire.`
+                : `当前生效：并发 ${retention?.effectiveMaxConcurrentAgents ?? '—'}，内存准入 ${retention?.effectiveAdmissionMinFreeMb ?? '—'} MB，任务阈值 ${retention?.effectiveTaskMemoryLimitMb ?? '—'} MB，单任务输出 ${formatBytes(Number(retention?.effectiveMaxTranscriptBytes ?? 0))}，OpenCode 输出 ${retention?.effectiveOpenCodeOutputTokenMax ?? 131072} tokens，Fusion 子代理上下文 ${retention?.effectiveSubagentContextTokens ?? 256000} tokens · grep 固定 24h · 归档永久。`}
             </div>
           </div>
         </div>

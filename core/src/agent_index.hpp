@@ -87,6 +87,7 @@ struct RetentionPolicy {
     int taskMemoryLimitMb = 0;         // 0 = use profile default
     int maxTranscriptBytes = 0;        // 0 = use profile default
     int openCodeOutputTokenMax = 0;    // 0 = default 131072
+    int subagentContextTokens = 0;     // 0 = default 256000
     std::string profileOverride;       // "", low, balanced, high
 };
 

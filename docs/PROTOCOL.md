@@ -299,7 +299,7 @@ SQLite 主库位于 `<dataDir>/gitmanager.db`（WAL 模式）；大型正文/附
 | `agent.asset.list` | `{kind?, ownerType?, ownerId?, includeArchived?, limit?}` | 列出源数据索引（`image` / `video` / `audio` / `document` / `file`） |
 | `agent.hosts.list` / `agent.host.status` | – | 活跃宿主/代理通道与完整索引状态 |
 
-保留策略默认值：子代理载荷 30 分钟、主代理载荷 48 小时、骨架 30 天、宽限期 10 分钟、grep 强制 24 小时；单任务输出/思考 transcript 上限默认按档位为 64 / 128 / 256 MB（可用 `maxTranscriptBytes` 覆盖）；OpenCode ACP 的输出 token 上限默认 131072（可用 `openCodeOutputTokenMax` 或环境变量 `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX` 覆盖，用于避免 OpenCode 默认 32000 输出上限被 reasoning 占满）；并发与尾部缓冲按硬件档位自动选择（≤8 GB 内存默认 `low`：并发 2、输出尾部 128 KB、思考尾部 32 KB、内存步骤 200、单任务内存阈值 2 GB、SQLite 缓存 8 MB）。`low` 档/低显存会自动通知前端停用皮肤动画、背景视频循环、模糊等高成本效果。
+保留策略默认值：子代理载荷 30 分钟、主代理载荷 48 小时、骨架 30 天、宽限期 10 分钟、grep 强制 24 小时；单任务输出/思考 transcript 上限默认按档位为 64 / 128 / 256 MB（可用 `maxTranscriptBytes` 覆盖）；OpenCode ACP 的输出 token 上限默认 131072（可用 `openCodeOutputTokenMax` 或环境变量 `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX` 覆盖，用于避免 OpenCode 默认 32000 输出上限被 reasoning 占满）；Fusion 子代理的模型上下文窗口默认限制为 256000 tokens（可用 `subagentContextTokens` 覆盖，单模型任务不受此限制）；并发与尾部缓冲按硬件档位自动选择（≤8 GB 内存默认 `low`：并发 2、输出尾部 128 KB、思考尾部 32 KB、内存步骤 200、单任务内存阈值 2 GB、SQLite 缓存 8 MB）。`low` 档/低显存会自动通知前端停用皮肤动画、背景视频循环、模糊等高成本效果。
 
 ## 应用辅助接口
 

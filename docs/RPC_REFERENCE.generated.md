@@ -245,6 +245,7 @@
 - `autoApprove`: `boolean`
 - `autonomy`: `string`
 - `configValues`: `unknown`
+- `contextLimitTokens`: `integer`
 - `displayPrompt`: `string`
 - `extensionId`: `string`
 - `filePath`: `string`

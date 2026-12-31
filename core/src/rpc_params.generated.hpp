@@ -78,6 +78,7 @@ inline constexpr RpcParamType kRpcParamTypes[] = {
     {"agent.task.start", "alias", "string"},
     {"agent.task.start", "autoApprove", "boolean"},
     {"agent.task.start", "autonomy", "string"},
+    {"agent.task.start", "contextLimitTokens", "integer"},
     {"agent.task.start", "displayPrompt", "string"},
     {"agent.task.start", "extensionId", "string"},
     {"agent.task.start", "filePath", "string"},

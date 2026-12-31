@@ -61,6 +61,7 @@ export function IndexPanel() {
     taskMemoryLimitMb: '0',
     maxTranscriptMb: '0',
     openCodeOutputTokenMax: '0',
+    subagentContextTokens: '0',
     profileOverride: ''
   })
   const [globalState, setGlobalState] = useState<JsonObj | null>(null)
@@ -123,6 +124,7 @@ export function IndexPanel() {
             Number((Number(nextRetention.maxTranscriptBytes ?? 0) / 1048576).toFixed(1))
           ),
           openCodeOutputTokenMax: String(Number(nextRetention.openCodeOutputTokenMax ?? 0)),
+          subagentContextTokens: String(Number(nextRetention.subagentContextTokens ?? 0)),
           profileOverride: String(nextRetention.profileOverride ?? '')
         })
       }
@@ -526,6 +528,10 @@ export function IndexPanel() {
         openCodeOutputTokenMax: Math.max(
           0,
           Math.round(Number(retentionForm.openCodeOutputTokenMax) || 0)
+        ),
+        subagentContextTokens: Math.max(
+          0,
+          Math.round(Number(retentionForm.subagentContextTokens) || 0)
         ),
         profileOverride: retentionForm.profileOverride
       })
