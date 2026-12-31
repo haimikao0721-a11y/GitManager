@@ -1879,9 +1879,33 @@ def main() -> int:
                 env_core.wait()
                 env_cfg = env_core.rpc("config.get")["config"]
                 env_ext = mock_extension("mock-opencode-env", "opencode", log_env, "env")
+                env_ext["configValues"] = {"model": "opencode-go/deepseek-v4.1-flash"}
                 env_cfg["agentExtensions"].append(env_ext)
                 env_core.rpc("config.save", {"config": env_cfg})
                 env_core.rpc("extensions.probeAcp", {"id": "mock-opencode-env", "cwd": str(env_work)})
+                env_core.rpc("agent.retention.set", {"subagentContextTokens": 320000})
+                for label, context_params in (
+                    ("worker", {"taskRole": "subagent", "contextLimitTokens": -1}),
+                    ("single", {"contextLimitTokens": 0}),
+                ):
+                    env_task = env_core.rpc(
+                        "agent.task.start",
+                        {
+                            "alias": "mock-opencode-env",
+                            "prompt": f"Env probe {label}",
+                            "repoPath": str(env_work),
+                            "autonomy": "collaborate",
+                            "autoApprove": False,
+                            **context_params,
+                        },
+                    )["task"]
+                    for _ in range(100):
+                        env_now = env_core.rpc(
+                            "agent.task.get", {"id": env_task["id"]}
+                        )["task"]
+                        if env_now.get("status") in {"completed", "failed", "cancelled"}:
+                            break
+                        time.sleep(0.05)
             finally:
                 env_core.stop()
             env_entries = [
@@ -1889,9 +1913,10 @@ def main() -> int:
                 for line in log_env.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ] if log_env.exists() else []
-            env_auth_entry = next(
-                (entry for entry in env_entries if entry.get("method") == "acp-env"), None
-            )
+            env_auth_entries = [
+                entry for entry in env_entries if entry.get("method") == "acp-env"
+            ]
+            env_auth_entry = env_auth_entries[0] if env_auth_entries else None
             merged_auth = (
                 json.loads(env_auth_entry.get("authContent") or "{}")
                 if env_auth_entry
@@ -1912,6 +1937,33 @@ def main() -> int:
             check(
                 (env_auth_entry or {}).get("outputTokenMax") == "131072",
                 "OpenCode ACP receives the raised default output-token cap",
+            )
+            check(
+                len(env_auth_entries) >= 3
+                and (env_auth_entries[0] or {}).get("configContent", "") == "",
+                "single-model / probe OpenCode launches do not inject a context limit",
+            )
+            worker_config_content = (env_auth_entries[1] or {}).get("configContent", "")
+            try:
+                worker_config_json = json.loads(worker_config_content or "{}")
+            except Exception:
+                worker_config_json = {}
+            worker_limit = (
+                (
+                    ((worker_config_json.get("provider") or {}).get("opencode-go") or {})
+                    .get("models") or {}
+                )
+                .get("deepseek-v4.1-flash") or {}
+            ).get("limit") or {}
+            check(
+                worker_limit.get("context") == 320000
+                and worker_limit.get("input") == 320000
+                and worker_limit.get("output") == 131072,
+                "Fusion subagent OpenCode launch injects the configurable context limit",
+            )
+            check(
+                (env_auth_entries[2] or {}).get("configContent", "") == "",
+                "plain single-model OpenCode task keeps the full model context window",
             )
             shutil.rmtree(env_work, ignore_errors=True)
 
@@ -3331,7 +3383,8 @@ def main() -> int:
                 and status_after_events.get("effectiveMaxConcurrentAgents", 0) >= 1
                 and status_after_events.get("effectiveAdmissionMinFreeMb", 0) >= 256
                 and status_after_events.get("effectiveTaskMemoryLimitMb", 0) >= 1024
-                and status_after_events.get("effectiveOpenCodeOutputTokenMax") == 131072,
+                and status_after_events.get("effectiveOpenCodeOutputTokenMax") == 131072
+                and status_after_events.get("effectiveSubagentContextTokens") == 256000,
                 "retention policy exposes effective concurrency, admission and memory limits",
             )
 

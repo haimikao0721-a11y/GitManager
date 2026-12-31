@@ -88,6 +88,7 @@ def main() -> int:
             "method": "acp-env",
             "authContent": os.environ.get("OPENCODE_AUTH_CONTENT", ""),
             "outputTokenMax": os.environ.get("OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX", ""),
+            "configContent": os.environ.get("OPENCODE_CONFIG_CONTENT", ""),
         })
     for raw in sys.stdin:
         line = raw.strip()

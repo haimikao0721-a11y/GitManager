@@ -1035,6 +1035,9 @@ struct AgentIndex::Impl {
         policy.openCodeOutputTokenMax =
             static_cast<int>(std::clamp(GetSettingInt("openCodeOutputTokenMax", 0), 0LL,
                                          2000000LL));
+        policy.subagentContextTokens =
+            static_cast<int>(std::clamp(GetSettingInt("subagentContextTokens", 0), 0LL,
+                                         2000000LL));
         policy.profileOverride = GetSetting("profileOverride");
         return policy;
     }
@@ -1051,6 +1054,8 @@ struct AgentIndex::Impl {
             policy.maxTranscriptBytes > 0 ? policy.maxTranscriptBytes : profile.maxTranscriptBytes;
         const int effectiveOpenCodeOutputTokenMax =
             policy.openCodeOutputTokenMax > 0 ? policy.openCodeOutputTokenMax : 131072;
+        const int effectiveSubagentContextTokens =
+            policy.subagentContextTokens > 0 ? policy.subagentContextTokens : 256000;
         return json{
             {"subagentPayloadMs", policy.subagentPayloadMs},
             {"mainPayloadMs", policy.mainPayloadMs},
@@ -1069,6 +1074,8 @@ struct AgentIndex::Impl {
             {"effectiveMaxTranscriptBytes", effectiveTranscriptLimit},
             {"openCodeOutputTokenMax", policy.openCodeOutputTokenMax},
             {"effectiveOpenCodeOutputTokenMax", effectiveOpenCodeOutputTokenMax},
+            {"subagentContextTokens", policy.subagentContextTokens},
+            {"effectiveSubagentContextTokens", effectiveSubagentContextTokens},
             {"profileOverride", policy.profileOverride},
         };
     }

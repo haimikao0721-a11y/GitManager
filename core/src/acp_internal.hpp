@@ -413,7 +413,7 @@ inline std::string OpenCodeAuthContent() {
 }
 
 inline std::vector<std::pair<std::wstring, std::wstring>> AcpExtraEnvironment(
-    const AgentExtension& ext) {
+    const AgentExtension& ext, int contextLimitTokens = 0) {
     std::vector<std::pair<std::wstring, std::wstring>> env;
     if (!IsOpenCodeExtension(ext)) return env;
     const std::string authContent = OpenCodeAuthContent();
@@ -425,18 +425,66 @@ inline std::vector<std::pair<std::wstring, std::wstring>> AcpExtraEnvironment(
     // large tasks can spend the whole 32k thinking and end with finish=length,
     // no output and no tool call. Raise the cap by default and allow the user
     // to override it via the retention policy or the environment variable.
+    int configuredOutput = 131072;
+    try {
+        const json retention = AgentIndex::Instance().GetRetention();
+        const int effective = retention.value("effectiveOpenCodeOutputTokenMax", 0);
+        if (effective > 0) configuredOutput = effective;
+    } catch (...) {
+    }
     std::string envCap = GetEnvUtf8("OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX");
     if (envCap.empty()) {
-        int configured = 131072;
+        envCap = std::to_string(configuredOutput);
+    } else {
         try {
-            const json retention = AgentIndex::Instance().GetRetention();
-            const int effective = retention.value("effectiveOpenCodeOutputTokenMax", 0);
-            if (effective > 0) configured = effective;
+            const int fromEnv = std::stoi(envCap);
+            if (fromEnv > 0) configuredOutput = fromEnv;
         } catch (...) {
         }
-        envCap = std::to_string(configured);
     }
     env.push_back({L"OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX", Utf8ToWide(envCap)});
+
+    // Optional per-subagent working-context cap. Fusion workers run with a
+    // fresh session, so bounding the model's own context (while single-model
+    // tasks keep the model's full window) keeps cost and focus predictable.
+    if (contextLimitTokens > 0) {
+        std::string modelRef;
+        auto modelIt = ext.configValues.find("model");
+        if (modelIt != ext.configValues.end()) modelRef = Trim(modelIt->second);
+        const size_t hashPos = modelRef.find('#');
+        if (hashPos != std::string::npos) modelRef = modelRef.substr(0, hashPos);
+        const size_t slashPos = modelRef.find('/');
+        if (slashPos != std::string::npos && slashPos > 0 && slashPos + 1 < modelRef.size()) {
+            const std::string provider = modelRef.substr(0, slashPos);
+            const std::string modelId = modelRef.substr(slashPos + 1);
+            json content = json::object();
+            const std::string existing = GetEnvUtf8("OPENCODE_CONFIG_CONTENT");
+            if (!existing.empty()) {
+                json parsed = json::parse(existing, nullptr, false);
+                if (parsed.is_object()) content = parsed;
+            }
+            if (!content.contains("provider") || !content["provider"].is_object()) {
+                content["provider"] = json::object();
+            }
+            json& providerNode = content["provider"][provider];
+            if (!providerNode.is_object()) providerNode = json::object();
+            if (!providerNode.contains("models") || !providerNode["models"].is_object()) {
+                providerNode["models"] = json::object();
+            }
+            json& modelNode = providerNode["models"][modelId];
+            if (!modelNode.is_object()) modelNode = json::object();
+            json limit = modelNode.contains("limit") && modelNode["limit"].is_object()
+                              ? modelNode["limit"]
+                              : json::object();
+            limit["context"] = contextLimitTokens;
+            limit["input"] = contextLimitTokens;
+            if (!limit.contains("output") || !limit["output"].is_number_integer()) {
+                limit["output"] = configuredOutput;
+            }
+            modelNode["limit"] = limit;
+            env.push_back({L"OPENCODE_CONFIG_CONTENT", Utf8ToWide(content.dump())});
+        }
+    }
     return env;
 }
 
@@ -1551,6 +1599,7 @@ struct AgentTaskManager::TaskState {
     std::string resumeSessionId;
     std::string resumePrompt;
     std::string role;
+    int contextLimitTokens = 0;
     std::string autonomy = "collaborate";
     int maxAutoContinues = 0;
     int autoContinues = 0;

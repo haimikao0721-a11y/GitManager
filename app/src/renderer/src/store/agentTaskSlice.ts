@@ -70,6 +70,7 @@ export interface AgentTaskSlice {
     threadId?: string
     taskRole?: 'main' | 'subagent'
     resumePrompt?: string
+    contextLimitTokens?: number
     autoApprove?: boolean
     autonomy?: AgentAutonomy
     silent?: boolean
@@ -157,6 +158,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
       threadId,
       taskRole,
       resumePrompt,
+      contextLimitTokens,
       autoApprove,
       autonomy,
       silent
@@ -181,6 +183,7 @@ export function createAgentTaskSlice(deps: AgentTaskSliceDeps): AgentTaskSlice {
           threadId: threadId ?? '',
           taskRole: taskRole ?? '',
           resumePrompt: resumePrompt ?? '',
+          contextLimitTokens: contextLimitTokens ?? 0,
           autoApprove: autoApprove ?? mode !== 'collaborate',
           autonomy: mode
         })

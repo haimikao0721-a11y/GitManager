@@ -314,7 +314,7 @@ json McpBridge::HandleDispatch(const json& params) {
     bool autoApprove = params.value("autoApprove", autonomy != "collaborate");
     json task = AgentTaskManager::Instance().StartTask(
         ext, repoPath, prompt, "", "", "", coordinatorId, prompt,
-        json::array(), configValues, autoApprove, json::array(), autonomy, "subagent");
+        json::array(), configValues, autoApprove, json::array(), autonomy, "subagent", "", -1);
     return json{{"ok", true}, {"task", task}};
 }
 

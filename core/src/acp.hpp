@@ -44,7 +44,8 @@ public:
                    const json& attachments = json::array(),
                    const std::string& autonomy = "collaborate",
                    const std::string& taskRole = {},
-                   const std::string& resumePrompt = {});
+                   const std::string& resumePrompt = {},
+                   int contextLimitTokens = 0);
     json ListTasks() const;
     json GetTask(const std::string& id) const;
     bool RespondPermission(const std::string& taskId, const std::string& outcome,

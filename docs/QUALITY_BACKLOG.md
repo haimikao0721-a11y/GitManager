@@ -71,7 +71,7 @@ Status legend: `[x]` done, `[~]` partially done, `[ ]` open.
 ## P2
 
 - [x] P2-01 CI now runs tests and handles pull requests.
-- [~] P2-02 Test coverage expanded: 374 mock ACP integration checks, core CTest
+- [~] P2-02 Test coverage expanded: 377 mock ACP integration checks, core CTest
   unit suite and Vitest frontend unit tests (22 files / 135 tests). Frontend
   E2E and coverage thresholds remain open.
 - [x] P2-03 CodeQL workflow added.

@@ -98,6 +98,7 @@ json AgentTaskManager::TaskToJsonLocked(const TaskState& task) const {
         {"autoApprove", task.autoApprove.load()},
         {"acpSessionId", task.acpSessionId},
         {"role", task.role.empty() ? (task.parentId.empty() ? "main" : "subagent") : task.role},
+        {"contextLimitTokens", task.contextLimitTokens},
         {"autonomy", task.autonomy},
         {"autoContinues", task.autoContinues},
         {"maxAutoContinues", task.maxAutoContinues},
@@ -124,7 +125,7 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
                                  const json& mcpServers, const json& configValuesOverride,
                                  bool autoApprove, const json& attachments,
                                  const std::string& autonomy, const std::string& taskRole,
-                                 const std::string& resumePrompt) {
+                                 const std::string& resumePrompt, int contextLimitTokens) {
     if (!ext.enabled) {
         throw std::runtime_error(UiText("扩展 @" + ext.alias + " 尚未启用，请先在「扩展」页手动登录并启用。",
                                         "Extension @" + ext.alias + " is disabled. Enable and log in from the Extensions page first."));
@@ -156,6 +157,17 @@ json AgentTaskManager::StartTask(const AgentExtension& ext, const std::string& r
     task->autoApprove.store(autoApprove);
     task->role = NormalizeTaskRole(taskRole);
     task->resumePrompt = Trim(resumePrompt);
+    if (contextLimitTokens < 0) {
+        int effectiveContext = 256000;
+        try {
+            const json retention = AgentIndex::Instance().GetRetention();
+            effectiveContext = retention.value("effectiveSubagentContextTokens", effectiveContext);
+        } catch (...) {
+        }
+        task->contextLimitTokens = std::max(0, effectiveContext);
+    } else {
+        task->contextLimitTokens = std::max(0, contextLimitTokens);
+    }
     task->autonomy = NormalizeAutonomy(autonomy);
     task->maxAutoContinues = MaxAutoContinuesFor(task->autonomy);
     task->extension = ext;
@@ -784,7 +796,7 @@ void AgentTaskManager::RunTaskWorker(std::shared_ptr<TaskState> task) {
     AcpSubprocess proc;
     std::string startErr;
     if (!proc.Start(resolved, task->extension.acpArgs, task->repoPath, startErr,
-                    AcpExtraEnvironment(task->extension))) {
+                    AcpExtraEnvironment(task->extension, task->contextLimitTokens))) {
         updateAndEmit("failed", [&]() {
             task->status = "failed";
             task->error = startErr;
